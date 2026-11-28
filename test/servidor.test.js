@@ -112,6 +112,40 @@ test('lo que el navegador ya tiene no se vuelve a enviar, y un archivo cambiado 
   await stale.arrayBuffer();
 });
 
+test('el texto grande se envía comprimido si el navegador lo acepta, con su ETag propio, y se rehace al cambiar (S3-6)', async () => {
+  const file = path.join(main.app.uploadsDir, 'grande.js');
+  const text = `export const x = '${'a'.repeat(3000)}';\n`;
+  fs.writeFileSync(file, text);
+  const gz = { 'Accept-Encoding': 'gzip' };
+  const res = await main.request('/media/grande.js', { headers: gz });
+  assert.equal(res.headers.get('content-encoding'), 'gzip');
+  assert.equal(res.headers.get('vary'), 'Accept-Encoding');
+  assert.match(res.headers.get('etag'), /-gz"$/);
+  assert.equal(await res.text(), text, 'lo que baja el navegador es el mismo texto');
+  const etag = res.headers.get('etag');
+  assert.equal((await main.request('/media/grande.js', { headers: { ...gz, 'If-None-Match': etag } })).status, 304);
+  const head = await main.request('/media/grande.js', { method: 'HEAD', headers: gz });
+  assert.deepEqual([head.status, head.headers.get('content-encoding'), (await head.arrayBuffer()).byteLength], [200, 'gzip', 0]);
+  // Sin gzip, con Range, o si es pequeño, no se comprime.
+  const plain = await main.request('/media/grande.js', { headers: { 'Accept-Encoding': 'identity' } });
+  assert.equal(plain.headers.get('content-encoding'), null);
+  assert.doesNotMatch(plain.headers.get('etag'), /-gz/);
+  await plain.arrayBuffer();
+  const part = await main.request('/media/grande.js', { headers: { ...gz, Range: 'bytes=0-9' } });
+  assert.equal([part.status, part.headers.get('content-encoding')].join(), '206,');
+  await part.arrayBuffer();
+  fs.writeFileSync(path.join(main.app.uploadsDir, 'chico.js'), 'export {};');
+  const small = await main.request('/media/chico.js', { headers: gz });
+  assert.equal(small.headers.get('content-encoding'), null);
+  await small.arrayBuffer();
+  // Un archivo cambiado no devuelve la versión comprimida de antes.
+  const changed = `${text}// cambió\n`;
+  fs.writeFileSync(file, changed);
+  const again = await main.request('/media/grande.js', { headers: { ...gz, 'If-None-Match': etag } });
+  assert.equal(again.status, 200);
+  assert.equal(await again.text(), changed);
+});
+
 test('no se puede salir de la carpeta servida', async () => {
   for (const url of ['/media/%2e%2e/sesiones.json', '/media/..%2Fsesiones.json', '/%2e%2e/package.json']) {
     const res = await main.request(url);

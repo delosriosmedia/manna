@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -139,6 +140,20 @@ export function parseRange(header, size) {
   return start < size && start <= end ? { start, end } : false;
 }
 
+// La interfaz (texto) se envía comprimida si el navegador lo acepta (S3-6). Se comprime una vez por archivo: la entrada
+// guarda su tamaño y fecha, y se rehace si cambian, así nunca queda una versión vieja.
+const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg']);
+const MIN_GZIP = 1024;
+const gzipped = new Map(); // ruta → { stamp, body }
+function gzipOf(file, stat) {
+  const stamp = `${stat.size}-${stat.mtimeMs}`;
+  const hit = gzipped.get(file);
+  if (hit?.stamp === stamp) return hit.body;
+  const body = zlib.gzipSync(fs.readFileSync(file));
+  gzipped.set(file, { stamp, body });
+  return body;
+}
+
 // Envía un archivo. Atiende trozos (Range) y evita reenviar lo que el navegador ya tiene (ETag).
 // Devuelve false si el archivo no existe.
 function sendFile(req, res, file) {
@@ -153,9 +168,22 @@ function sendFile(req, res, file) {
     'Accept-Ranges': 'bytes',
     ETag: etag,
   };
-  if (req.headers['if-none-match'] === etag) {
+  const text = COMPRESSIBLE.has(path.extname(file).toLowerCase());
+  if (text) headers.Vary = 'Accept-Encoding';
+  let packed = null;
+  // Sin Range (un trozo no se comprime), no es la API y pesa lo bastante para que valga la pena.
+  if (text && !req.headers.range && !String(req.url).startsWith('/api/') && stat.size > MIN_GZIP && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    try { packed = gzipOf(file, stat); } catch { /* sigue sin comprimir */ }
+    if (packed) Object.assign(headers, { ETag: `${etag.slice(0, -1)}-gz"`, 'Content-Encoding': 'gzip' });
+  }
+  if (req.headers['if-none-match'] === headers.ETag) {
     res.writeHead(304, headers);
     res.end();
+    return true;
+  }
+  if (packed) {
+    res.writeHead(200, { ...headers, 'Content-Length': packed.length });
+    res.end(req.method === 'HEAD' ? undefined : packed);
     return true;
   }
   // Si el archivo cambió desde que el navegador pidió el primer trozo, se envía entero.
