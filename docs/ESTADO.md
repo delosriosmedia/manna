@@ -1,6 +1,6 @@
 # Estado del proyecto
 
-Última actualización: 2026-11-17 · Versión: 1.73.1
+Última actualización: 2026-11-28 · Versión: 1.73.2
 
 Este documento es la foto actual del proyecto. Se actualiza con cada cambio (ver `.claude/rules/documentacion.md`). El historial está en `CHANGELOG.md`.
 

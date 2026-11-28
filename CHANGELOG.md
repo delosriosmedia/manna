@@ -4,6 +4,8 @@ Lo más reciente arriba. Cada versión publicada lleva su fecha.
 
 ## Sin publicar
 
+## 1.73.2 — 2026-11-28
+
 - **Manna trabaja menos en cada «Siguiente» y gasta menos wifi**: en un culto simulado de 10 minutos, el control rehace la pantalla un 88 % menos y el celular un 78 % menos, y cada pantalla recibe un 37 % menos de datos. Con un video sonando, la barra y el reloj ya no se redibujan en cada cuadro. Medios, el Himnario, el Orden y Ajustes ya no se rehacen enteros con cada paso, y menos si están cerrados. Arrastrar un deslizador de estilo manda unas pocas órdenes y no 40. Un celular baja la interfaz comprimida la primera vez que abre Manna, y su copia ligera de un video ya no se vuelve a bajar en cada paso.
 - **El culto tiene prioridad sobre lo que corre de fondo**: la bajada del himnario desde la nube espera mientras suena un video o un himno, y DeckCraft y PowerPoint convierten con prioridad baja (el pase en vivo de PowerPoint sigue igual). En Windows, Manna ya no abre PowerShell cada 5 segundos si no tiene ventana de proyección.
 
