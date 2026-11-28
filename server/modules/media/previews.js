@@ -9,6 +9,7 @@ import path from 'node:path';
 // Un tipo de contenido dice de qué archivo se hace con `previewFile(data)`, y la da en lo que resuelve con `urlFor(archivo)`.
 const FOLDER = 'vista-previa';
 const OLD_MS = 30 * 86_400_000; // las que nadie pide en un mes se borran al abrir Manna: se pueden volver a hacer
+const TOUCH_MS = 86_400_000; // solo se refresca la fecha pasado un día, para no cambiar el ETag en cada paso
 const WAIT_MS = 2000; // se agrupan los cambios: al montar un orden llegan muchos seguidos
 
 export function createPreviews(app, converter) {
@@ -42,9 +43,14 @@ export function createPreviews(app, converter) {
   function make(file, name) {
     let key;
     try { key = keyOf(file); } catch { return; }
-    if (asked.has(key) || failed.has(key) || fs.existsSync(outputOf(key))) {
-      // Sigue haciendo falta: que no se borre por vieja.
-      try { const now = new Date(); fs.utimesSync(outputOf(key), now, now); } catch { /* aún no existe */ }
+    const out = outputOf(key);
+    let stat = null;
+    try { stat = fs.statSync(out); } catch { /* aún no existe */ }
+    if (asked.has(key) || failed.has(key) || stat) {
+      // Sigue haciendo falta: que no se borre por vieja, sin cambiarle el ETag en cada paso del culto.
+      if (stat && stat.mtimeMs < Date.now() - TOUCH_MS) {
+        try { const now = new Date(); fs.utimesSync(out, now, now); } catch { /* desapareció */ }
+      }
       return;
     }
     asked.add(key);

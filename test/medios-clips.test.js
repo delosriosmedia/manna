@@ -12,7 +12,9 @@ import projection from '../server/modules/projection/index.js';
 import order from '../server/modules/order/index.js';
 import media from '../server/modules/media/index.js';
 import { createConverter } from '../server/modules/media/convert.js';
+import { createPreviews } from '../server/modules/media/previews.js';
 import { planFor, readProbe } from '../server/modules/media/clips.js';
+import { Store } from '../server/core/store.js';
 
 // Videos y audios de Medios contra el servidor de verdad. La mitad de estas pruebas necesita
 // ffmpeg para fabricar archivos de ejemplo y convertirlos: en un equipo sin él se saltan (y se
@@ -587,5 +589,54 @@ test('«Negro» y «Solo fondo» pausan lo que suena; pedir que se reproduzca lo
     await s.send('projection.clear');
   } finally {
     await s.stop();
+  }
+});
+
+test('la copia de vista previa solo actualiza su fecha si tiene más de un día (S3-2)', async () => {
+  const dir = path.join(tmp, 'previa-fecha');
+  const uploadsDir = path.join(dir, 'media');
+  fs.mkdirSync(uploadsDir, { recursive: true });
+  const src = path.join(dir, 'video.mp4');
+  fs.writeFileSync(src, 'video');
+  const store = new Store();
+  store.register('order', { items: [] });
+  store.register('projection', { item: null, mode: 'clear' });
+  let close = () => {};
+  const previews = createPreviews({
+    store,
+    uploadsDir,
+    tools: { has: () => true },
+    kinds: new Map([['video', { label: 'Video', previewFile: () => src }]]),
+    services: {},
+    onClose(fn) { close = fn; },
+  }, {
+    enqueue({ output, onDone }) {
+      fs.writeFileSync(output, 'ok');
+      onDone({ ok: true, cancelled: false });
+    },
+  });
+  try {
+    store.set('order', { items: [{ kind: 'video', data: { id: 'v1' }, title: 'Video' }] });
+    await sleep(2300);
+    const rel = previews.urlFor(src);
+    assert.ok(rel, 'se creó la copia de vista previa');
+    const previewFile = path.join(uploadsDir, rel.replace(/^\/media\//, ''));
+
+    // Si tiene menos de un día, otra revisión tras un cambio del culto no toca su mtime (mantiene el ETag).
+    const recent = new Date(Date.now() - 3_600_000);
+    fs.utimesSync(previewFile, recent, recent);
+    const before = fs.statSync(previewFile).mtimeMs;
+    store.set('projection', { mode: 'live' });
+    await sleep(2300);
+    assert.equal(fs.statSync(previewFile).mtimeMs, before);
+
+    // Si tiene más de un día, sí se actualiza su fecha para que no caduque a los 30 días.
+    const old = new Date(Date.now() - 2 * 86_400_000);
+    fs.utimesSync(previewFile, old, old);
+    store.set('projection', { mode: 'clear' });
+    await sleep(2300);
+    assert.ok(fs.statSync(previewFile).mtimeMs > Date.now() - 60_000);
+  } finally {
+    close();
   }
 });
