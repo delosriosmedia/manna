@@ -139,7 +139,7 @@ export default function setup(app) {
     // Primero los mandos y después el contenido: cuando una pantalla recibe lo nuevo,
     // su estado en vivo ya está ahí.
     store.set('live', { uid, state: def.live?.(content, previous) ?? null });
-    setLive({ item, mode, over: null, back: back && { uid, title: titleOf(before.item), kind: before.item.kind, orderId: before.item.source?.orderId ?? null, at: back.at, by: by?.name ?? null, byId: by?.id ?? null } });
+    setLive({ item, mode, over: null, next: nextOf(item), back: back && { uid, title: titleOf(before.item), kind: before.item.kind, orderId: before.item.source?.orderId ?? null, at: back.at, by: by?.name ?? null, byId: by?.id ?? null } });
     scheduleEnd();
     return item;
   }
@@ -274,7 +274,7 @@ export default function setup(app) {
   const BIBLE = 'verses';
   function setOver(step) {
     over = step == null ? null : { ...over, step, uid: ++uid, content: app.kinds.get(over.kind).resolve(over.data, step) };
-    store.set('projection', { over });
+    store.set('projection', { over, next: nextOf() });
   }
   // Lo que estaba al aire y ya no existe (se borró de su biblioteca) deja la pantalla en el fondo: si no, quien entra
   // después lo ve roto (N1-2-4 de la auditoría integral). Lo llaman los módulos al borrar algo.
@@ -358,7 +358,7 @@ export default function setup(app) {
     back = null;
     over = null;
     store.set('live', { uid: 0, state: null });
-    setLive({ item: null, mode: 'clear', back: null, over: null });
+    setLive({ item: null, mode: 'clear', back: null, over: null, next: null });
     scheduleEnd();
   });
 
@@ -525,8 +525,7 @@ export default function setup(app) {
 
   // Qué pondrá «Siguiente», para que lo diga su botón: { over, step, steps } (el versículo del orador), { animation } (lo
   // decide el programa que la pasa), { title, kind, step, steps, inside } o { end } (no hay más: «Fin del orden»).
-  function peekNext() {
-    const { item } = get();
+  function peekNext(item = get().item) {
     if (!item) return null;
     if (over) return { over: true, step: over.step + 1 < over.steps ? over.step + 1 : null, steps: over.steps };
     const def = app.kinds.get(item.kind);
@@ -543,9 +542,11 @@ export default function setup(app) {
     const info = def.describe?.(next.data);
     return { title: info?.title ?? item.title ?? '', kind, step: next.step ?? null, steps: info?.steps ?? 1, inside: JSON.stringify(next.data) === JSON.stringify(data) };
   }
+  function nextOf(item = get().item) {
+    try { return peekNext(item); } catch { return null; } // lo que sigue ya no existe: no se dice
+  }
   function publishNext() {
-    let next = null;
-    try { next = peekNext(); } catch { /* lo que sigue ya no existe: no se dice */ }
+    const next = nextOf();
     if (JSON.stringify(next) !== JSON.stringify(get().next)) store.set('projection', { next });
   }
 

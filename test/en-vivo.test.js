@@ -411,3 +411,32 @@ test('qué pantalla le toca a cada dispositivo (decisión 71)', () => {
   assert.equal(layoutFor({ mobile: false, width: 700, height: 859 }), tabletUp);
   assert.equal(layoutFor({ mobile: false, width: 500, height: 700 }), phoneUp);
 });
+
+test('cada «Siguiente» y order.show manda un solo parche de projection, con el next correcto (S3-1)', async () => {
+  const s = await start('parche-unico');
+  try {
+    const patches = [];
+    s.app.store.on('change', (ns, state) => {
+      if (ns === 'projection') patches.push(state);
+    });
+    const a = (await s.send('order.add', { kind: 'verses', data: passage(s, 3, 16, 18) })).result;
+    const b = (await s.send('order.add', { kind: 'verses', data: passage(s, 1, 1, 1) })).result;
+
+    patches.length = 0;
+    await s.send('order.show', { id: a.id, step: 0 });
+    assert.equal(patches.length, 1);
+    assert.deepEqual(patches[0].next, { title: a.title, kind: 'verses', orderId: a.id, step: 1, steps: 3, inside: true });
+
+    patches.length = 0;
+    await s.send('projection.step', { delta: 1 });
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].next.step, 2);
+
+    patches.length = 0;
+    await s.send('projection.step', { delta: 1 });
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].next.orderId, b.id);
+  } finally {
+    await s.stop();
+  }
+});
