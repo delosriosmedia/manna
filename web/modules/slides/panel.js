@@ -1,5 +1,5 @@
 import { action, state, subscribe, upload } from '../../core/api.js';
-import { cutName, h, dialog, guard, menu, toast } from '../../core/dom.js';
+import { cutName, h, dialog, guard, markLive, menu, toast, unseen } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { describeJob } from '../../core/jobs.js';
 import { kindBadge } from '../../core/kinds.js';
@@ -227,7 +227,8 @@ export function createSlidesPanel(ctx, lib) {
     }
   }
 
-  function render() {
+  // marks: solo cambió lo que está al aire (projection): se mueve la marca «Al aire» sin rehacer la lista (I2-3).
+  function render(marks = false) {
     const all = decks();
     if (awaited && all.some((d) => d.id === awaited)) {
       deckId = awaited;
@@ -254,7 +255,8 @@ export function createSlidesPanel(ctx, lib) {
     if (deck && page > Math.max(1, deck.pages)) page = 1;
     side.hidden = !(deck && open);
     if (deck) title.textContent = deck.name;
-    renderList(all, air);
+    if (marks) for (const card of list.children) markLive(card, card.querySelector('.deck-cover'), card.dataset.id === air?.id);
+    else renderList(all, air);
     renderPages(deck, air);
     if (reveal) pages.querySelector('.slide-pick.selected')?.scrollIntoView({ block: 'nearest' });
 
@@ -272,9 +274,9 @@ export function createSlidesPanel(ctx, lib) {
       see.setAttribute('aria-label', see.title);
     }
   }
-  subscribe('slides', render);
-  subscribe('projection', render);
-  subscribe('tools', render);
+  subscribe('slides', () => render());
+  subscribe('projection', () => { if (!unseen(el)) render(true); });
+  subscribe('tools', () => render());
   // Una tarea de una presentación ya lista (buscar sus letras, convertirla de nuevo) también cambia su ficha: se pinta
   // mientras corre y una vez al terminar. Antes solo al convertirla, y la ficha se quedaba en «Instalando sus letras».
   let working = false;

@@ -1,5 +1,5 @@
 import { action, api, state, subscribe } from '../../core/api.js';
-import { armedClick, h, dialog, guard, menu, toast } from '../../core/dom.js';
+import { armedClick, h, dialog, guard, menu, toast, unseen } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { kindBadge, kindOf, titleOf } from '../../core/kinds.js';
 import { prefs } from '../../core/prefs.js';
@@ -303,6 +303,27 @@ function mount(el, ctx) {
     ]);
   }
 
+  // Las filas dibujadas, para mover lo de «Al aire» (marca, «pasada», ▶) sin rehacer la lista en cada paso (I2-3).
+  let built = [];
+  function markList() {
+    const liveIndex = items.findIndex((i) => i.id === live?.orderId);
+    for (const { row, index, play } of built) {
+      const isLive = index === liveIndex;
+      row.classList.toggle('live', isLive);
+      row.classList.toggle('past', liveIndex > index);
+      if (row.hasAttribute('aria-current') !== isLive) isLive ? row.setAttribute('aria-current', 'true') : row.removeAttribute('aria-current');
+      const badge = row.querySelector(':scope > .badge.live');
+      if (isLive && !badge) {
+        const mark = h('span', { class: 'badge live' }, 'Al aire');
+        const more = row.querySelector(':scope > .icon-btn');
+        if (play) play.replaceWith(mark);
+        else if (more) more.before(mark);
+        else row.append(mark);
+      }
+      if (!isLive && badge) play ? badge.replaceWith(play) : badge.remove();
+    }
+  }
+
   function renderList() {
     const rows = content();
     summary.textContent = rows.length ? `${plural(rows.length, 'elemento', 'elementos')} · ${rows.reduce((sum, i) => sum + (i.steps || 1), 0)} pasos` : '';
@@ -320,6 +341,7 @@ function mount(el, ctx) {
     const focusedRow = list.contains(document.activeElement) ? document.activeElement.closest('[data-id]') : null;
     const focusedId = focusedRow?.dataset.id;
     const focusedPart = focusedRow && document.activeElement !== focusedRow ? document.activeElement.getAttribute('aria-label') : null;
+    built = [];
     list.replaceChildren(...items.map((item, index) => {
       const more = editable && h('button', { class: 'icon-btn sm', 'aria-label': 'Opciones', onclick: (e) => { e.stopPropagation(); rowMenu(e.currentTarget, item, index); } }, icon('dots-three', 16));
       if (item.kind === 'section') {
@@ -327,7 +349,8 @@ function mount(el, ctx) {
       }
       n += 1;
       const isLive = index === liveIndex;
-      return h('div', {
+      const play = ctx.canProject && h('button', { class: 'icon-btn sm', 'aria-label': `Proyectar ${item.title}`, onclick: (e) => { e.stopPropagation(); show(item.id); } }, icon('play', 14));
+      const row = h('div', {
         class: `orow${isLive ? ' live' : ''}${liveIndex > index ? ' past' : ''}${item.id === selectedId ? ' selected' : ''}`,
         dataset: { id: item.id }, draggable: editable, title: item.title,
         // Con el teclado se llega con Tab, e Intro o Espacio hacen lo mismo que un clic.
@@ -346,10 +369,10 @@ function mount(el, ctx) {
       h('span', { class: 'num' }, String(n)),
       kindBadge(item.kind),
       h('span', { class: 'item-text' }, h('strong', {}, item.title), h('small', {}, describe(item))),
-      isLive
-        ? h('span', { class: 'badge live' }, 'Al aire')
-        : ctx.canProject && h('button', { class: 'icon-btn sm', 'aria-label': `Proyectar ${item.title}`, onclick: (e) => { e.stopPropagation(); show(item.id); } }, icon('play', 14)),
+      isLive ? h('span', { class: 'badge live' }, 'Al aire') : play,
       more);
+      built.push({ row, index, play });
+      return row;
     }));
     if (focusedId) {
       const row = [...list.querySelectorAll('[data-id]')].find((r) => r.dataset.id === focusedId);
@@ -613,7 +636,7 @@ function mount(el, ctx) {
     const following = !selectedId || !live?.orderId || selectedId === live.orderId;
     live = next || null;
     if (!items.length) return;
-    renderList();
+    if (!unseen(el)) markList();
     // La selección acompaña a lo que está al aire cuando se avanza por el orden.
     if (moved && following && !collapsed && items.some((i) => i.id === next.orderId)) select(next.orderId, { reveal: true });
     else if (selectedId) renderDetail(items.find((i) => i.id === selectedId));
@@ -624,7 +647,10 @@ function mount(el, ctx) {
   setView(view);
 
   return {
-    onShow: placeDetail,
+    onShow() {
+      markList();
+      placeDetail();
+    },
     keys(e) {
       const rows = content();
       const index = rows.findIndex((i) => i.id === selectedId);
