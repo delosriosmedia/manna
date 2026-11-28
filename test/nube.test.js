@@ -23,6 +23,7 @@ import { startFakeGoogle } from '../scripts/lib/google-falso.mjs';
 import { expired } from '../server/modules/super/drive.js';
 import { clockWarning, serverUrl } from '../server/modules/cloud/index.js';
 import { createContent, pick } from '../server/modules/cloud/contenido.js';
+import { Store } from '../server/core/store.js';
 
 // Las letras que falten no se buscan en internet: un repositorio que no contesta (Manna las busca solo al convertir una
 // presentación desde el 2026-11-14).
@@ -687,4 +688,47 @@ test('el himnario de la nube no llena el disco', () => {
   assert.deepEqual(keys(pick(list, { all: true, soon, room: 2 * GB })), [['Prueba.xmm', 'Letras.md', '002 Otro himno.mp4'], true], 'solo lo de los próximos cultos');
   assert.deepEqual(keys(pick(list, { all: false, soon, room: 2 * GB })), [['Prueba.xmm', 'Letras.md', '002 Otro himno.mp4'], false], 'desde la nube, lo de siempre');
   assert.deepEqual(keys(pick(list, { all: true, soon, room: 0.5 * GB })), [[], true], 'ni eso cabe: nada');
+});
+
+test('fill() de la nube espera mientras algo suena al aire (S3-5)', async () => {
+  const dir = fs.mkdtempSync(path.join(tmp, 'fill-espera-'));
+  const biblesDir = path.join(dir, 'biblias');
+  const hymnsDir = path.join(dir, 'himnario');
+  const store = new Store();
+  store.register('projection', { mode: 'live' });
+  store.register('live', { state: { clock: { playing: true } } });
+  const srv = http.createServer((_req, res) => { res.end('x'); });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  let close = () => {};
+  const asked = [];
+  const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+  try {
+    const content = createContent({ dataDir: dir, biblesDir, hymnsDir, store, services: {}, onClose: (fn) => { close = fn; } }, {
+      ask: async () => ({ files: [{ key: 'Biblias/A.xmm', size: 1 }, { key: 'Biblias/B.xmm', size: 1 }] }),
+      link: async (key) => {
+        asked.push(key);
+        if (asked.length === 1) store.set('live', { state: { clock: { playing: true } } });
+        return `${base}/${key}`;
+      },
+      mode: () => 'completo',
+      onProgress: () => {},
+      pauseMs: 30,
+    });
+    const done = content.fill();
+    await wait(120);
+    assert.deepEqual(asked, [], 'mientras suena algo al aire no empieza a bajar');
+
+    store.set('live', { state: { clock: { playing: false } } });
+    await wait(120);
+    assert.deepEqual(asked, ['Biblias/A.xmm'], 'baja el primero y vuelve a esperar si empieza a sonar otro');
+
+    store.set('projection', { mode: 'black' });
+    await done;
+    assert.deepEqual(asked, ['Biblias/A.xmm', 'Biblias/B.xmm'], 'en negro no está al aire y termina de bajar');
+  } finally {
+    close();
+    srv.closeAllConnections();
+    await new Promise((resolve) => srv.close(resolve));
+  }
 });

@@ -25,8 +25,12 @@ export function pick(list, { all, soon, room }) {
   return { wanted: fits(needed) ? needed : [], full: true };
 }
 
-export function createContent(app, { ask, link, mode, onProgress }) {
+export function createContent(app, { ask, link, mode, onProgress, pauseMs = 2000 }) {
   const listFile = path.join(app.dataDir, 'nube-contenido.json');
+  const playingNow = () => app.store?.get('projection')?.mode === 'live' && app.store?.get('live')?.state?.clock?.playing === true;
+  const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); });
+  let closed = false;
+  app.onClose?.(() => { closed = true; });
   let files = null;
   try { files = JSON.parse(fs.readFileSync(listFile, 'utf8')).files; } catch { /* aún no se pidió */ }
 
@@ -130,6 +134,9 @@ export function createContent(app, { ask, link, mode, onProgress }) {
       let failed = 0;
       const tell = () => onProgress({ done, total: wanted.length, failed, ...(full && { full }) });
       for (const { key } of wanted) {
+        // Mientras suena un video o un himno al aire, ceder el paso al culto (S3-5).
+        while (playingNow() && !closed) await wait(pauseMs);
+        if (closed) return;
         tell();
         try { await fetchKey(key); } catch { failed += 1; }
         done += 1;
