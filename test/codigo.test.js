@@ -150,6 +150,22 @@ test('la huella del código cambia cuando cambia un archivo del servidor o la ve
   assert.equal(codeSignature(path.join(tmp, 'no-existe')), null);
 });
 
+test('la huella con caché no relee los archivos si su tamaño y fecha no cambiaron, y da la misma huella', (t) => {
+  const root = path.join(tmp, 'huella-cache');
+  fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'package.json'), '{"version":"1.0.0"}');
+  fs.writeFileSync(path.join(root, 'server', 'a.js'), 'export const a = 1;');
+  const cache = {};
+  const first = codeSignature(root, cache);
+  assert.equal(first, codeSignature(root));
+  const read = t.mock.method(fs, 'readFileSync');
+  assert.equal(codeSignature(root, cache), first);
+  assert.equal(read.mock.callCount(), 0, 'sin cambios no lee ningún archivo');
+  fs.writeFileSync(path.join(root, 'server', 'a.js'), 'export const a = 22;');
+  assert.notEqual(codeSignature(root, cache), first);
+  assert.ok(read.mock.callCount() > 0, 'con un cambio sí los lee');
+});
+
 // ---- Piezas pequeñas de la interfaz que no necesitan navegador ----
 
 test('whenLabel dice cuándo se agregó algo: hoy, ayer o la fecha', () => {

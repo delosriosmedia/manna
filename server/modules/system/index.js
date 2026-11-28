@@ -180,8 +180,9 @@ export default function setup(app) {
   // para no avisar a mitad de una copia de archivos.
   let changes = 0;
   let codeTimer = null;
+  const codeCache = {};
   function checkCode() {
-    const now = codeSignature(app.rootDir);
+    const now = codeSignature(app.rootDir, codeCache);
     changes = now && now !== app.build ? changes + 1 : 0;
     if (changes < 2) return;
     clearInterval(codeTimer);
