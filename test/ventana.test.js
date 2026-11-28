@@ -1,5 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../server/core/app.js';
+import projection from '../server/modules/projection/index.js';
 import { createProjectorWindow } from '../server/modules/projection/ventana.js';
 
 // La ventana de proyección del equipo principal, con pantallas y un Chrome de mentira (auditoría integral, S5-08 y
@@ -70,4 +76,51 @@ test('mientras una consulta de pantallas sigue, no se lanza otra', async () => {
   await both;
   assert.equal(asked, 1, 'una sola consulta');
   assert.equal(state.opened, 1);
+});
+
+test('sin ventana (windowless), reconcile no consulta las pantallas (S3-7)', async () => {
+  let asked = 0;
+  const state = { on: true, display: {} };
+  const projector = createProjectorWindow({
+    list: async () => { asked += 1; return { supported: true, screens: SCREENS }; },
+    windowless: true,
+    open: () => { throw new Error('no debe abrir ventana'); },
+    isOn: () => state.on,
+    turnOff: () => { state.on = false; },
+    publish: (next) => { Object.assign(state.display, next); },
+  });
+  await projector.reconcile();
+  assert.equal(asked, 0);
+  assert.equal(projector.isOpen(), false);
+  assert.deepEqual(state.display, { supported: true, hasSecond: false, open: false });
+});
+
+test('con MANNA_SIN_VENTANA o modo nube, listening no programa el sondeo de pantallas (S3-7)', async (t) => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'manna-ventana-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }));
+
+  for (const env of [{ MANNA_SIN_VENTANA: '1' }, { MANNA_NUBE: '1' }]) {
+    const prev = {};
+    for (const [k, v] of Object.entries(env)) { prev[k] = process.env[k]; process.env[k] = v; }
+    const dataDir = path.join(tmp, Object.keys(env)[0]);
+    const app = createApp({ rootDir, dataDir, biblesDir: path.join(tmp, 'biblias') });
+    for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    await projection(app);
+    try {
+      const intervals = [];
+      const realSetInterval = globalThis.setInterval;
+      const mockInterval = t.mock.method(globalThis, 'setInterval', (fn, ms, ...args) => {
+        intervals.push(ms);
+        return realSetInterval(fn, ms, ...args);
+      });
+      app.store.emit('listening');
+      await new Promise((resolve) => setImmediate(resolve));
+      mockInterval.mock.restore();
+      assert.deepEqual(intervals, [], 'no programa setInterval para pantallas sin ventana');
+      await assert.rejects(() => app.run('projection.display', { on: true }), { status: 409 });
+    } finally {
+      await app.close();
+    }
+  }
 });

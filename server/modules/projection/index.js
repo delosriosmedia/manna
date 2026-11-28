@@ -476,8 +476,7 @@ export default function setup(app) {
   const reconcile = () => projector.reconcile();
 
   app.action('projection.display', { permission: 'system.display' }, async ({ on }) => {
-    const { screens } = await listScreens();
-    if (on && (windowless || !secondScreen(screens))) {
+    if (on && (windowless || !secondScreen((await listScreens()).screens))) {
       throw new HttpError(409, 'No hay una segunda pantalla conectada al equipo principal.');
     }
     saved.data.displayOn = Boolean(on);
@@ -551,14 +550,24 @@ export default function setup(app) {
   }
 
   let timer = null;
+  let closed = false;
+  // Encadenado al terminar cada consulta para que en Windows no se acumulen procesos de PowerShell si tardan.
+  function poll() {
+    if (closed) return;
+    reconcile().finally(() => {
+      if (closed) return;
+      timer = setTimeout(poll, SCREEN_POLL_MS);
+      timer.unref();
+    });
+  }
   store.on('listening', () => {
     if (app.blocked) return; // otro Manna ya tiene la proyección
-    reconcile();
-    timer = setInterval(reconcile, SCREEN_POLL_MS);
-    timer.unref();
+    if (windowless) { reconcile(); return; }
+    poll();
   });
   app.onClose(() => {
-    clearInterval(timer);
+    closed = true;
+    clearTimeout(timer);
     page?.child?.kill();
     projector.close();
   });

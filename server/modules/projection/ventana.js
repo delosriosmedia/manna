@@ -50,13 +50,18 @@ export function createProjectorWindow({ list, open, isOn, turnOff, publish, wind
     return running;
   }
   async function check() {
+    if (windowless) {
+      if (child) close();
+      publish({ supported: true, hasSecond: false, open: false });
+      return;
+    }
     const { supported, screens } = await list();
     // Una consulta que falló o se pasó de tiempo no dice que se haya quitado la pantalla: la ventana no se toca.
     if (!supported) {
       publish({ supported });
       return;
     }
-    const target = windowless ? null : secondScreen(screens);
+    const target = secondScreen(screens);
     const want = isOn() && Boolean(target);
     if (want && !child) openOn(target);
     else if (!want && child) close();
