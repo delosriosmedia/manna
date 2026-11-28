@@ -4106,7 +4106,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
     await chrome.send('Page.navigate', { url: `${twinUrl}/control` });
     await sleep(3000);
     const notice = `document.querySelector('.blocked')`;
-    check('el segundo Manna lo dice en toda la pantalla, con dónde está el otro', await run(`return Boolean(${notice}) && ${notice}.textContent.includes('Ya hay otro Manna funcionando') && ${notice}.textContent.includes('localhost:${PORT}')`));
+    check('el segundo Manna lo dice en toda la pantalla, con dónde está el otro', await run(`return Boolean(${notice}) && ${notice}.textContent.includes('Ya hay otro Manna funcionando') && ${notice}.textContent.includes('127.0.0.1:${PORT}')`));
     check('y no acepta órdenes', (await run(`return await ${post('projection.mode', { mode: 'black' })}`)) === 409);
     await click(`[...${notice}.querySelectorAll('.btn')].find((b) => b.textContent === 'Volver a comprobar')`);
     await sleep(2000);
