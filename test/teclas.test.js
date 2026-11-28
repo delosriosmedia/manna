@@ -19,11 +19,22 @@ test('las flechas llegan a la página de una ventana abierta con depuración', {
   const chrome = spawn(browser, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', page], { stdio: 'ignore' });
   try {
     assert.equal(await sendKeys(path.join(profile, 'no-existe'), ['ArrowRight']), false, 'sin ventana, dice que no pudo');
-    let sent = false;
+    // Primero, que la página esté cargada: las teclas que llegan mientras carga se pierden, y con un Chrome que abre
+    // su puerto antes de cargarla la prueba fallaba sin que fallara Manna (Windows de GitHub, 2026-11-28). En el culto,
+    // las flechas llegan con la página abierta desde hace rato.
     // Hasta 30 s: en el Windows de GitHub, Chrome tardó a veces más de 10 s en abrir su puerto de depuración (2026-11-06).
-    for (let i = 0; i < 150 && !sent; i += 1) {
-      await sleep(200);
+    const loaded = async () => {
+      try {
+        const port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+        const ws = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.url.startsWith('data:'));
+        return Boolean(ws && ws.title === '0');
+      } catch { return false; }
+    };
+    for (let i = 0; i < 150 && !(await loaded()); i += 1) await sleep(200);
+    let sent = false;
+    for (let i = 0; i < 50 && !sent; i += 1) {
       sent = await sendKeys(profile, ['ArrowRight', 'ArrowRight', 'Enter', 'ArrowLeft', 'ArrowRight']);
+      if (!sent) await sleep(200);
     }
     assert.ok(sent, 'Chrome aceptó las teclas');
     const port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
