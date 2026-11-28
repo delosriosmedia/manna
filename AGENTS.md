@@ -10,5 +10,6 @@ Este proyecto guarda sus instrucciones en archivos pensados para Claude Code, pe
 6. `CHANGELOG.md` — historial de cambios por versión.
 7. `README.md` — documentación para quien usa la app.
 8. `docs/odd.md` — riesgos, dónde se ensaya y cómo se vuelve atrás.
+9. `docs/BITACORA.md` — qué hizo cada sesión de asistente; léela al entrar y añade tu entrada al salir.
 
 Al terminar cualquier cambio, actualiza estos documentos según `.claude/rules/documentacion.md`.

@@ -13,6 +13,7 @@ Diseño web: dueño del estilo = minimalist-ui · etapa = mejora de la bienvenid
 1. De `docs/ESTADO.md` (150 KB) lee solo «Próximos pasos» y «Decisiones pendientes del dueño»; lo demás, cuando la tarea lo toque. El trabajo en curso sigue `docs/PLAN.md` (330 KB), fase a fase: lee solo la fase en curso y su seguimiento.
 2. Las reglas detalladas están en `.claude/rules/` (arquitectura, servidor, web, biblias, pruebas, documentación y la nube).
 3. Antes de tocar cualquier pantalla, lee `DESIGN.md`: el sistema de diseño de la interfaz.
+4. Lee las últimas entradas de `docs/BITACORA.md` y, al terminar la sesión, añade la tuya (herramienta, modelo, rama, commits, qué quedó).
 
 ## Comandos
 
