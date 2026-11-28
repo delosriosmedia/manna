@@ -102,10 +102,16 @@ export function createStage(container, { sound: initialSound = false, thumbnail 
       // El que tapa ajusta su letra en su capa (--fit), no en todo el escenario: lo que está al aire tiene la suya.
       layer.view = def.draw(host, { stage: layer.cover ? layer.el : container, layer: true });
       layer.key = key;
+      layer.sig = '';
     }
     if (layer.cover && layer.view) paintBackground(layer.cover.back, layer.cover.veil);
     layer.item = layer.view ? { ...slot.content, uid: slot.uid } : null;
-    if (layer.view) layer.view.update(layer.item, { mode: 'live', styles });
+    // update solo si cambió lo que lleva la capa: rehacer su texto y reajustarlo en cada parche forzaba el diseño (E5-08).
+    const sig = layer.view && JSON.stringify([layer.item, styles]);
+    if (layer.view && sig !== layer.sig) {
+      layer.sig = sig;
+      layer.view.update(layer.item, { mode: 'live', styles });
+    }
     const on = Boolean(layer.view) && slot.visible;
     layer.el.style.visibility = on ? '' : 'hidden';
     layer.view?.visible?.(on && document.visibilityState === 'visible');
