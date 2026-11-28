@@ -174,9 +174,14 @@ export function createStylePanel(container) {
     field('Oscurecer el fondo', overlay, overlayValue),
   );
 
+  let shown = ''; // lo que muestran las muestras de fondo ahora: solo se rehacen si cambia
   subscribe('projection', (projection) => {
-    const { styles } = projection;
-    renderBackgrounds(projection);
+    const { styles, backgrounds } = projection;
+    const swatchKey = JSON.stringify([styles.backgroundType, styles.bgGradient, styles.bgColor, styles.bgImage, backgrounds]);
+    if (swatchKey !== shown) {
+      shown = swatchKey;
+      renderBackgrounds(projection);
+    }
     for (const [key, set] of Object.entries(controls)) {
       // No pisar el control que el usuario está moviendo en este momento.
       if (!container.contains(document.activeElement) || document.activeElement.type !== 'range') set(styles[key]);
