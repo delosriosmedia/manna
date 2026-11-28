@@ -24,7 +24,8 @@ Rama: `fase-53` (con `fase-53-web` juntada) · Commits: de `2808812` al de los d
 - Hecho: la fase 53 (rendimiento) entera, sin publicar. 53.1 servidor: Orchestrator (Neon) los puntos 1 a 5, Sonnet · high del 6 al 11. 53.2 interfaz: Sonnet · high. Medida antes y después en `data/auditoria-2026-11-05/rendimiento-53/` (solo en el Mac de desarrollo).
 - A medias: nada de la fase; S71 en PLAN, sección 11, junta lo que quedó fuera.
 - Publicada: la 1.73.2 en `main` y en GitHub, con sus instaladores (el dueño lo pidió para `pruebas`). La prueba de las flechas fallaba en Windows también con la 1.73.1: se corrigió la prueba (c39089d).
-- Para el siguiente: desplegar la 1.73.2 en `pruebas` y `admin` (`.claude/rules/nube.md`, «Desplegar»; el paquete ya probado es `data/despliegue/manna-1.73.2-20261128-1336.zip` del worktree `fase-53`). El conector de Hostinger de claude.ai de esta sesión es el de la cuenta de Yariguíes: hace falta el de la cuenta de Manna (`u887958304`). Después, `nv` ( `nv` solo con su visto bueno y nunca un sábado por la mañana). Falta medir en el PC de Leidy y en un celular de verdad. `agy -p` sin `--mode` puede quedarse sin permiso para correr comandos a mitad del encargo: para lo que necesite pruebas, mejor un agente de Claude Code.
+- Desplegada: la 1.73.2 en `pruebas` y `admin` (2026-11-28, por el conector `hostinger`, que tiene la cuenta de Manna; el Hostinger Connector de claude.ai es el de Yariguíes). Para la carpeta de Manna quedó además `hostinger-manna` (local), pendiente de iniciar sesión con `/mcp`.
+- Para el siguiente: `nv` y `central`, solo cuando el dueño apruebe la 1.73.2 en `pruebas`, y nunca un sábado por la mañana. Antigravity, solo por el buzón (regla del dueño): nada de `agy -p`.
 
 ## 2026-11-28 · Orca · Claude Opus 5.5
 
