@@ -23,18 +23,19 @@ export function applyTextStyles(inner, styles) {
 }
 
 // Reduce el texto hasta que quepa: un versículo largo nunca se sale de la pantalla.
-// stage: el escenario (lleva la variable --fit); host: el área disponible; inner: el bloque de texto.
-export function fitText(stage, host, inner) {
+// host: el área disponible; inner: el bloque de texto, que lleva la variable --fit (la heredan sus letras; en el escenario la
+// heredarían también las capas y lo que está al aire, y forzaría el diseño de todo).
+export function fitText(host, inner) {
   const available = host.clientHeight - parseFloat(getComputedStyle(host).paddingTop) * 2;
   if (available <= 0) return;
   let lo = 0.2;
   let hi = 1;
-  stage.style.setProperty('--fit', 1);
+  inner.style.setProperty('--fit', 1);
   if (inner.offsetHeight <= available) return;
   for (let i = 0; i < 8; i += 1) {
     const mid = (lo + hi) / 2;
-    stage.style.setProperty('--fit', mid);
+    inner.style.setProperty('--fit', mid);
     if (inner.offsetHeight <= available) lo = mid; else hi = mid;
   }
-  stage.style.setProperty('--fit', lo);
+  inner.style.setProperty('--fit', lo);
 }

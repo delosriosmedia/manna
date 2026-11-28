@@ -20,7 +20,7 @@ registerKind('text', {
     const ref = h('div', { class: 'stage-ref' });
     const inner = h('div', { class: 'stage-inner' }, text, ref);
     host.replaceChildren(inner);
-    const fit = () => fitText(stage, host, inner);
+    const fit = () => fitText(host, inner);
     const observer = new ResizeObserver(fit);
     observer.observe(stage);
 
@@ -39,7 +39,6 @@ registerKind('text', {
       },
       destroy() {
         observer.disconnect();
-        stage.style.removeProperty('--fit');
       },
     };
   },
