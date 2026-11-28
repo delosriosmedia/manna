@@ -732,3 +732,14 @@ test('fill() de la nube espera mientras algo suena al aire (S3-5)', async () => 
     await new Promise((resolve) => srv.close(resolve));
   }
 });
+
+test('la nube no republica su estado cada minuto si nada cambió', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const nube = await serve('nube-reloj', { MANNA_NUBE: '1', MANNA_CLAVE_ALTA: 'clave-reloj' });
+  let changes = 0;
+  nube.app.store.on('change', (ns) => { if (ns === 'cloud') changes += 1; });
+  t.mock.timers.tick(60_000);
+  t.mock.timers.tick(60_000);
+  assert.equal(changes, 0, 'sin cambios en la vista, no hay parche');
+  t.mock.timers.reset();
+});

@@ -85,7 +85,15 @@ function cloudSide(app) {
     };
   };
   store.register('cloud', view());
-  const publish = () => store.set('cloud', view());
+  // Solo se publica si la vista cambió: el reloj la mira cada minuto aunque nada haya pasado.
+  let published = JSON.stringify(store.get('cloud'));
+  const publish = () => {
+    const now = view();
+    const text = JSON.stringify(now);
+    if (text === published) return;
+    published = text;
+    store.set('cloud', now);
+  };
   // «Conectado» depende del reloj: se vuelve a mirar cada minuto.
   const timer = setInterval(publish, 60_000);
   timer.unref();
