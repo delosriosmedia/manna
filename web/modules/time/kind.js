@@ -1,4 +1,4 @@
-import { h } from '../../core/dom.js';
+import { h, setText } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { action, serverNow, state, subscribe } from '../../core/api.js';
 import { registerKind } from '../../core/kinds.js';
@@ -83,9 +83,9 @@ registerKind('clock', {
       if (!item) return;
       const now = serverNow();
       const r = readout(item, timer, now);
-      if (digits.textContent !== r.text) digits.textContent = r.text;
-      suffix.textContent = r.suffix;
-      suffix.hidden = !r.suffix;
+      setText(digits, r.text);
+      setText(suffix, r.suffix);
+      if (suffix.hidden !== !r.suffix) suffix.hidden = !r.suffix;
       arc.setAttribute('stroke-dashoffset', RING * (1 - r.progress));
       fill.style.transform = `scaleX(${r.progress})`;
       root.dataset.done = r.done ? '1' : '0';
@@ -161,7 +161,7 @@ registerKind('clock', {
     const send = (type, extra = {}) => item?.id && action(type, { id: item.id, ...extra }).catch(() => {});
     const paint = () => {
       const timer = item?.id ? timerOf(item.id) : null;
-      digits.textContent = item ? readout(item, timer).text : '';
+      setText(digits, item ? readout(item, timer).text : '');
     };
     const frames = everyFrame(paint);
     const refresh = () => {
@@ -199,7 +199,7 @@ registerKind('clock', {
     const less = mando({ label: '−1 min', onclick: () => send('time.adjust', { minutes: -1 }) });
     const more = mando({ label: '+1 min', onclick: () => send('time.adjust', { minutes: 1 }) });
     host.replaceChildren(digits, toggle, less, more, mandoVacio(), api.more());
-    const paint = () => { digits.textContent = item ? readout(item, item.id ? timerOf(item.id) : null).text : ''; };
+    const paint = () => setText(digits, item ? readout(item, item.id ? timerOf(item.id) : null).text : '');
     const frames = everyFrame(paint);
     const refresh = () => {
       const timer = item?.id ? timerOf(item.id) : null;
@@ -229,7 +229,7 @@ registerKind('clock', {
       h('button', { class: 'ix-btn', title: 'Volver al principio', 'aria-label': `Volver al principio: ${item.title}`, onclick: () => send('time.reset') }, icon('arrow-counter-clockwise', 14)),
       plus);
     const send = (type, extra = {}) => action(type, { id: item.id, ...extra }).catch(() => {});
-    const paint = () => { digits.textContent = readout(item, timerOf(item.id)).text; };
+    const paint = () => setText(digits, readout(item, timerOf(item.id)).text);
     const frames = everyFrame(paint);
     let shown = null;
     const refresh = () => {
