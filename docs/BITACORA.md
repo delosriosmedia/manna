@@ -17,6 +17,14 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-11-28 · Orca · Claude Opus 5.5 (fase 53)
+
+Rama: `fase-53` (con `fase-53-web` juntada) · Commits: de `2808812` al de los documentos
+
+- Hecho: la fase 53 (rendimiento) entera, sin publicar. 53.1 servidor: Orchestrator (Neon) los puntos 1 a 5, Sonnet · high del 6 al 11. 53.2 interfaz: Sonnet · high. Medida antes y después en `data/auditoria-2026-11-05/rendimiento-53/` (solo en el Mac de desarrollo).
+- A medias: nada de la fase; S71 en PLAN, sección 11, junta lo que quedó fuera.
+- Para el siguiente: publicar con `/publicar` cuando el dueño lo diga (primero `pruebas`; `nv` solo con su visto bueno y nunca un sábado por la mañana). Falta medir en el PC de Leidy y en un celular de verdad. `agy -p` sin `--mode` puede quedarse sin permiso para correr comandos a mitad del encargo: para lo que necesite pruebas, mejor un agente de Claude Code.
+
 ## 2026-11-28 · Orca · Claude Opus 5.5
 
 Rama: `fase-52-5` · Commits: el de esta bitácora
