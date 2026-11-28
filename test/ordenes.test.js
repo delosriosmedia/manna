@@ -263,3 +263,46 @@ test('al quitar a un usuario, sus órdenes pasan al administrador que lo quita (
   const list = (await admin.state()).orders.list.map((o) => `${o.name}:${o.ownerName}`).sort();
   assert.deepEqual(list, ['Alabanza (2):Administrador', 'Alabanza:Administrador', 'Jóvenes:Administrador']);
 });
+
+test('el latido se guarda en orden-latido.json sin reescribir orden.json, y respeta el alive viejo al actualizar (S3-8)', async (t) => {
+  const beatFile = (name) => path.join(tmp, name, 'orden-latido.json');
+  const m = await open(t, 'latido');
+  const first = await m.run('order.create', { name: 'Primero' });
+  await m.run('order.create', { name: 'Segundo' });
+  await m.run('order.use', { id: first.id });
+  m.app.storage.flushAll();
+
+  assert.ok(fs.existsSync(beatFile('latido')), 'crea orden-latido.json');
+  assert.ok(JSON.parse(fs.readFileSync(beatFile('latido'), 'utf8')).alive > 0);
+  assert.equal('alive' in JSON.parse(fs.readFileSync(file('latido'), 'utf8')), false, 'orden.json no lleva alive');
+
+  const oldTime = new Date(Date.now() - 10_000);
+  fs.utimesSync(file('latido'), oldTime, oldTime);
+  const before = fs.statSync(file('latido')).mtimeMs;
+  await m.close();
+  assert.equal(JSON.parse(fs.readFileSync(beatFile('latido'), 'utf8')).alive, 0, 'al apagar se pone a 0');
+  assert.equal(fs.statSync(file('latido')).mtimeMs, before, 'apagar no reescribe orden.json');
+
+  // Corte de menos de 15 minutos en orden-latido.json.
+  const stored = JSON.parse(fs.readFileSync(file('latido'), 'utf8'));
+  fs.writeFileSync(file('latido'), JSON.stringify({ ...stored, active: first.id }));
+  fs.writeFileSync(beatFile('latido'), JSON.stringify({ alive: Date.now() - 5 * 60_000 }));
+  const soon = await open(t, 'latido');
+  assert.equal(soon.order().active, first.id);
+  await soon.close();
+
+  // Corte de más de 15 minutos en orden-latido.json.
+  fs.writeFileSync(file('latido'), JSON.stringify({ ...stored, active: first.id }));
+  fs.writeFileSync(beatFile('latido'), JSON.stringify({ alive: Date.now() - 20 * 60_000 }));
+  const late = await open(t, 'latido');
+  assert.equal(late.order().active, null);
+  await late.close();
+
+  // Primer arranque tras actualizar desde antes de orden-latido.json: si orden-latido.json no existe, vale el alive viejo.
+  fs.rmSync(beatFile('latido'), { force: true });
+  fs.writeFileSync(file('latido'), JSON.stringify({ ...stored, active: first.id, alive: Date.now() - 5 * 60_000 }));
+  const upgraded = await open(t, 'latido');
+  assert.equal(upgraded.order().active, first.id);
+  await upgraded.close();
+  assert.equal('alive' in JSON.parse(fs.readFileSync(file('latido'), 'utf8')), false, 'limpia el alive antiguo');
+});

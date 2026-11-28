@@ -27,6 +27,7 @@ export default function setup(app) {
   const { store, services, sessions } = app;
   const { users } = sessions;
   const saved = app.storage('orden', { items: null });
+  const heartbeat = app.storage('orden-latido', { alive: 0 });
   const data = saved.data;
 
   const legacy = !data.draft && !data.version;
@@ -43,7 +44,8 @@ export default function setup(app) {
     Object.assign(data, { saved: first ? [first] : [], active: first?.id || null });
     delete data.items;
   }
-  if (data.version !== 2) {
+  const migrated = data.version !== 2;
+  if (migrated) {
     // Fase 35: cada orden con su dueño (el administrador, los de antes) y su fecha; el orden sin nombre, si tenía algo,
     // pasa a ser uno más, con el nombre de siempre.
     const admin = users.firstAdmin().id;
@@ -62,7 +64,12 @@ export default function setup(app) {
   // los dos lados sin conexión (decisión 63, C).
   data.deleted ||= [];
   data.conflicts ||= [];
-  if (!legacy && process.env.MANNA_REINICIO !== '1' && !(Date.now() - (data.alive || 0) < KEEP_MS)) data.active = null;
+  // Al actualizar desde antes de orden-latido.json, se respeta el alive que traía orden.json ese primer arranque.
+  const hadAlive = 'alive' in data;
+  const lastAlive = heartbeat.data.alive || data.alive || 0;
+  if (hadAlive) delete data.alive;
+  const prevActive = data.active;
+  if (!legacy && process.env.MANNA_REINICIO !== '1' && !(Date.now() - lastAlive < KEEP_MS)) data.active = null;
   const find = (id) => data.saved.find((o) => o.id === id) || null;
   if (!find(data.active)) data.active = null;
   // Al abrir Manna sin nada en uso, si hay un solo orden con la fecha de hoy, ese pasa a la cola (S51).
@@ -70,14 +77,15 @@ export default function setup(app) {
     const today = data.saved.filter((o) => o.date === dayOf());
     if (today.length === 1) data.active = today[0].id;
   }
-  data.alive = Date.now();
-  saved.save();
-  const beat = setInterval(() => { data.alive = Date.now(); saved.save(); }, BEAT_MS);
+  if (legacy || migrated || hadAlive || data.active !== prevActive) saved.save();
+  heartbeat.data.alive = Date.now();
+  heartbeat.save();
+  const beat = setInterval(() => { heartbeat.data.alive = Date.now(); heartbeat.save(); }, BEAT_MS);
   beat.unref?.();
   app.onClose(() => {
     clearInterval(beat);
-    data.alive = 0;
-    saved.save();
+    heartbeat.data.alive = 0;
+    heartbeat.save();
   });
 
   const inUse = () => find(data.active);
