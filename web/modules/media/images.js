@@ -1,5 +1,5 @@
 import { action, state, subscribe } from '../../core/api.js';
-import { cutName, h, guard, menu, toast } from '../../core/dom.js';
+import { cutName, h, guard, markLive, menu, toast, unseen } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { IMAGE_ACCEPT } from '../../core/images.js';
 import { kindBadge } from '../../core/kinds.js';
@@ -105,13 +105,20 @@ export function createImagesPanel(ctx, lib) {
     render();
   }
 
+  const onAirUrl = () => (state.projection?.mode === 'live' && state.projection.item?.kind === 'image' ? state.projection.item.url : null);
+  // Un cambio de lo que está al aire solo mueve la marca «Al aire» de una tarjeta a otra, sin rehacer la rejilla (I2-3).
+  function markAir() {
+    const onAir = onAirUrl();
+    for (const card of grid.children) markLive(card, card.querySelector('.media-thumb'), card.dataset.url === onAir);
+  }
+
   function render() {
     const list = images();
     if (current()) awaited = null;
     else if (selected !== awaited) selected = null;
-    const onAir = state.projection?.mode === 'live' && state.projection.item?.kind === 'image' ? state.projection.item.url : null;
+    const onAir = onAirUrl();
 
-    grid.replaceChildren(...list.map((image) => h('div', { class: `media-card${image.id === selected ? ' selected' : ''}${image.url === onAir ? ' live' : ''}`, dataset: { id: image.id, ...(ctx.can('media.edit') && { drag: image.id, name: image.name }) } },
+    grid.replaceChildren(...list.map((image) => h('div', { class: `media-card${image.id === selected ? ' selected' : ''}${image.url === onAir ? ' live' : ''}`, dataset: { id: image.id, url: image.url, ...(ctx.can('media.edit') && { drag: image.id, name: image.name }) } },
       h('button', { class: 'media-pick', 'aria-pressed': image.id === selected, onclick: () => select(image.id), ondblclick: () => { select(image.id); project(); } },
         h('span', { class: 'media-thumb' }, h('img', { src: image.thumb || image.url, alt: '', loading: 'lazy' }), kindBadge('image'),
           image.url === onAir && h('span', { class: 'badge live' }, 'Al aire')),
@@ -142,7 +149,7 @@ export function createImagesPanel(ctx, lib) {
     }
   }
   subscribe('media', render);
-  subscribe('projection', render);
+  subscribe('projection', () => { if (!unseen(el)) markAir(); });
 
   return {
     id: 'imagenes', label: 'Imágenes', kind: 'image', el, bar, side: preview.side,

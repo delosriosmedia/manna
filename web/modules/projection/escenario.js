@@ -183,8 +183,8 @@ export function createEscenario(ctx) {
   const playButton = (item, cls) => h('button', { class: `icon-btn sm ${cls}`, 'aria-label': `Proyectar «${item.title}»`, title: 'Proyectar (Intro)', onclick: projectPrepared }, icon('play', 14));
   const orderItems = () => state.order?.items || [];
   const liveSource = () => state.projection?.item?.source || null;
-  // La cola solo se rehace si cambia lo que muestra (los elementos, el que está al aire o su paso); preparar otro
-  // solo mueve su marca. Al rehacerla, el foco vuelve al mismo botón (data-key).
+  // La cola solo se rehace si cambia lo que muestra (los elementos o el que está al aire); preparar otro solo mueve su
+  // marca y pasar de paso solo cambia las clases de las casillas. Al rehacerla, el foco vuelve al mismo botón (data-key).
   let queueShape = null;
   const focusKey = (el) => el?.closest?.('[data-key]')?.dataset.key || null;
   function renderQueue() {
@@ -195,9 +195,15 @@ export function createEscenario(ctx) {
     const liveId = src?.orderId;
     const at = items.findIndex((i) => i.id === liveId);
     queuePos.textContent = at < 0 ? '' : `${items.slice(0, at + 1).filter((i) => i.kind !== 'section').length} de ${items.filter((i) => i.kind !== 'section').length}`;
-    const shape = JSON.stringify([items.map((i) => [i.id, i.kind, i.title, i.subtitle, i.steps]), liveId, liveId ? src.step ?? 0 : null]);
+    const shape = JSON.stringify([items.map((i) => [i.id, i.kind, i.title, i.subtitle, i.steps]), liveId]);
     if (shape === queueShape) {
       markPrepared();
+      const now = src?.step ?? 0;
+      queueList.querySelectorAll('.step-cell').forEach((cell, k) => {
+        cell.classList.toggle('on', k === now);
+        cell.classList.toggle('done', k < now);
+        if (k === now) cell.setAttribute('aria-current', 'step'); else cell.removeAttribute('aria-current');
+      });
       return;
     }
     queueShape = shape;

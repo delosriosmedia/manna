@@ -1,5 +1,5 @@
 import { action, reportSound } from '../../core/api.js';
-import { h } from '../../core/dom.js';
+import { h, setText } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { everyFrame, formatTime, positionAt } from '../../core/playback.js';
 import { createSender } from '../../core/sender.js';
@@ -162,9 +162,10 @@ export function clipControls(host, { send }) {
   function paint() {
     const position = positionAt(clock);
     if (!dragging) bar.value = position;
-    now.textContent = formatTime(dragging ? Number(bar.value) : position);
+    setText(now, formatTime(dragging ? Number(bar.value) : position));
   }
-  const frames = everyFrame(paint);
+  // La barra, a 4 Hz como máximo: más a menudo no se ve y cada escritura invalida el estilo (I2-2).
+  const frames = everyFrame(paint, 250);
   bar.addEventListener('input', () => {
     dragging = true;
     now.textContent = formatTime(Number(bar.value));
@@ -193,7 +194,7 @@ export function clipControls(host, { send }) {
     const known = clock?.duration != null;
     bar.disabled = !known;
     bar.max = known ? clock.duration : 1;
-    total.textContent = known ? formatTime(clock.duration) : '';
+    setText(total, known ? formatTime(clock.duration) : '');
     const tracks = item?.subtitles || [];
     const signature = tracks.map((track) => track.lang).join();
     if (signature !== offered) {

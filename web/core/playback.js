@@ -19,11 +19,16 @@ export function formatTime(seconds, { tenths = false } = {}) {
   return tenths ? `${text}.${Math.floor((total - s) * 10)}` : text;
 }
 
-// Llama a fn en cada cuadro de pantalla entre start() y stop().
-export function everyFrame(fn) {
+// Llama a fn en cada cuadro de pantalla entre start() y stop(). Con `every` (ms), se salta los cuadros que
+// caen dentro de ese tiempo desde la última llamada.
+export function everyFrame(fn, every = 0) {
   let handle = null;
-  const tick = () => {
-    fn();
+  let last = -Infinity;
+  const tick = (now) => {
+    if (now - last >= every) {
+      last = now;
+      fn();
+    }
     handle = requestAnimationFrame(tick);
   };
   return {

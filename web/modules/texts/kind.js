@@ -20,7 +20,7 @@ registerKind('text', {
     const ref = h('div', { class: 'stage-ref' });
     const inner = h('div', { class: 'stage-inner' }, text, ref);
     host.replaceChildren(inner);
-    const fit = () => fitText(stage, host, inner);
+    const fit = () => fitText(host, inner);
     const observer = new ResizeObserver(fit);
     observer.observe(stage);
 
@@ -39,7 +39,6 @@ registerKind('text', {
       },
       destroy() {
         observer.disconnect();
-        stage.style.removeProperty('--fit');
       },
     };
   },
@@ -141,9 +140,10 @@ registerKind('fixed', {
     host.replaceChildren(root);
     let styles = null;
     const sample = sampler();
+    let seen = true; // una capa oculta no mide nada (visible() lo dice); lo que no es capa siempre se ve
     // Con margen, para que no parpadee sobre algo intermedio.
     const tone = () => {
-      if (thumbnail || !stage?.isConnected) return;
+      if (!seen || thumbnail || !stage?.isConnected) return;
       const l = sample(stage, box.getBoundingClientRect(), styles);
       if (root.dataset.tone === 'light' && l > 0.6) root.dataset.tone = 'dark';
       else if (root.dataset.tone === 'dark' && l < 0.5) root.dataset.tone = 'light';
@@ -159,7 +159,11 @@ registerKind('fixed', {
         root.style.setProperty('--fix-dur', `${Math.max(8, text.textContent.length * (SPEED[look.speed] || SPEED.normal))}s`);
         requestAnimationFrame(tone);
       },
-      visible: (on) => { if (on) tone(); },
+      visible(on) {
+        const was = seen;
+        seen = on;
+        if (on && !was) tone();
+      },
       destroy: () => clearInterval(timer),
     };
   },

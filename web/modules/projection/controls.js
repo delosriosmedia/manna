@@ -3,6 +3,7 @@ import { h, dialog, guard, toast } from '../../core/dom.js';
 import { IMAGE_ACCEPT, prepareImage } from '../../core/images.js';
 import { icon } from '../../core/icons.js';
 import { titleOf } from '../../core/kinds.js';
+import { createSender } from '../../core/sender.js';
 
 const BACKGROUNDS = [
   ['Noche azul', { backgroundType: 'gradient', bgGradient: 'radial-gradient(ellipse at center, #1e293b 0%, #0f172a 100%)' }],
@@ -71,7 +72,9 @@ export function createTestCardButton() {
 
 // Controles de apariencia de la proyección.
 export function createStylePanel(container) {
-  const send = guard((patch) => action('projection.styles', patch));
+  // Arrastrar un deslizador da decenas de valores: se juntan y salen de una en una, y el último siempre llega.
+  const sender = createSender(guard((patch) => action('projection.styles', patch)));
+  const send = (patch) => sender.push(patch);
   const controls = {};
 
   const range = (key, min, max, step, toView, fromView, suffix) => {
@@ -171,9 +174,14 @@ export function createStylePanel(container) {
     field('Oscurecer el fondo', overlay, overlayValue),
   );
 
+  let shown = ''; // lo que muestran las muestras de fondo ahora: solo se rehacen si cambia
   subscribe('projection', (projection) => {
-    const { styles } = projection;
-    renderBackgrounds(projection);
+    const { styles, backgrounds } = projection;
+    const swatchKey = JSON.stringify([styles.backgroundType, styles.bgGradient, styles.bgColor, styles.bgImage, backgrounds]);
+    if (swatchKey !== shown) {
+      shown = swatchKey;
+      renderBackgrounds(projection);
+    }
     for (const [key, set] of Object.entries(controls)) {
       // No pisar el control que el usuario está moviendo en este momento.
       if (!container.contains(document.activeElement) || document.activeElement.type !== 'range') set(styles[key]);

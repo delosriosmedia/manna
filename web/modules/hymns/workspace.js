@@ -1,6 +1,6 @@
 import { action, api, state, subscribe } from '../../core/api.js';
 import { openContent } from '../../core/contenido.js';
-import { armedClick, h, dialog, guard, marked, toast } from '../../core/dom.js';
+import { armedClick, h, dialog, guard, marked, toast, unseen } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { formatTime } from '../../core/playback.js';
 import { prefs } from '../../core/prefs.js';
@@ -223,16 +223,23 @@ function mount(el, ctx) {
     ].filter(Boolean)))];
   }
 
-  // Marca el elegido, el que está al aire y el señalado, sin rehacer los botones.
+  // Lo que ya está marcado en los botones; null si se dibujaron botones nuevos (hay que marcarlos todos).
+  let tiles = null;
+  // Marca el elegido, el que está al aire y el señalado, sin rehacer los botones. Con 613 botones, solo toca los que
+  // ganan o pierden «selected» o «live» (fase 53); si cambian los favoritos, recorre todos.
   function paint() {
     const air = onAir();
-    for (const button of body.querySelectorAll('.hymn')) {
+    const favs = favorites();
+    const same = tiles && tiles.favs === favs.join();
+    const touched = same ? [tiles.selected, selected, tiles.air, air].filter((n) => n != null).flatMap((n) => [...body.querySelectorAll(`.hymn[data-n="${n}"]`)]) : body.querySelectorAll('.hymn');
+    tiles = { selected, air, favs: favs.join() };
+    for (const button of touched) {
       const n = Number(button.dataset.n);
       const live = n === air;
       button.classList.toggle('selected', n === selected);
       button.classList.toggle('live', live);
       button.setAttribute('aria-pressed', n === selected);
-      const fav = favorites().includes(n);
+      const fav = favs.includes(n);
       if (fav !== Boolean(button.querySelector('.hymn-star'))) {
         if (fav) button.append(h('span', { class: 'hymn-star', role: 'img', 'aria-label': 'Favorito' }, icon('star', 12)));
         else button.querySelector('.hymn-star').remove();
@@ -282,6 +289,7 @@ function mount(el, ctx) {
     const key = found ? `buscar|${input.value}|${found.total}` : `${view}|${book.version}${view === 'favorites' ? `|${favorites().join()}` : ''}`;
     if (key !== drawn) {
       drawn = key;
+      tiles = null;
       body.replaceChildren(...(found ? drawResults() : drawLibrary()));
       body.scrollTop = 0;
     }
@@ -378,7 +386,7 @@ function mount(el, ctx) {
     }
   });
   subscribe('hymns', (hymns) => { if (hymns.ready && hymns.version !== book.version) load(); else render(); });
-  subscribe('projection', paint);
+  subscribe('projection', () => { if (!unseen(el)) paint(); });
   subscribe('tools', paint);
 
   return {

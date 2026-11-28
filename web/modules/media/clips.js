@@ -1,5 +1,5 @@
 import { action, connectionIsLocal, state, subscribe, upload } from '../../core/api.js';
-import { cutName, h, go, guard, menu, toast } from '../../core/dom.js';
+import { cutName, h, go, guard, markLive, menu, toast, unseen } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { describeJob } from '../../core/jobs.js';
 import { kindBadge } from '../../core/kinds.js';
@@ -183,12 +183,21 @@ export function createClipsPanel(ctx, kind, lib) {
       : { label: 'Eliminar', icon: 'trash', onclick: () => confirmRemove(clip, words.one) },
   ].filter(Boolean));
 
+  const onAirId = () => {
+    const live = state.projection?.item;
+    return state.projection?.mode === 'live' && ['video', 'audio', 'youtube'].includes(live?.kind) ? live.source?.data?.id : null;
+  };
+  // Un cambio de lo que está al aire solo mueve la marca «Al aire» de una tarjeta a otra, sin rehacer la lista (I2-3).
+  function markAir() {
+    const onAir = onAirId();
+    for (const card of grid.children) markLive(card, card.querySelector('.media-thumb'), card.dataset.id === onAir);
+  }
+
   function render() {
     const list = clips();
     if (current()) awaited = null;
     else if (selected !== awaited) selected = null;
-    const live = state.projection?.item;
-    const onAir = state.projection?.mode === 'live' && ['video', 'audio', 'youtube'].includes(live?.kind) ? live.source?.data?.id : null;
+    const onAir = onAirId();
     grid.replaceChildren(...list.map((clip) => {
       const facts = [whenLabel(clip.added), clip.duration && formatTime(clip.duration), clip.bytes > 0 && megabytes(clip.bytes), clip.source === 'folder' && 'carpeta', clip.kind === 'youtube' && 'YouTube'].filter(Boolean).join(' · ');
       return h('div', { class: `media-card${clip.id === selected ? ' selected' : ''}${clip.id === onAir ? ' live' : ''}${clip.usable ? '' : ' pending'}`, dataset: { id: clip.id, status: clip.status, usable: String(clip.usable), ...(ctx.can('media.edit') && { drag: clip.id, name: clip.name }) } },
@@ -213,7 +222,7 @@ export function createClipsPanel(ctx, kind, lib) {
     }
   }
   subscribe('media', render);
-  subscribe('projection', render);
+  subscribe('projection', () => { if (!unseen(el)) markAir(); });
   subscribe('jobs', () => { if (library().some((c) => c.status === 'converting' || c.status === 'downloading')) render(); });
 
   return {

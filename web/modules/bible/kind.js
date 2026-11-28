@@ -42,12 +42,17 @@ registerKind('verses', {
     const ref = h('div', { class: 'stage-ref' });
     const inner = h('div', { class: 'stage-inner' }, text, ref);
     host.replaceChildren(inner);
-    const fit = () => fitText(stage, host, inner);
+    const fit = () => fitText(host, inner);
     const observer = new ResizeObserver(fit);
     observer.observe(stage);
+    let last = '';
 
     return {
       update(item, { styles }) {
+        // El mismo versículo con los mismos estilos (otro parche de la proyección): no se rehace ni se reajusta.
+        const shown = JSON.stringify([item.verses, item.reference, item.version, styles]);
+        if (shown === last) return;
+        last = shown;
         applyTextStyles(inner, styles);
         text.style.color = styles.textColor;
         ref.style.color = styles.refColor;
@@ -61,7 +66,6 @@ registerKind('verses', {
       },
       destroy() {
         observer.disconnect();
-        stage.style.removeProperty('--fit');
       },
     };
   },
@@ -124,7 +128,7 @@ registerKind('compare', {
     const ref = h('div', { class: 'stage-ref' });
     const inner = h('div', { class: 'stage-inner cmp' }, h('div', { class: 'cmp-sides' }, sides[0].el, line, sides[1].el), ref);
     host.replaceChildren(inner);
-    const fit = () => fitText(stage, host, inner);
+    const fit = () => fitText(host, inner);
     const observer = new ResizeObserver(fit);
     observer.observe(stage);
     let own = 'columns'; // la disposición con la que se guardó el elemento
@@ -153,7 +157,6 @@ registerKind('compare', {
       },
       destroy() {
         observer.disconnect();
-        stage.style.removeProperty('--fit');
       },
     };
   },

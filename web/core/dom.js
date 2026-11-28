@@ -21,6 +21,20 @@ export function h(tag, props = {}, ...children) {
 let toastTimer;
 // El aviso existe desde que carga la página: un lector de pantalla solo anuncia lo que cambia en algo que ya estaba.
 if (document.body && !$('#toast')) document.body.append(h('div', { id: 'toast', role: 'status' }));
+// Escribe un texto solo si cambió: escribir lo mismo también invalida el estilo (fase 53).
+export const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
+// ¿Su módulo no se ve (otro módulo abierto o el cajón cerrado)? Entonces no hay nada que dibujar: al mostrarse se pinta (onShow).
+export const unseen = (el) => Boolean(el.closest('.ws')?.closest('[hidden]'));
+
+// Pone o quita «Al aire» en una tarjeta ya dibujada (host: donde va la insignia), sin rehacerla.
+export function markLive(card, host, on) {
+  if (card.classList.contains('live') === on) return;
+  card.classList.toggle('live', on);
+  if (on) host.append(h('span', { class: 'badge live' }, 'Al aire'));
+  else host.querySelector(':scope > .badge.live')?.remove();
+}
+
 export function toast(message, kind = 'info') {
   let el = $('#toast');
   if (!el) {

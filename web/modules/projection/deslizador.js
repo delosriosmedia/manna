@@ -13,10 +13,12 @@ export function ballSlider({ label, thick = false, step = 1, onCommit, onMove = 
   let drag = null; // { from, grab, left, width, y, shown }
   const hit = h('span', { class: 'ev-ball', role: 'slider', tabindex: '0', 'aria-label': label });
   const el = h('div', { class: `ev-slider${thick ? ' thick' : ''}` }, h('span', { class: 'ev-track' }, h('i', {})), h('b', {}), hit);
+  const shown = {}; // lo último escrito: solo se escribe lo que cambió (I2-2)
+  const put = (name, v, write) => { if (shown[name] !== v) { shown[name] = v; write(v); } };
   const paint = (v) => {
-    el.style.setProperty('--p', max ? clamp(v, max) / max : 0);
-    hit.setAttribute('aria-valuenow', Math.round(v));
-    hit.setAttribute('aria-valuemax', Math.round(max));
+    put('p', max ? clamp(v, max) / max : 0, (p) => el.style.setProperty('--p', p));
+    put('now', Math.round(v), (n) => hit.setAttribute('aria-valuenow', n));
+    put('max', Math.round(max), (n) => hit.setAttribute('aria-valuemax', n));
   };
   hit.addEventListener('pointerdown', (e) => {
     e.preventDefault();
