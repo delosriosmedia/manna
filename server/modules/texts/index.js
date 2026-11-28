@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { HttpError } from '../../core/router.js';
 import { cleanName } from '../../core/names.js';
+import { pruneDeleted } from '../../core/sync.js';
 import { MAX_AUTHOR, MAX_TEXT, STYLES, cleanLook, cleanText, splitParts, titleOf } from './text.js';
 
 // Módulo Textos (fase 18 de docs/PLAN.md): mensajes y citas para proyectar, guardados para volver a usarlos.
@@ -53,7 +54,7 @@ export default function setup(app) {
   app.action('texts.remove', { permission: 'texts.edit' }, ({ id }) => {
     if (!find(id)) throw new HttpError(404, 'Ese texto ya no existe.');
     saved.data.texts = saved.data.texts.filter((t) => t.id !== id);
-    saved.data.deleted.push({ id, at: Date.now() });
+    saved.data.deleted = pruneDeleted([...saved.data.deleted, { id, at: Date.now() }]);
     commit();
   });
 

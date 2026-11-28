@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from '../../core/router.js';
 import { cleanName } from '../../core/names.js';
+import { pruneDeleted } from '../../core/sync.js';
 import { dayOf, defaultName, migrateLegacy, moveItem, neighbor, renameItem, uniqueName, validDay } from './logic.js';
 
 const MAX_STEPS_SHOWN = 200;
@@ -430,7 +431,7 @@ export default function setup(app) {
   app.action('order.deleteOrder', { permission: 'order.edit' }, ({ id }, ctx) => {
     visible(id, ctx);
     data.saved = data.saved.filter((o) => o.id !== id);
-    data.deleted.push({ id, at: Date.now() });
+    data.deleted = pruneDeleted([...data.deleted, { id, at: Date.now() }]);
     if (data.active === id) data.active = null;
     for (const [user, open] of Object.entries(data.editing)) if (open === id) delete data.editing[user];
     save();

@@ -9,6 +9,10 @@ import crypto from 'node:crypto';
 const DELETED_MS = 90 * 86_400_000; // lo borrado se recuerda tres meses
 const DELETED_MAX = 500;
 
+// Lo borrado que aún se recuerda: sin lo de hace más de tres meses y con tope. Sin nube nadie llama a mergeSets, así que
+// quien borra también poda.
+export const pruneDeleted = (list, now = Date.now()) => list.filter((d) => now - d.at < DELETED_MS).sort((a, b) => b.at - a.at).slice(0, DELETED_MAX);
+
 export function mergeSets(mine, theirs, { since = 0, now = Date.now() } = {}) {
   const gone = new Map();
   for (const d of [...(mine?.deleted || []), ...(theirs?.deleted || [])]) {
@@ -30,7 +34,7 @@ export function mergeSets(mine, theirs, { since = 0, now = Date.now() } = {}) {
     }
   }
   const records = [...kept.values()].filter((r) => !(gone.get(r.id) >= (Number(r.updated) || 0)));
-  const deleted = [...gone].map(([id, at]) => ({ id, at })).filter((d) => now - d.at < DELETED_MS).sort((a, b) => b.at - a.at).slice(0, DELETED_MAX);
+  const deleted = pruneDeleted([...gone].map(([id, at]) => ({ id, at })), now);
   return { records, deleted, conflicts };
 }
 

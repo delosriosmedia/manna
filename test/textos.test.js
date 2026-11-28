@@ -131,3 +131,20 @@ test('un texto editado en el orden se pasa con sus partes de ahora', async () =>
     await s.stop();
   }
 });
+
+test('textos: al quitar uno se poda lo borrado, sin lo de hace más de tres meses y con tope de 500', async () => {
+  const now = Date.now();
+  fs.mkdirSync(path.join(tmp, 'textos-poda'), { recursive: true });
+  const deleted = [{ id: 'viejo', at: now - 100 * 86_400_000 }, ...Array.from({ length: 500 }, (_, i) => ({ id: `r${i}`, at: now - 1000 - i }))];
+  fs.writeFileSync(path.join(tmp, 'textos-poda', 'textos.json'), JSON.stringify({ texts: [], deleted }));
+  const s = await start('textos-poda');
+  try {
+    const { result } = await s.send('texts.save', { style: 'normal', text: 'Para borrar' });
+    assert.equal((await s.send('texts.remove', { id: result.id })).http, 200);
+  } finally {
+    await s.stop();
+  }
+  const after = JSON.parse(fs.readFileSync(path.join(tmp, 'textos-poda', 'textos.json'), 'utf8')).deleted;
+  assert.equal(after.length, 500);
+  assert.ok(!after.some((d) => d.id === 'viejo'));
+});

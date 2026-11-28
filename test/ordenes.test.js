@@ -306,3 +306,19 @@ test('el latido se guarda en orden-latido.json sin reescribir orden.json, y resp
   await upgraded.close();
   assert.equal('alive' in JSON.parse(fs.readFileSync(file('latido'), 'utf8')), false, 'limpia el alive antiguo');
 });
+
+test('al borrar un orden se poda lo borrado: sin lo de hace más de tres meses y con tope de 500', async (t) => {
+  fs.mkdirSync(path.join(tmp, 'poda'), { recursive: true });
+  const now = Date.now();
+  const deleted = [{ id: 'viejo', at: now - 100 * 86_400_000 }, ...Array.from({ length: 500 }, (_, i) => ({ id: `r${i}`, at: now - 1000 - i }))];
+  fs.writeFileSync(file('poda'), JSON.stringify({ version: 2, saved: [], active: null, editing: {}, deleted }));
+  const m = await open(t, 'poda');
+  const admin = await m.person();
+  const { result } = await admin.send('order.create', { name: 'Para borrar' });
+  assert.equal((await admin.send('order.deleteOrder', { id: result.id })).status, 200);
+  await m.close();
+  const after = JSON.parse(fs.readFileSync(file('poda'), 'utf8')).deleted;
+  assert.equal(after.length, 500);
+  assert.ok(!after.some((d) => d.id === 'viejo'), 'lo de hace más de 90 días se olvida');
+  assert.equal(after[0].id, result.id, 'lo recién borrado queda');
+});
