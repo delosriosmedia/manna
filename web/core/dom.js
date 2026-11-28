@@ -21,6 +21,9 @@ export function h(tag, props = {}, ...children) {
 let toastTimer;
 // El aviso existe desde que carga la página: un lector de pantalla solo anuncia lo que cambia en algo que ya estaba.
 if (document.body && !$('#toast')) document.body.append(h('div', { id: 'toast', role: 'status' }));
+// Escribe un texto solo si cambió: escribir lo mismo también invalida el estilo (fase 53).
+export const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
 export function toast(message, kind = 'info') {
   let el = $('#toast');
   if (!el) {

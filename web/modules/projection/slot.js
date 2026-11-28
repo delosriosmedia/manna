@@ -1,5 +1,5 @@
 import { action, stepAir } from '../../core/api.js';
-import { dialog, guard, h } from '../../core/dom.js';
+import { dialog, guard, h, setText } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { everyFrame, formatTime, positionAt } from '../../core/playback.js';
 import { createSender } from '../../core/sender.js';
@@ -147,10 +147,11 @@ export function clipRow({ send, seekHost, transportHost }) {
     const known = clock?.duration != null;
     bar.set(position, known ? clock.duration : Math.max(1, position));
     const left = known ? Math.max(0, clock.duration - position) : 0;
-    time.textContent = known ? `${left > 0.5 ? '−' : ''}${formatTime(left)}` : formatTime(position);
-    elapsed.textContent = formatTime(position);
+    setText(time, known ? `${left > 0.5 ? '−' : ''}${formatTime(left)}` : formatTime(position));
+    setText(elapsed, formatTime(position));
   }
-  const frames = everyFrame(paint);
+  // La barra, a 4 Hz como máximo (I2-2).
+  const frames = everyFrame(paint, 250);
   function apply() {
     if (latest && !(clock && sender.busy)) clock = latest.clock;
     const playing = Boolean(clock?.playing) && !ended();
