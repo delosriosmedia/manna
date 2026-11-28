@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 // Convertir una presentación de PowerPoint con DeckCraft (fase 33, parte 2): un programa libre, de código abierto, que
@@ -48,6 +49,8 @@ function run(app, args, { onLine = () => {}, onChild = () => {} } = {}) {
   return new Promise((resolve) => {
     let child;
     try { child = app.tools.spawn('deckcraft', args, { binary: 'deckcraft-cli' }); } catch (err) { resolve({ code: -1, out: '', err: err.message }); return; }
+    // Que no compita con la proyección durante el culto (S5-13).
+    try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* el sistema no deja: sigue con la normal */ }
     onChild(child);
     const limit = setTimeout(() => child.kill(), STEP_LIMIT_MS);
     let out = '';

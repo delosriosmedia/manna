@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { readImageInfo } from '../../core/images.js';
 import { convertWithDeckCraft } from './deckcraft.js';
@@ -492,6 +493,8 @@ export function createExporter(app, { platform = process.platform } = {}) {
       try {
         child = spawn(plan.file, plan.args, { env: { ...process.env, ...plan.env }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (err) { resolve({ code: -1, err: err.message }); return; }
+      // Solo al convertir a imágenes, nunca en el pase en vivo (S5-13).
+      try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* el sistema no deja: sigue con la normal */ }
       if (running) running.child = child;
       const limit = setTimeout(() => child.kill(), TOTAL_LIMIT_MS);
       let err = '';

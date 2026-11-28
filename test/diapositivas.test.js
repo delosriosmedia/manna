@@ -10,7 +10,7 @@ import system from '../server/modules/system/index.js';
 import projection from '../server/modules/projection/index.js';
 import order from '../server/modules/order/index.js';
 import slides from '../server/modules/slides/index.js';
-import { collect, explain, exportPlan, isPresentation, LIVE_SCRIPT, livePlan, MAC_SCRIPT, readLine, readLiveLine, WIN_SCRIPT } from '../server/modules/slides/powerpoint.js';
+import { collect, createExporter, explain, exportPlan, isPresentation, LIVE_SCRIPT, livePlan, MAC_SCRIPT, openLive, readLine, readLiveLine, WIN_SCRIPT } from '../server/modules/slides/powerpoint.js';
 import { fakePresentation, writeFakePowerPoint } from '../scripts/lib/powerpoint-falso.mjs';
 import { makePng } from '../scripts/lib/png.mjs';
 import { makeKey } from '../scripts/lib/keynote.mjs';
@@ -479,5 +479,44 @@ test('una parte que se descomprime en demasiado se salta, y un tamaño que mient
     assert.throws(() => readZip(file, () => true), /cortado/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PowerPoint baja la prioridad al convertir a imágenes, pero nunca en el pase en vivo (S5-13)', async (t) => {
+  const fake = writeFakePowerPoint(path.join(tmp, 'prio-ppt'), { slides: 1, pause: 40 });
+  const dataDir = fs.mkdtempSync(path.join(tmp, 'prio-ppt-data-'));
+  const input = path.join(dataDir, 'in.pptx');
+  fs.writeFileSync(input, fakePresentation());
+  const prev = process.env.MANNA_POWERPOINT_PRUEBA;
+  process.env.MANNA_POWERPOINT_PRUEBA = fake;
+  const calls = [];
+  t.mock.method(os, 'setPriority', (pid, priority) => { calls.push({ pid, priority }); });
+  try {
+    const exporter = createExporter({
+      dataDir,
+      tools: { has: () => false },
+      jobs: { start: () => ({ update() {}, done() {}, fail() {} }), list: () => [] },
+    });
+    const done = await new Promise((resolve) => {
+      exporter.run({ id: 'p1', name: 'P1', input, dir: path.join(dataDir, 'out'), onDone: resolve });
+    });
+    assert.equal(done.ok, true);
+    assert.equal(calls.length, 1, 'la conversión baja la prioridad');
+    assert.equal(calls[0].priority, os.constants.priority.PRIORITY_LOW);
+
+    // El pase en vivo (openLive) NO debe bajar su prioridad.
+    calls.length = 0;
+    const closed = new Promise((resolve) => {
+      const live = openLive({
+        input,
+        onEvent(ev) { if (ev.what === 'cerrado') resolve(); },
+      });
+      live.send('ir', 1).then(() => live.close());
+    });
+    await closed;
+    assert.equal(calls.length, 0, 'el pase en vivo mantiene su prioridad normal');
+  } finally {
+    if (prev === undefined) delete process.env.MANNA_POWERPOINT_PRUEBA;
+    else process.env.MANNA_POWERPOINT_PRUEBA = prev;
   }
 });

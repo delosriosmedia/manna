@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -11,7 +12,7 @@ import system from '../server/modules/system/index.js';
 import projection from '../server/modules/projection/index.js';
 import order from '../server/modules/order/index.js';
 import slides from '../server/modules/slides/index.js';
-import { readInfo, scaleFor, visiblePages } from '../server/modules/slides/deckcraft.js';
+import { convertWithDeckCraft, readInfo, scaleFor, visiblePages } from '../server/modules/slides/deckcraft.js';
 import { writeFakeDeckCraft } from '../scripts/lib/deckcraft-falso.mjs';
 import { makeKey } from '../scripts/lib/keynote.mjs';
 import { makePng } from '../scripts/lib/png.mjs';
@@ -126,4 +127,18 @@ test('con el DeckCraft de verdad', { skip: REAL ? false : 'sin MANNA_DECKCRAFT_P
   } finally {
     await s.stop();
   }
+});
+
+test('DeckCraft baja la prioridad del proceso al convertir (S5-13)', async (t) => {
+  const calls = [];
+  t.mock.method(os, 'setPriority', (pid, priority) => { calls.push({ pid, priority }); });
+  const dir = fs.mkdtempSync(path.join(tmp, 'prio-dc-'));
+  const fakeApp = {
+    tools: {
+      spawn: () => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 50)']),
+    },
+  };
+  await convertWithDeckCraft(fakeApp, { input: path.join(dir, 'in.pptx'), dir, sides: { slide: 100, thumb: 50 } });
+  assert.ok(calls.length >= 1, 'llama a os.setPriority');
+  assert.ok(calls.every((c) => c.priority === os.constants.priority.PRIORITY_LOW), 'usa PRIORITY_LOW');
 });
