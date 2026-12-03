@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Barra</title>
+<!-- Barra de la pestaña (E1). Sin órdenes nativas: navega a orden.invalid y la app lo cancela y lo cumple. -->
+<style>
+  body { margin: 0; height: 40px; display: flex; gap: 6px; align-items: center; padding: 0 8px; box-sizing: border-box;
+    font: 13px system-ui, sans-serif; background: #1d1d1f; color: #ddd; }
+  form { flex: 1; display: flex; }
+  input, select, button { font: inherit; background: #2c2c2e; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 4px 8px; }
+  input { flex: 1; min-width: 0; }
+  #aviso { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8fd18f; }
+</style>
+<button onclick="ir('atras')" title="Atrás">←</button>
+<select onchange="if (value) ir('abrir', value); selectedIndex = 0">
+  <option value="">Pruebas…</option>
+  <option>accounts.google.com</option>
+  <option>www.youtube.com</option>
+  <option>drive.google.com</option>
+  <option>web.whatsapp.com</option>
+  <option>www.canva.com/login</option>
+  <option value="inicio">Ventanas emergentes y descarga</option>
+</select>
+<form onsubmit="event.preventDefault(); ir('abrir', this.u.value)"><input name="u" placeholder="Dirección" autocomplete="off"></form>
+<span id="aviso"></span>
+<script>
+  function ir(que, valor = '') {
+    if (valor === 'inicio') valor = new URL('inicio.html', location.href).href;
+    location.href = `https://orden.invalid/${que}?u=${encodeURIComponent(valor)}`;
+  }
+  function aviso(texto) { document.getElementById('aviso').textContent = texto; }
+</script>

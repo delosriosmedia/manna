@@ -1,0 +1,12 @@
+# Prueba E1 de Manna rust (docs/plan-escritorio-rust.md, sección 13): desechable. Versiones fijadas exactas.
+[workspace]
+members = ["app", "juguete"]
+resolver = "2"
+
+# Como recomienda Tauri para el tamaño: así se mide el tamaño real de la app sin firmar.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

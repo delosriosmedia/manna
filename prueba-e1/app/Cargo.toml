@@ -1,0 +1,12 @@
+[package]
+name = "manna-e1"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", features = [] }
+
+[dependencies]
+# «unstable»: las vistas hijas (Window::add_child, WebviewBuilder) solo existen con esa marca.
+tauri = { version = "=2.13.0", features = ["unstable"] }

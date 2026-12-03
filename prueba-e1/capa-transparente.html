@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Capa transparente de prueba (E1)</title>
+<!-- Para el punto 7 de E1: una página sin fondo que se pone en una capa encima de lo que está al aire. -->
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  div { position: absolute; left: 0; right: 0; bottom: 8%; padding: 2vh 0; text-align: center;
+    font: 700 5vh system-ui, sans-serif; color: #fff; background: rgb(200 30 30 / 0.75); animation: va 4s ease-in-out infinite alternate; }
+  @keyframes va { from { transform: translateX(-10%); } to { transform: translateX(10%); } }
+</style>
+<div>CAPA TRANSPARENTE DE PRUEBA</div>

@@ -1,0 +1,3 @@
+target/
+# Lo genera tauri-build en cada compilación.
+app/gen/

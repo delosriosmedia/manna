@@ -1,0 +1,36 @@
+# Prueba E1 de Manna rust (docs/plan-escritorio-rust.md, sección 13): compila la app de prueba de prueba-e1/ para
+# Windows, sin firmar, y la deja como artefacto (el .exe suelto y su instalador NSIS) para probarla en el PC de
+# Leidy (prueba-e1/SESION-MANUAL.md). Desechable, como la rama. Solo con un push a prueba/app-nativa.
+name: Prueba E1 (Windows)
+
+on:
+  push:
+    branches: ['prueba/app-nativa']
+
+permissions:
+  contents: read
+
+jobs:
+  app-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 3
+      - name: Rust estable
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
+      - name: Compilar la app y su instalador (sin firmar)
+        working-directory: prueba-e1/app
+        run: npx --yes @tauri-apps/cli@2.13.0 build --bundles nsis
+      - name: Versiones y tamaños
+        shell: bash
+        run: |
+          grep -A1 -E '^name = "(tauri|wry|tao)"$' prueba-e1/Cargo.lock
+          ls -l prueba-e1/target/release/manna-e1.exe prueba-e1/target/release/bundle/nsis/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manna-e1-windows
+          path: |
+            prueba-e1/target/release/manna-e1.exe
+            prueba-e1/target/release/bundle/nsis/*.exe
+          retention-days: 14
