@@ -150,6 +150,8 @@ Pestañas web dentro de la ventana de Manna rust, en el equipo principal. Cada p
 - **Mac: dos caminos.** WKWebView, el motor de Safari, que no es Chromium y funciona con Tauri 2 estable. O CEF (Chromium) con `tauri-runtime-cef`, el motor oficial del equipo de Tauri, que hoy está en alfa (3.0.0-alpha.7, 2026-11-06) y solo funciona con Tauri 3. El paquete de enlace, `cef`, también es del equipo de Tauri (158.0.0+158.0.6, del 2026-11-27), y CEF sumaría unos 200 MB (estimado). CEF no resuelve lo de Google: su ayuda nombra a CEF entre lo que puede bloquear.
 - **Recomiendo WKWebView en Mac.** El equipo de la iglesia es Windows (`CLAUDE.md:54`). Como T8 pide un navegador basado en Chromium, usar WKWebView en Mac es una excepción para el Mac, y la decide el dueño en P3.
 
+- **Los navegadores hechos en Rust no lo reemplazan (decisión 89, revisados el 2026-12-03).** Servo 0.8.0 no tiene MSE (issue 22416), trae IndexedDB y los service workers apagados, y WhatsApp Web se queda en «Cargando tus chats» (issue 47893). Moli y Obscura no tienen ventana: son para agentes de IA. Tab es una versión previa a la alfa, solo para Mac y Linux. **Zephium** (`zephium-browser/Zephium`, MPL-2.0) hace lo mismo que Manna rust, Rust sobre WebView2 y WebKit, y sirve de referencia para las pestañas y el bloqueo de anuncios.
+
 ### Varias vistas web en una ventana, hoy en Tauri
 
 - Existe: `Window::add_child` con `WebviewBuilder`.
@@ -638,6 +640,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
 ### E7 · El navegador integrado
 
 - **Qué se hace:** el módulo del navegador, con sus reglas de seguridad (sección 5): pestañas, direcciones, historial, descargas, «Importar» y «Cerrar todas las sesiones». El ajuste de las pestañas.
+- **Bloqueo de anuncios en las pestañas (decisión 89):** se mide la memoria de YouTube y de una página con publicidad, con y sin bloqueo; se queda solo si la baja.
 - **Tamaño:** grande.
 - **Riesgo:** alto. Entra contenido de internet a la misma ventana del culto, con cuentas de cualquier persona, y Google puede cambiar su trato cuando quiera.
 - **Dónde:** rama `app`. Se puede adelantar en paralelo desde E3. En el Mac de desarrollo; en el PC de Leidy, lo de su lista, que aquí es casi todo: el motor es otro.

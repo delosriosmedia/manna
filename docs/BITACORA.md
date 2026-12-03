@@ -17,6 +17,13 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-03 · Claude Code · Claude Opus 5.5 (navegadores en Rust)
+
+Rama: `plan-rust` · Commits: el de la decisión 89
+
+- Hecho: a pedido del dueño, Gemini 4 Neon · high investigó por el buzón cuál es el mejor navegador en Rust y Opus 5.5 lo verificó (Neon exageró el porcentaje de Rust de Servo y citó mal el issue de MSE). Faltaron los proyectos en tendencia: el dueño señaló Tab, Moli y Obscura, y se revisaron junto con Zephium. Resultado: decisión 89 en `docs/PLAN.md`, una nota en la sección 5 y un punto en E7 de `docs/plan-escritorio-rust.md`.
+- Para el siguiente: al investigar «el mejor X», buscar también lo nuevo con más estrellas en GitHub, no solo los nombres conocidos. Tab se ignora por ahora.
+
 ## 2026-12-02 · Orca · Claude Opus 5.5 (plan de escritorio en Rust)
 
 Rama: `plan-rust` (desde `main`, 1.73.2) · Commits: ninguno todavía
