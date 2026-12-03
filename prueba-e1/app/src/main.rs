@@ -4,7 +4,7 @@
 // la pestaña de delante se puede compartir en la proyección. La proyección va en la segunda pantalla si existe.
 // Con quien la prueba habla por la consola: escribe «E1 <marca> ms=<desde el arranque> …» y acepta órdenes
 // («cerrar», «tamano <ancho> <alto>», «medir», «cuadros», «modo <control|navegador|alternar>», «clic <botón>»,
-// «tecla», «pestana <dirección>», «abrir <dirección>», «orden <lo de orden.invalid>»).
+// «tecla», «pestana <dirección>», «abrir <dirección>», «orden <lo de orden.invalid>», «recargar <vista>»).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "macos")]
@@ -672,6 +672,8 @@ fn main() {
                             let q = q.to_string();
                             en_principal(Box::new(move |a| orden(a, &Url::parse(&format!("https://orden.invalid/{q}")).unwrap())));
                         }
+                        // Vuelve a cargar una vista (para ver que el control no pide «¿Abandonar sitio?»).
+                        ["recargar", v] => drop(h.get_webview(v).map(|w| w.reload())),
                         ["abrir", u] => drop(Url::parse(u).ok().zip(activa(&h)).map(|(u, v)| v.navigate(u))),
                         _ => {}
                     }
