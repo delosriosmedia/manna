@@ -27,6 +27,7 @@ Rama: `plan-rust` (desde `main`, 1.73.2) · Commits: ninguno todavía
 - 2026-12-03: decisión 83 (nombres «Manna web» y «Manna rust», equipo mínimo, directo en Rust, fases 54 a 58 dentro de Manna rust). El agente rehízo el plan (fases E1 a E11, solo local, sección «Después» para la nube) y la pirámide (122 filas). Esta última versión no pasó por la revisión de varios agentes.
 - A medias: P1 a P4, P10 y Q6 esperan la prueba E1. Sin commit: el dueño no lo ha pedido.
 - 2026-12-03: decisión 84 (dónde se prueba; plan aprobado; empieza E1; se solicita SignPath). Al llegar a E2, recordarle al dueño las presentaciones reales.
+- 2026-12-03: decisión 85 (la firma se aplaza; borrador en `docs/solicitud-signpath.md`). Gemini 4 Neon · high revisó el plan y la pirámide por el buzón de Antigravity, en cuatro partes: 72 hallazgos, sin comprobar. El hallazgo web-1 (que `on: release` se lee desde `main`) no lo sostiene la documentación de GitHub. La fase E1 se construye en la rama `prueba/app-nativa` con Opus 5.5.
 - Ojo: en la rama donde se construya Manna rust hay que quitar `.github/workflows/instaladores.yml`, que al publicar una versión le adjuntaría los instaladores de Manna web. `nv` está en la 1.71.1 (no en la 1.73.1); E0 la sube a la 1.73.2 antes de congelar la nube.
 - Para el siguiente: no escribir código de la app hasta que el dueño apruebe el plan. La primera fase con código es E1, una prueba aislada.
 
