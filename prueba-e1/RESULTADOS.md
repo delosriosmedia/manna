@@ -45,7 +45,7 @@ Lo que no se puede comparar tal cual: el Chrome sin ventana gasta menos que uno 
 ## Hallazgos
 
 1. **La barra de título tapa las vistas hijas en Mac.** Con el estilo por defecto de Tauri (`Visible`), el contenido empieza debajo de la barra de título: las vistas pegadas arriba quedaban tapadas 32 px (la barra de la pestaña tenía 8 px útiles de 40). Con `TitleBarStyle::Transparent` el contenido empieza debajo de la barra y todo mide lo que debe (`app/src/main.rs`).
-2. **Dos arranques lentos de 17.** Manna web tardó 39 s y 59 s en abrir su puerto, cuando lo normal son 2 s. En los dos fue la primera vez después de compilar, pero otro arranque recién compilado tardó 1,8 s. La sospecha es que un programa de la revisión del equipo (`tools.scan()` corre antes de abrir el puerto) llegó a su tiempo máximo de 30 s. Sin confirmar. En Manna rust la ventana no espera a esa revisión (sección 9), así que no retrasaría la ventana.
+2. **Dos arranques lentos de 17: era el permiso de la carpeta Documentos** (causa confirmada después, en el registro de `tccd`). Manna web tardó 39 s y 59 s en abrir su puerto, cuando lo normal son 2 s. El Node de Manna web lee su carpeta, que está en `~/Documents`, y macOS le pide el permiso a la app que lo abrió («Manna E1 quiere acceder a archivos de la carpeta Documentos»). El servidor espera hasta que alguien contesta. Coincide con los avisos de las 07:41, 07:43 y 07:50. **Vuelve a preguntarlo con cada compilación**, porque la firma propia cambia (la sección 6 lo preveía «sin comprobar»: ahora está comprobado). Para Manna rust: la carpeta de la app fuera de Documentos, y pedir el permiso una vez, con su frase, cuando se usen Documentos.
 3. **El video suena sin un toque.** Según el código de `wry` 0.58.2, por defecto WKWebView no pide un gesto para reproducir (`src/wkwebview/mod.rs:434-438`) y WebView2 arranca con `--autoplay-policy=no-user-gesture-required` (`src/webview2/mod.rs:349-350`). Tauri no lo cambia. Lo confirma el punto 6.
 4. **El perfil fijo queda aparte.** Las sesiones de la pestaña viven en `~/Library/WebKit/es.manna-iglesia.prueba-e1/WebsiteDataStore/<id>`, separadas de las de la interfaz (`WebsiteData`).
 5. **Sin órdenes nativas.** La app no registra `invoke_handler`: la barra y las medidas hablan con Rust navegando a `*.invalid`, y Rust cancela esa navegación.
@@ -75,3 +75,67 @@ Lo que no se puede comparar tal cual: el Chrome sin ventana gasta menos que uno 
 | 7 · DeckCraft con animaciones, capas y texto fijo | **Sí** (lo hizo el asistente por la API de Manna web y con capturas de la pantalla externa, `screencapture -D 2`). Una plantilla de 25 diapositivas animadas: convertida con DeckCraft 0.10.0 y pasada por DeckCraft con animaciones (`manna-web-0.12.0-3`) dentro de la ventana del sistema; al pasar, la transición se ve a medio camino a los 0,4 s y la diapositiva 2 completa a los 2 s. La página transparente en la capa 1 se mueve encima de la diapositiva y la deja ver; el texto fijo de la capa 2 queda encima de todo. Una presentación real de la iglesia (100 MB, 14 diapositivas) se convirtió en 37 s, sin letras faltantes, y se proyecta bien |
 | 6 · Video, comparado con Chrome | **Chrome con Manna web, en este Mac y en la misma pantalla externa:** el mismo video (H.264 1080p30, 10 Mbps, el original), 2 minutos: **3 cuadros perdidos de 3743 (0,08 %)**, dentro de la meta; 7 más al arrancar. Solo la proyección, sin control abierto, sin sonido. **La app (ventana del sistema):** en la sesión con el dueño, 2,2 %, y él vio tirones también con un video del Mac y con uno de YouTube. La segunda medida de la app no vale: tras cerrar el Chrome de la medida, la proyección de la app volvió en ventana y no a pantalla completa (macOS dejó la pantalla externa en otro Escritorio) y solo pintó 689 cuadros en 2 minutos; además, otro agente compilaba a la vez. Hay que repetirla con el equipo tranquilo. Sospecha: la reproducción de video en la ventana del sistema de Mac (WKWebView); en Windows la ventana del sistema es Chromium (WebView2), así que la medida que decide es la del PC de Leidy |
 | 6 · La causa de los tirones | **El dueño notó que en la vista del control el video va fluido y en la proyección (la que suena) va a tirones, también el audio**: las dos vistas reproducen el mismo original con el mismo motor, así que no es decodificar. Medido con el reproductor de Manna web (`web/modules/projection/player.js`) instrumentado, el mismo video 2 minutos en un Manna web aparte: **Safari (WebKit, el motor de la ventana del sistema en Mac): 94 saltos (`currentTime =`) y 77 cambios de velocidad (`playbackRate`)**; **Chrome: 0 saltos y 0 cambios de velocidad** tras arrancar, con 0,5 % de cuadros perdidos (equipo cargado). La sincronización con el reloj compartido (saltar con más de 0,45 s de desfase y acelerar o frenar entre 0,07 y 0,45 s) se pelea con WebKit: corrige cada segundo y medio, y cada corrección se ve y se oye. Se arregla en `web/`, no en la ventana; afecta también a Manna web en Safari. En la segunda medida de la app con la proyección bien (equipo cargado): 156 perdidos de 480 en 90 s |
+
+## Decisión 86: el navegador entero, con mandos de Manna y sus pestañas compartidas (2026-12-03, Mac)
+
+Lo automático se midió con `node prueba-e1/medir.mjs navegador compartir pestanas`. Se usó una copia con otro identificador (`es.manna-iglesia.prueba-e1b`, compilada en `target-b`), en el puerto 8171, con Manna web copiado fuera de Documentos. Así no se tocaron las sesiones ni el Manna de la sesión del dueño, que estaba abierto. Mac M3 Pro, con el dueño usando el Mac y otra app a pantalla completa.
+
+### Hecho cuando
+
+| Qué | Mac |
+| --- | --- |
+| Compila en `target-b` | **Sí** |
+| El navegador ocupa toda la ventana; se pasa del control al navegador y de vuelta con el botón | **Sí**: con el control, el control mide 1280 × 762 debajo de una tira de 38; con el navegador, la pestaña 1280 × 724 debajo de una tira de 76, y el control queda oculto (vivo) |
+| …y con el atajo (Cmd+Mayús+M) | **Sí por la tira** (el mismo atajo, pulsado en la tira). El del menú «Manna → Control o navegador», que vale tenga el foco quien lo tenga: pendiente (manual), porque probarlo solo exigía mandar teclas a la pantalla del dueño |
+| Los mandos de la tira mueven la proyección | **Sí**: «Siguiente» pasa de Juan 3:16 a 3:17, «Anterior» vuelve, «Negro» y «Solo fondo» cambian el modo y, pulsados otra vez, lo vuelven a mostrar. Leído en el estado de Manna web |
+| Compartir una pestaña la muestra en la proyección sin ninguna ventana del sistema | **Sí**: el primer cuadro trae la página de prueba (verde arriba, rojo en el centro, en el espacio de color de la pantalla) y nada de la tira ni de la barra de título. Ninguna ventana del sistema |
+| La barra de dirección muestra la página abierta y se actualiza | **Sí**, también cuando la página cambia de dirección sin cargar (YouTube): la app la mira cada medio segundo |
+| Pestañas: varias, en una tira, y cada una sigue donde estaba | **Sí**: al volver a la primera, su página lleva cargada 5,6 s, así que no se recargó. Las de atrás quedan ocultas y vivas |
+| Página de inicio con favoritas y más usadas, que se fijan y se quitan | Hecha (`app/ui/inicio.html`, guardada en `navegador.json` de los datos de la app). Probarla: pendiente (manual) |
+| La barra de descargas dice el nombre del archivo | **Sí**: «Descargado: prueba.pptx» (antes, «blob:…» o la dirección) |
+
+### Cómo se comparte: las tres formas
+
+| Forma | Cómo llega a la proyección | Mac | Windows (WebView2) | Veredicto |
+| --- | --- | --- | --- | --- |
+| **A · Capturar la ventana propia** | ScreenCaptureKit da cada cuadro como un IOSurface; se pone sin copiar en una capa nativa encima de la proyección | **Funciona sin pedir permiso**: `getCurrentProcessShareableContent` (macOS 14.4+) da lo que el propio proceso puede capturar «sin el consentimiento del usuario por TCC», según la cabecera de Apple. Medido: 58 cuadros/s, sin ningún aviso | `Windows.Graphics.Capture` con `CreateForWindow` sobre la ventana principal (Windows 10 1903+), recorte en la GPU y una cadena de intercambio con DirectComposition encima de la proyección. No pide permiso por la ventana propia. En Windows 10 sale un borde amarillo en la ventana capturada, en la pantalla del operador. Sin probar | **Elegida**: imagen fluida, poco procesador, el operador sigue usando la pestaña |
+| **B · Mover la vista a la proyección** | La pestaña misma se dibuja en la ventana de proyección (`Webview::reparent`) | Posible, sin probar | Posible (`put_ParentWindow`), sin probar | No sirve sola: el operador deja de ver la pestaña en su pantalla. Sirve de complemento (abajo) |
+| **C · Imágenes de la vista cada cierto tiempo** | `takeSnapshot` (Mac) o `CapturePreview` y `Page.startScreencast` (WebView2) → imagen → proyección | Sin medir. Estimado: de 10 a 20 imágenes por segundo con mucho procesador; el video puede salir negro | `CapturePreview` es lento. `Page.startScreencast` va por el protocolo de depuración, en JPEG | Descartada |
+
+**Lo que A no resuelve: la pestaña tiene que estar delante.** La captura es la parte de la ventana donde está la pestaña. Si el operador vuelve al control mientras comparte, la proyección se queda con el último cuadro y sigue cuando vuelve al navegador. Si cambia de pestaña, se comparte la nueva, porque se comparte «la que está delante». Para E7 propongo juntar A y B: mientras el operador está en el control, la pestaña compartida pasa a la ventana de proyección y sigue viva, y vuelve al navegador cuando él vuelve. Sin probar.
+
+**Con Manna web:** la tira llama a `web.share` con su propia conexión, igual que hoy el control. Manna pone «Pestaña compartida» al aire, y los celulares ven su tarjeta. «Siguiente» u otra cosa al aire dejan de compartir. «Negro» y «Solo fondo» ocultan lo compartido (medido) y, al quitarlos, vuelve.
+
+### Medidas de compartir (Mac M3 Pro, con un video de YouTube de 60 cuadros/s en la pestaña, sin sonido)
+
+| Medida | Resultado |
+| --- | --- |
+| Cuadros por segundo en la proyección | **57,6 a 57,9** en la última vuelta. En otra vuelta, con el Mac del dueño más cargado, de 22 a 35. Solo llegan cuadros cuando la página cambia (el tope es 60) |
+| Retraso | **Alrededor de 1 ms** desde que se toma el cuadro hasta que se pone en la capa. A eso se suman uno o dos refrescos de pantalla (estimado: de 17 a 33 ms) |
+| Procesador (20 s, en % de un núcleo) | Compartiendo: app 7,3 %, `replayd` 1,6 %. Sin compartir, el mismo video: app 2,8 %, `replayd` 0,1 %. **Compartir suma unos 6 puntos.** WindowServer: 46 % y 45 %. Su diferencia se pierde en lo que hacía el dueño a la vez |
+| Permisos de macOS | **Ninguno para compartir.** `CGPreflightScreenCaptureAccess` = no, la captura funciona y `tccd` no registró ninguna petición de «Grabación de pantalla» |
+
+Para medir con la ventana tapada (el dueño usaba otra app a pantalla completa), la copia de prueba se abrió con `--medir-tapada`. Así WebKit sigue pintando aunque la ventana esté tapada y la pestaña no suena (dos funciones privadas de WKWebView). Sin eso, WebKit no pinta una ventana tapada y la captura sale vacía (`#1e1e1e`). En el uso real la ventana está delante. Si Manna rust tiene que compartir con la ventana tapada, se decide en E7.
+
+### Memoria de las pestañas vivas (WebKit de la app; sin sesión, con `--ua-safari`)
+
+| Abiertas | WebKit | Suma |
+| --- | --- | --- |
+| Control, tira, proyección y una pestaña de inicio | 173 MB (12 procesos) | — |
+| + WhatsApp Web (sin vincular: el código QR) | 495 MB | **+323 MB** |
+| + YouTube (portada) | 1198 MB | **+702 MB** |
+| + Drive (sin sesión: la página de entrada) | 1264 MB | **+66 MB** |
+
+Con sesión, WhatsApp y Drive pesarán más. Con las tres abiertas, la app pasa de 1,3 GB, más que la meta de 600 MB, que se cuenta sin pestañas. Por eso conviene lo que ya propone la sección 9: con poca memoria libre, descargar las pestañas que no se ven. Pendiente: medirlo con las sesiones del dueño (`SESION-MANUAL.md`).
+
+### Hallazgos de esta parte
+
+1. **Los permisos se piden con cada compilación.** Mis primeras pruebas abrieron Manna web desde `~/Documents` y macOS mostró **cinco veces** en la pantalla del dueño «Manna E1 B quiere acceder a Documentos» (10:28 a 10:38). Después se usó una copia fuera de Documentos y no salió más.
+2. **La firma propia trae el «hardened runtime».** Con `signingIdentity "-"`, `tccd` rechaza sin preguntar los eventos de Apple, la cámara y el micrófono por falta de permisos en la firma (`com.apple.security.automation.apple-events`, `device.camera`, `device.audio-input`). Afecta a lo que Manna web hace con `osascript` (PowerPoint y Keynote) y a las llamadas de WhatsApp. En Manna rust: declarar esos permisos en `Entitlements.plist` o quitar el «hardened runtime» mientras no se notarice.
+3. **La tira habla con Manna web desde su mismo origen.** Se inyecta en `/privacidad.html` y llama a `/api/action` y `/api/events` como cualquier pantalla. Sin órdenes nativas: lo que pide a la app va navegando a `orden.invalid`.
+
+### Lo que no funcionó o falta
+
+- El atajo por el menú, la página de inicio, el aspecto de la tira y compartir con la pantalla externa de verdad: en la sesión manual.
+- Windows: nada de esta parte está probado. Diseño: la captura con `Windows.Graphics.Capture` (tabla), el atajo con `AcceleratorKeyPressed` de WebView2 (un menú saldría en cada ventana, también en la proyección), y compartir y la proyección sin el menú. Hoy la app de Windows dice «compartir_error» al pulsar Compartir.
+- La forma C no se midió. Su columna es estimada.

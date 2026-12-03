@@ -1,12 +1,45 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Pestaña de prueba</title>
+<title>Inicio</title>
+<!-- La página de inicio de las pestañas (E1, decisión 86): las favoritas y las más usadas. Los datos los pone la app
+     (pintar); fijar y quitar se le piden navegando a orden.invalid. -->
 <style>
-  body { font: 15px system-ui, sans-serif; margin: 24px; line-height: 1.6; }
-  button { font: inherit; }
+  body { font: 15px system-ui, sans-serif; margin: 32px; color: #222; }
+  h2 { font-size: 15px; color: #666; margin: 28px 0 10px; }
+  .sitios { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+  .sitio { border: 1px solid #ddd; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .sitio a { color: #0a58ca; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .sitio small { color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sitio button { align-self: flex-start; font: inherit; font-size: 12px; }
+  .vacio { color: #999; }
+  @media (prefers-color-scheme: dark) { body { background: #1c1c1e; color: #eee; } .sitio { border-color: #3a3a3c; } .sitio a { color: #6cb4ff; } }
 </style>
-<h1>Pestaña de prueba (E1)</h1>
-<p>Perfil fijo, aparte del de Manna. Elige una prueba en la barra o aquí:</p>
+<h1>Pestaña nueva</h1>
+<h2>Favoritas</h2>
+<div class="sitios" id="favoritas"><p class="vacio">Todavía no hay. Fija una con ☆ en la barra o aquí abajo.</p></div>
+<h2>Las más usadas</h2>
+<div class="sitios" id="usadas"><p class="vacio">Todavía no hay.</p></div>
+<h2>Pruebas</h2>
 <p><button onclick="window.open('https://accounts.google.com', 'ingreso', 'width=480,height=640')">Ventana emergente con tamaño (como la de Google)</button></p>
-<p><a href="https://www.wikipedia.org" target="_blank">Enlace con target=_blank (debe abrirse en esta pestaña)</a></p>
-<p><a href="https://github.com/tauri-apps/tauri/archive/refs/tags/tauri-v2.13.0.zip">Descargar un archivo (va a la carpeta de descargas de la prueba)</a></p>
+<p><a href="https://www.wikipedia.org" target="_blank">Enlace con target=_blank (se abre en una pestaña nueva)</a></p>
+<script>
+  const orden = (que, datos) => { location.href = `https://orden.invalid/${que}?${new URLSearchParams(datos)}`; };
+  function tarjeta({ url, titulo }, fijada) {
+    const el = document.createElement('div');
+    el.className = 'sitio';
+    el.innerHTML = '<a></a><small></small><button></button>';
+    el.children[0].href = url;
+    el.children[0].textContent = titulo || url;
+    el.children[1].textContent = url.replace(/^https?:\/\//, '');
+    el.children[2].textContent = fijada ? 'Quitar' : 'Fijar';
+    el.children[2].onclick = () => orden('favorita', { u: url, t: titulo || '', si: fijada ? '0' : '1' });
+    return el;
+  }
+  // La app la llama al cargar la página y cada vez que cambian las favoritas.
+  window.pintar = ({ favoritas, usadas }) => {
+    const fijadas = new Set(favoritas.map((f) => f.url));
+    if (favoritas.length) document.getElementById('favoritas').replaceChildren(...favoritas.map((f) => tarjeta(f, true)));
+    else document.getElementById('favoritas').innerHTML = '<p class="vacio">Todavía no hay. Fija una con ☆ en la barra o aquí abajo.</p>';
+    if (usadas.length) document.getElementById('usadas').replaceChildren(...usadas.map((u) => tarjeta(u, fijadas.has(u.url))));
+  };
+</script>

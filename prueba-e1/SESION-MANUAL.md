@@ -23,12 +23,14 @@ En una Terminal, este comando (lo mismo para reabrirla en cada paso):
 
 ```sh
 cd /Users/angeldelosriosnieto/Documents/Deep/Manna/.claude/worktrees/prueba-app-nativa
-MANNA_HIMNARIO="/Users/angeldelosriosnieto/Documents/Deep/Manna/Contenido/Himnario" "prueba-e1/target/release/bundle/macos/Manna E1.app/Contents/MacOS/manna-e1" --pantalla-completa
+MANNA_HIMNARIO="/Users/angeldelosriosnieto/Documents/Deep/Manna/Contenido/Himnario" "prueba-e1/target-b/release/bundle/macos/Manna E1.app/Contents/MacOS/manna-e1" --pantalla-completa --ua-safari
 ```
 
+- Es la versión de la decisión 86, compilada en `target-b`. Antes de abrirla, **cerrar la anterior** (la de `target/`): las dos usan las mismas sesiones de Google y WhatsApp y no deben abrirse a la vez. Compilarla otra vez: el mismo comando de «Antes de empezar», con `CARGO_TARGET_DIR=../target-b` delante de `npx`.
+- La primera vez después de cada compilación, macOS pregunta si «Manna E1» puede acceder a la carpeta Documentos: **Permitir**. Mientras nadie contesta, Manna web no arranca (eso explicaba los arranques de 39 y 59 s).
 - Abre Manna web como andamio, con **datos temporales** (`$TMPDIR/manna-e1`, que se conservan entre aperturas de la sesión) y el himnario de verdad, solo para leerlo.
-- La ventana tiene tres partes: a la izquierda, el **control** de Manna web; a la derecha, arriba, una **barra** (atrás, «Pruebas…» y la dirección) y debajo la **pestaña**, con su propio perfil.
-- La Terminal muestra lo que pasa, en líneas «E1 …». Ahí mismo se pueden escribir órdenes: `cuadros` (punto 6) y `cerrar`.
+- Arriba hay una **tira**: «Control» y «Navegador». Debajo se ve uno de los dos, a toda la ventana. Con el navegador, la tira suma las pestañas y, debajo, la dirección y los mandos de Manna.
+- La Terminal muestra lo que pasa, en líneas «E1 …». Ahí mismo se pueden escribir órdenes: `cuadros` (punto 6), `medir` y `cerrar`.
 - Para cerrarla: `cerrar` en la Terminal, Cmd+Q o cerrar la ventana.
 
 ## Punto 5 · Pantalla completa y proyección (primero, porque lo usan los demás)
@@ -76,8 +78,25 @@ MANNA_HIMNARIO="/Users/angeldelosriosnieto/Documents/Deep/Manna/Contenido/Himnar
 
 ## Punto 11 · Compartir una pestaña
 
+Ya hecho en la primera sesión (`RESULTADOS.md`): solo ofrecía ventanas del Mac. Lo nuevo está en «Decisión 86».
+
 1. En el control: Páginas web → «Compartir una pestaña».
 2. Anotar qué pasa: si sale una ventana del sistema para elegir qué compartir, qué ofrece (pestañas, ventanas o pantallas) y si la imagen llega a la proyección. Si no se puede, anotar el mensaje: con eso se decide Q6 (reemplazarla).
+
+## Decisión 86 · El navegador entero, sus pestañas y compartirlas
+
+Lo automático ya pasó (`RESULTADOS.md`, «Decisión 86»). Aquí, lo que necesita los ojos y las manos del dueño, con la pantalla externa conectada.
+
+**Hecho cuando** el dueño confirma cada punto:
+
+1. **Control y navegador, de uno a otro.** Pulsar «Navegador» y «Control» en la tira, y luego **Cmd+Mayús+M** con el foco en el control, en la dirección y dentro de una página (por ejemplo, escribiendo en WhatsApp). Mirar: cambia siempre, el navegador ocupa toda la ventana y la proyección no cambia.
+2. **Los mandos a mano.** Proyectar un versículo desde el control, pasar al navegador y usar la tira: «Siguiente ▶», «◀», «Negro» y «Solo fondo» (pulsado otra vez, vuelve). Mirar: la proyección obedece y la tira dice lo que está al aire.
+3. **La dirección de la página.** Abrir un video de YouTube: la barra muestra su dirección (para copiarla sin el botón «Compartir» de YouTube) y cambia al ir a otro video.
+4. **Pestañas.** «+» abre una pestaña nueva. Abrir WhatsApp, YouTube (con un video a medias) y Drive, cada uno en la suya, y pasar de una a otra. Mirar: cada una sigue donde estaba, sin volver a cargar (el video sigue en su minuto). «×» la cierra. Un enlace que pide otra ventana (`target=_blank`) se abre en una pestaña nueva.
+5. **La página de inicio.** En una pestaña nueva están las **favoritas** y **las más usadas**. Fijar una con «Fijar» o con ☆ en la barra (se pone ★); quitarla con «Quitar» o con ★. Cerrar la app y abrirla: siguen ahí.
+6. **Compartir esta pestaña.** Con YouTube delante, «Compartir esta pestaña». Mirar: la pestaña se ve en la proyección sin ninguna ventana del sistema, y se puede seguir usando (desplazarse, pausar). Con «Negro», la proyección queda en negro y al quitarlo vuelve. «Dejar de compartir» la quita. Al volver al control, la proyección se queda con el último cuadro (es lo esperado en esta prueba). Al cambiar de pestaña, se comparte la nueva.
+7. **Una descarga.** Descargar un archivo en WhatsApp: la tira dice «Descargado: <nombre del archivo>».
+8. **La memoria con sesiones.** Con WhatsApp, YouTube y Drive abiertos y con sesión, en otra Terminal: `cd /Users/angeldelosriosnieto/Documents/Deep/Manna/.claude/worktrees/prueba-app-nativa && node prueba-e1/medir.mjs memoria`. Anotar lo que dice, después de abrir cada una.
 
 ## Al terminar
 
@@ -86,7 +105,7 @@ MANNA_HIMNARIO="/Users/angeldelosriosnieto/Documents/Deep/Manna/Contenido/Himnar
 - Para borrar lo que dejó la prueba en este Mac (también las sesiones de Google y WhatsApp de prueba):
 
 ```sh
-rm -rf "$TMPDIR/manna-e1" ~/Library/WebKit/es.manna-iglesia.prueba-e1 ~/Library/Caches/es.manna-iglesia.prueba-e1
+rm -rf "$TMPDIR/manna-e1" ~/Library/WebKit/es.manna-iglesia.prueba-e1* ~/Library/Caches/es.manna-iglesia.prueba-e1* ~/Library/Application\ Support/es.manna-iglesia.prueba-e1*
 ```
 
 ## En Windows (PC de Leidy), cuando se suba la rama
