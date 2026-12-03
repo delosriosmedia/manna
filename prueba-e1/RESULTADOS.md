@@ -149,3 +149,6 @@ Con sesión, WhatsApp y Drive pesarán más. Con las tres abiertas, la app pasa 
 | Compartir una pestaña (YouTube) | **Sí:** la pestaña se ve en la pantalla externa, sin ventana del sistema ni permisos; 12,7 cuadros por segundo con el video quieto (solo se mandan los cuadros que cambian) y 1,2 ms de retraso |
 | Dejar de compartir | La proyección queda en el fondo, sin lo que había antes (Juan 3:17): es como funciona hoy `web.shareStop` de Manna web. En Manna rust debería volver a lo que estaba al aire |
 | Negro desde la tira | Pone Negro; al pulsarlo otra vez quedó en Solo fondo en vez de volver: revisar si la tira lee un estado viejo |
+| Atajo Cmd+Mayús+M (el dueño) | **Sí:** pasa del control al navegador y de vuelta |
+| Página de inicio (el dueño) | **Sí:** pestaña nueva con Favoritas, Las más usadas y Fijar. El botón «+» queda al extremo derecho de la tira; debe ir junto a la última pestaña |
+| Pantalla completa de macOS | **Falla:** al acercar el ratón arriba aparecen la barra de menús y la de título y tapan parte de los mandos de Manna. En Manna rust, la pantalla completa «simple» (sin Escritorio aparte, `set_simple_fullscreen` de Tauri en Mac) o esconder la barra de menús con las opciones de presentación de macOS |
