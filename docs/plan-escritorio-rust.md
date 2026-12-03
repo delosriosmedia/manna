@@ -723,7 +723,7 @@ Los números no son seguidos: P5 a P9, P11, P12, Q1 y Q3 ya se decidieron y est�
 
 | # | Decisión | Opciones | Recomiendo | Cuándo |
 | --- | --- | --- | --- | --- |
-| P3 | El motor del navegador en Mac | WKWebView, que no es Chromium; o CEF, en alfa, solo con Tauri 3 y unos 200 MB más | WKWebView: el equipo de la iglesia es Windows | Con la tabla de E1 |
+| P3 | El motor del navegador en Mac | **Decidida (decisión 88): el del sistema, WebKit**, tras la tabla de E1 | — | Decidida |
 | P4 | Si Google bloquea el ingreso dentro de Manna rust | Abrir Google en un Chrome o Edge aparte con perfil de Manna; o dejar Google fuera | El Chrome aparte | Con la tabla de E1 |
 | P10 | Las metas | Aprobar las de la sección 9 o corregirlas | Decidir con las medidas | Con la tabla de E1 |
 | Q2 | La regla del cortafuegos | Crearla con una sola orden elevada al instalar, con el aviso de permiso de Windows una vez; o depender del aviso del cortafuegos, como Manna web | Crearla al instalar | Antes de E10 |
