@@ -26,3 +26,7 @@ objc2-io-surface = "=0.3.2"
 objc2-screen-capture-kit = "=0.3.2"
 block2 = "=0.6.2"
 dispatch2 = "=0.3.1"
+
+# Windows: un «job» para que, al terminar la app, Windows cierre todo lo que lanzó (también un Manna web reiniciado).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

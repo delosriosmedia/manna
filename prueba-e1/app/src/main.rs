@@ -448,8 +448,30 @@ fn nueva_pestana(app: &AppHandle, url: Option<Url>) {
     activar(app, i);
 }
 
+// En Windows, la app y todo lo que lanza (Node, WebView2 y también el Manna web que se reinicia solo y queda suelto
+// del vigilante) van en un «job» que Windows cierra entero cuando la app termina, de cualquier forma.
+#[cfg(windows)]
+fn atar_hijos() {
+    use windows_sys::Win32::System::JobObjects::*;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return marca("job", "ok=false");
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let puesto = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const core::ffi::c_void, std::mem::size_of_val(&info) as u32) != 0;
+        let ok = puesto && AssignProcessToJobObject(job, GetCurrentProcess()) != 0;
+        // El handle no se cierra: dura lo que dure la app.
+        marca("job", &format!("ok={ok}"));
+    }
+}
+
 fn main() {
     T0.set(Instant::now()).unwrap();
+    #[cfg(windows)]
+    atar_hijos();
     let args: Vec<String> = std::env::args().collect();
     let tiene = |f: &str| args.iter().any(|a| a == f);
     let pestana = args.iter().position(|a| a == "--pestana").and_then(|i| args.get(i + 1)).map(|u| Url::parse(u).expect("--pestana: dirección no válida"));
