@@ -66,3 +66,5 @@ Lo que no se puede comparar tal cual: el Chrome sin ventana gasta menos que uno 
 | 2 · WhatsApp Web | Sin `--ua-safari` dice que necesita Safari 15 o más nuevo, como preveía la sección 5 |
 
 **Observación del dueño sobre la distribución.** Con la pestaña del navegador al lado, el control queda angosto y se desaprovecha el espacio. Alternativas: **A**, rediseñar la vista angosta del control en el computador; **B**, que el navegador ocupe toda la ventana y se pase de uno a otro con un botón (nunca la pantalla partida); o las dos. Va al plan como decisión de E7.
+| 2 · WhatsApp Web | **Sí, con `--ua-safari`.** Se vinculó y funciona. La descarga de una imagen llegó completa a `descargas/` con su nombre («WhatsApp Image … .jpeg»); la barra dice «Descargado: blob:…» en vez del nombre del archivo (arreglo de la barra de prueba, no del motor). La insignia «Más de 99» del icono de chats se sale de su círculo |
+| 1 · Google | **Sí: entra.** Google no dijo «Este navegador o esta app podrían no ser seguros». Drive abre con la sesión. Con la pestaña angosta, Drive queda cortado a la izquierda y con barra de desplazamiento de lado |
