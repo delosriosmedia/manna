@@ -182,6 +182,10 @@ fn activar(app: &AppHandle, i: usize) {
         }
         p.activa = i;
     }
+    // Pulsar una pestaña con el control delante lleva al navegador.
+    if !NAVEGADOR.load(Ordering::Relaxed) {
+        return cambiar_modo(app, true);
+    }
     if let Some(w) = principal(app) {
         acomodar(&w);
     }
