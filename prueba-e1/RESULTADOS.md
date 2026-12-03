@@ -139,3 +139,13 @@ Con sesión, WhatsApp y Drive pesarán más. Con las tres abiertas, la app pasa 
 - El atajo por el menú, la página de inicio, el aspecto de la tira y compartir con la pantalla externa de verdad: en la sesión manual.
 - Windows: nada de esta parte está probado. Diseño: la captura con `Windows.Graphics.Capture` (tabla), el atajo con `AcceleratorKeyPressed` de WebView2 (un menú saldría en cada ventana, también en la proyección), y compartir y la proyección sin el menú. Hoy la app de Windows dice «compartir_error» al pulsar Compartir.
 - La forma C no se midió. Su columna es estimada.
+
+## Navegador entero (decisión 86), comprobado por el asistente en la app (2026-12-03)
+
+| Qué | Resultado |
+| --- | --- |
+| Pasar del control al navegador y volver | **Sí** (orden `modo`; el atajo Cmd+Mayús+M queda para el dueño) |
+| Siguiente desde la tira | **Sí:** Juan 3:16 pasa a 3:17 |
+| Compartir una pestaña (YouTube) | **Sí:** la pestaña se ve en la pantalla externa, sin ventana del sistema ni permisos; 12,7 cuadros por segundo con el video quieto (solo se mandan los cuadros que cambian) y 1,2 ms de retraso |
+| Dejar de compartir | La proyección queda en el fondo, sin lo que había antes (Juan 3:17): es como funciona hoy `web.shareStop` de Manna web. En Manna rust debería volver a lo que estaba al aire |
+| Negro desde la tira | Pone Negro; al pulsarlo otra vez quedó en Solo fondo en vez de volver: revisar si la tira lee un estado viejo |
