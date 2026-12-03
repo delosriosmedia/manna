@@ -17,6 +17,19 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-02 · Orca · Claude Opus 5.5 (plan de escritorio en Rust)
+
+Rama: `plan-rust` (desde `main`, 1.73.2) · Commits: ninguno todavía
+
+- Hecho: a pedido del dueño, un agente con Claude Fable 5.2 · xhigh analizó la app y escribió `docs/plan-escritorio-rust.md`. Recomienda una envoltura en Tauri 2 que abre el mismo servidor de Node y el mismo `web/`, porque la nube de Hostinger solo corre Node. Propone las fases E1 a E8 y las decisiones D1 a D12.
+- Después, el dueño decidió migrar todo (decisión 81 en `docs/PLAN.md`; límites levantados en `CLAUDE.md`). El mismo agente rehízo el plan (fases E0 a E11, decisiones P1 a P12) y escribió `docs/piramide-reglas.md`. Un flujo de revisión (4 revisores y 2 verificadores por dimensión, Opus 5.5) confirmó 83 hallazgos y los corrigió en los dos documentos; 8 dudosos quedaron sin aplicar.
+- 2026-12-03: el dueño respondió P5 a P12 y fijó el objetivo (decisión 82): primero la app en local, robusta y rápida, sin servidor nuevo. El plan y la pirámide hay que ajustarlos a eso.
+- 2026-12-03: decisión 83 (nombres «Manna web» y «Manna rust», equipo mínimo, directo en Rust, fases 54 a 58 dentro de Manna rust). El agente rehízo el plan (fases E1 a E11, solo local, sección «Después» para la nube) y la pirámide (122 filas). Esta última versión no pasó por la revisión de varios agentes.
+- A medias: P1 a P4, P10 y Q6 esperan la prueba E1. Sin commit: el dueño no lo ha pedido.
+- 2026-12-03: decisión 84 (dónde se prueba; plan aprobado; empieza E1; se solicita SignPath). Al llegar a E2, recordarle al dueño las presentaciones reales.
+- Ojo: en la rama donde se construya Manna rust hay que quitar `.github/workflows/instaladores.yml`, que al publicar una versión le adjuntaría los instaladores de Manna web. `nv` está en la 1.71.1 (no en la 1.73.1); E0 la sube a la 1.73.2 antes de congelar la nube.
+- Para el siguiente: no escribir código de la app hasta que el dueño apruebe el plan. La primera fase con código es E1, una prueba aislada.
+
 ## 2026-11-28 · Orca · Claude Opus 5.5 (fase 53)
 
 Rama: `fase-53` (con `fase-53-web` juntada) · Commits: de `2808812` al de los documentos
