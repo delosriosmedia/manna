@@ -26,7 +26,7 @@ use std::{
 use tauri::{
     webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PageLoadPayload, WebviewBuilder, WebviewWindowBuilder},
     window::WindowBuilder,
-    AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewUrl, WindowEvent,
+    AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Rect, Url, WebviewUrl, WindowEvent,
 };
 
 // La tira de arriba: una fila con el control; dos con el navegador (pestañas, y dirección con los mandos de Manna).
@@ -39,6 +39,9 @@ const SAFARI: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKi
 // Marca «control usable» con el mismo criterio que la prueba en Chrome: ya hay botones en el dock.
 const USABLE: &str = "if (location.hostname === '127.0.0.1') { const t = setInterval(() => { if (document.querySelector('.dock-item')) { clearInterval(t); location.href = 'https://medida.invalid/control_usable'; } }, 10); }";
 const TIRA: &str = include_str!("../ui/tira.js");
+// En la app no hay pestaña que cerrar: el aviso «¿Salir del sitio?» del control de Manna web sobra. WebView2 lo
+// muestra (al reiniciarse Manna web, el control se recarga); WKWebView no. Se ignora sin tocar web/.
+const SIN_AVISO: &str = "{ const a = EventTarget.prototype.addEventListener; EventTarget.prototype.addEventListener = function (t, ...r) { if (t === 'beforeunload' && this === window) return; return a.call(this, t, ...r); }; }";
 #[cfg(target_os = "macos")]
 const INICIO: &str = "tauri://localhost/inicio.html";
 #[cfg(not(target_os = "macos"))]
@@ -116,18 +119,19 @@ fn alto_tira() -> f64 {
 }
 
 // Todo ocupa el ancho entero; debajo de la tira se ve el control o la pestaña de delante, y lo demás se oculta vivo.
+// En píxeles físicos: en Windows, wry convierte los lógicos con la escala de la vista hija, no con la de la ventana,
+// y con la escala de Leidy (más del 100 %) las vistas quedaban chicas, con franjas a la derecha y abajo.
 fn acomodar(w: &tauri::Window) {
     let (Ok(f), Ok(s)) = (w.scale_factor(), w.inner_size()) else { return };
-    let s = s.to_logical::<f64>(f);
-    let tira = alto_tira();
+    let tira = (alto_tira() * f).round() as u32;
     let navegador = NAVEGADOR.load(Ordering::Relaxed);
     let delante = {
         let p = PESTANAS.lock().unwrap();
         p.lista.get(p.activa).map(|t| t.etiqueta.clone())
     };
     for v in w.webviews() {
-        let (y, alto) = if v.label() == "tira" { (0.0, tira) } else { (tira, s.height - tira) };
-        let _ = v.set_bounds(Rect { position: LogicalPosition::new(0.0, y).into(), size: LogicalSize::new(s.width, alto).into() });
+        let (y, alto) = if v.label() == "tira" { (0, tira) } else { (tira, s.height.saturating_sub(tira)) };
+        let _ = v.set_bounds(Rect { position: PhysicalPosition::new(0, y as i32).into(), size: PhysicalSize::new(s.width, alto).into() });
         let visible = match v.label() {
             "tira" => true,
             "control" => !navegador,
@@ -466,6 +470,10 @@ fn main() {
     let node = std::env::var("MANNA_E1_NODE").unwrap_or_else(|_| ["/opt/homebrew/bin/node", "/usr/local/bin/node"].into_iter().find(|p| std::path::Path::new(p).exists()).unwrap_or("node").into());
     let mut cmd = Command::new(&node);
     cmd.current_dir(&raiz).args(["server/core/vigia.js", &node, "server/index.js"]).stdin(Stdio::piped());
+    // Sin la consola negra de node.exe (la app no tiene consola: Windows le abriría una). El vigilante lanza el
+    // servidor con windowsHide.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
     // Como dicen las reglas de pruebas: sin abrir navegador, sin ventana propia, datos temporales y puerto de prueba.
     let defecto = [
         ("MANNA_NAME", "manna-prueba".into()),
@@ -523,14 +531,15 @@ fn main() {
             let origen = LogicalPosition::new(0.0, 0.0);
 
             ventana.add_child(
-                WebviewBuilder::new("control", WebviewUrl::App("espera.html".into())).initialization_script(USABLE).on_navigation(medida).on_page_load(cargada),
+                WebviewBuilder::new("control", WebviewUrl::App("espera.html".into())).initialization_script(SIN_AVISO).initialization_script(USABLE).on_navigation(medida).on_page_load(cargada),
                 origen,
                 uno,
             )?;
+            marca("vista_creada", "control");
             // La tira se inyecta en una página de Manna web para hablarle a su API desde su mismo origen.
             let ht = h.clone();
             ventana.add_child(
-                WebviewBuilder::new("tira", WebviewUrl::App("espera.html".into())).initialization_script(TIRA).on_page_load(cargada).on_navigation(move |u| {
+                WebviewBuilder::new("tira", WebviewUrl::App("espera.html".into())).initialization_script(SIN_AVISO).initialization_script(TIRA).on_page_load(cargada).on_navigation(move |u| {
                     if u.host_str() != Some("orden.invalid") {
                         return medida(u);
                     }
@@ -542,6 +551,7 @@ fn main() {
                 origen,
                 uno,
             )?;
+            marca("vista_creada", "tira");
             nueva_pestana(&h, pestana);
             acomodar(&ventana);
             let (w, hc) = (ventana.clone(), h.clone());
@@ -552,21 +562,25 @@ fn main() {
             });
             if completa {
                 ventana.set_fullscreen(true)?;
+                marca("pantalla_completa", "");
             }
 
             // La proyección: solo en una segunda pantalla (CLAUDE.md:56). Se crea y después se lleva a su pantalla
             // (sección 7, issue 11307 de Windows). --proyeccion-aqui la abre siempre en una ventana pequeña, para medir.
             let primera = ventana.primary_monitor()?.map(|m| *m.position());
-            let segunda = ventana.available_monitors()?.into_iter().find(|m| Some(*m.position()) != primera);
+            let pantallas = ventana.available_monitors()?;
+            marca("pantallas", &format!("{}", pantallas.len()));
+            let segunda = pantallas.into_iter().find(|m| Some(*m.position()) != primera);
             let espera = WebviewUrl::App("espera.html".into());
             match (segunda, aqui) {
                 (_, true) => {
-                    WebviewWindowBuilder::new(&h, "proyeccion", espera).title("Proyección (prueba)").inner_size(640.0, 360.0).focused(false).on_navigation(medida).on_page_load(cargada_ventana).build()?;
+                    WebviewWindowBuilder::new(&h, "proyeccion", espera).title("Proyección (prueba)").inner_size(640.0, 360.0).focused(false).initialization_script(SIN_AVISO).on_navigation(medida).on_page_load(cargada_ventana).build()?;
                     marca("proyeccion_abierta", "pantalla=ventana de prueba");
                 }
                 (Some(m), false) => {
                     let p = m.position();
-                    let proy = WebviewWindowBuilder::new(&h, "proyeccion", espera).title("Proyección").decorations(false).focused(false).on_navigation(medida).on_page_load(cargada_ventana).build()?;
+                    let proy = WebviewWindowBuilder::new(&h, "proyeccion", espera).title("Proyección").decorations(false).focused(false).initialization_script(SIN_AVISO).on_navigation(medida).on_page_load(cargada_ventana).build()?;
+                    marca("proyeccion_creada", "");
                     proy.set_fullscreen_on_monitor(tauri::PhysicalPosition::new(p.x as f64, p.y as f64))?;
                     marca("proyeccion_abierta", &format!("pantalla={:?}", m.name()));
                 }
@@ -622,14 +636,17 @@ fn main() {
                         }
                         ["medir"] => {
                             if let Some(w) = principal(&h) {
-                                marca("ventana", &format!("interior={:?} exterior={:?}", w.inner_size().ok(), w.outer_size().ok()));
+                                marca("ventana", &format!("interior={:?} exterior={:?} escala={:?}", w.inner_size().ok(), w.outer_size().ok(), w.scale_factor().ok()));
+                                for v in w.webviews() {
+                                    marca("limites", &format!("vista={} {:?}", v.label(), v.bounds().ok()));
+                                }
                             }
                             let mut vistas = vec!["control".to_string(), "tira".to_string()];
                             vistas.extend(activa(&h).map(|v| v.label().to_string()));
                             for v in vistas {
                                 if let Some(wv) = h.get_webview(&v) {
                                     let n = if v.starts_with("pestana") { "pestana" } else { v.as_str() };
-                                    let _ = wv.eval(format!("{{ const v = document.querySelector('video'); location.href = 'https://medida.invalid/vista?' + new URLSearchParams({{ n: '{n}', w: innerWidth, h: innerHeight, visible: document.visibilityState === 'visible', desde: Math.round(performance.now()), p: location.pathname, dir: document.getElementById('direccion')?.value ?? '', aviso: document.getElementById('aviso')?.textContent ?? '', video: v ? (v.paused ? 'pausado' : 'corre') + ':' + Math.round(v.currentTime) : 'no' }}); }}"));
+                                    let _ = wv.eval(format!("{{ const v = document.querySelector('video'); location.href = 'https://medida.invalid/vista?' + new URLSearchParams({{ n: '{n}', w: innerWidth, h: innerHeight, visible: document.visibilityState === 'visible', dpr: devicePixelRatio, desde: Math.round(performance.now()), p: location.pathname, dir: document.getElementById('direccion')?.value ?? '', aviso: document.getElementById('aviso')?.textContent ?? '', video: v ? (v.paused ? 'pausado' : 'corre') + ':' + Math.round(v.currentTime) : 'no' }}); }}"));
                                 }
                             }
                         }
