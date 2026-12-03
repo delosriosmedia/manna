@@ -70,3 +70,4 @@ Lo que no se puede comparar tal cual: el Chrome sin ventana gasta menos que uno 
 | 1 · Google | **Sí: entra.** Google no dijo «Este navegador o esta app podrían no ser seguros». Drive abre con la sesión. Con la pestaña angosta, Drive queda cortado a la izquierda y con barra de desplazamiento de lado |
 | 2 y 1 · Las sesiones al reabrir | **Sí.** Tras cerrar con Cmd+Q y abrir otra vez, WhatsApp sigue vinculado y Drive sigue con la sesión |
 | 8 · Al cerrar | **Sí,** también en la sesión manual: a los 4 s de Cmd+Q no queda ningún proceso de la prueba ni el puerto 8123 abierto |
+| 3 · Teclado y parpadeo | **Sí.** Cada letra va a donde está el foco (control, barra y pestaña), sin letras dobles (#8705) ni caracteres raros con las flechas (#10194). Al salir de la pantalla completa y cambiar el tamaño, las vistas se acomodan sin parpadear ni dejar huecos |
