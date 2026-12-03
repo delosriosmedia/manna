@@ -602,7 +602,11 @@ fn main() {
                 for espera in [300, 1500] {
                     std::thread::sleep(Duration::from_millis(espera));
                     let hb = ha.clone();
-                    let _ = ha.run_on_main_thread(move || drop(principal(&hb).map(|w| acomodar(&w))));
+                    let _ = ha.run_on_main_thread(move || {
+                        if let Some(w) = principal(&hb) {
+                            acomodar(&w);
+                        }
+                    });
                 }
             });
 

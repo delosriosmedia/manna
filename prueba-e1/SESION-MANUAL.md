@@ -108,13 +108,26 @@ Lo automático ya pasó (`RESULTADOS.md`, «Decisión 86»). Aquí, lo que neces
 rm -rf "$TMPDIR/manna-e1" ~/Library/WebKit/es.manna-iglesia.prueba-e1* ~/Library/Caches/es.manna-iglesia.prueba-e1* ~/Library/Application\ Support/es.manna-iglesia.prueba-e1*
 ```
 
-## En Windows (PC de Leidy), cuando se suba la rama
+## En Windows (PC de Leidy): Google y WhatsApp
 
-El flujo `.github/workflows/prueba-e1.yml` deja el artefacto `manna-e1-windows` (el `.exe` suelto y su instalador, sin firmar). La app necesita una copia de esta rama para abrir Manna web: se le dice dónde con `MANNA_WEB`, y Node.js tiene que estar en el PATH:
+Ya están en el PC de Leidy, en `%TEMP%\claude\e1`: la app (`manna-e1.exe`, compilada por GitHub con los arreglos de Windows), Manna web (`web-e1`) y los guiones de `prueba-e1/windows/`. Para ponerla al día: `gh run download <ejecución> -n manna-e1-windows` y copiar `manna-e1.exe` allí.
 
-```powershell
-$env:MANNA_WEB = "C:\ruta\a\la\copia\de\prueba-app-nativa"
-.\manna-e1.exe --pantalla-completa
+**Abrirla**, con el dueño frente al PC de Leidy y la pantalla del televisor conectada si se quiere la proyección. Desde el Mac:
+
+```sh
+ssh windows 'powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\claude\en-sesion.ps1 -Script $env:TEMP\claude\e1\lanzar-e1.ps1 -Minutes 60'
 ```
 
-Los mismos puntos, más el 12: instalar el `.exe` del instalador en un Windows limpio y anotar paso a paso lo que muestra Windows (SmartScreen, «Más información», «Ejecutar de todas formas»).
+- Se abre a pantalla completa en la pantalla principal, con Manna web como andamio (nombre en la red `manna-e1-win`, puerto 8123, datos temporales).
+- Detrás queda una ventana de PowerShell: es la de la tarea que abre la app. No se cierra mientras se prueba.
+- En Windows, WhatsApp Web no necesita `--ua-safari`: WebView2 se presenta como Edge.
+- Para cerrarla: Alt+F4, o desde el Mac `ssh windows 'Add-Content $env:TEMP\claude\e1\ordenes.txt cerrar'`. Después, ningún `node.exe` de `web-e1` debe quedar (`prueba-e1/windows/nodos.ps1`).
+
+**Hecho cuando:**
+
+1. **Los arreglos, a ojo.** No sale ninguna consola negra de `node.exe`. El control y el navegador llenan toda la pantalla, sin franjas. Un clic de ratón en una página del navegador la usa.
+2. **Google** (punto 1, los pasos de la sección 5): «Navegador» → «+» → `accounts.google.com`, entrar con la cuenta de prueba; luego YouTube y Drive; cerrar y abrir; «Continuar con Google» en un sitio de terceros (ventana emergente aparte).
+3. **WhatsApp** (punto 2): `web.whatsapp.com`, vincular con el teléfono de prueba, cerrar y abrir: sigue vinculado. Descargar un archivo: llega a `%TEMP%\manna-e1\descargas` y la tira dice su nombre.
+4. **Compartir una pestaña** en Windows todavía no está hecho (diseño en `RESULTADOS.md`): «Compartir esta pestaña» pone Manna en «Pestaña compartida» sin imagen. No se prueba.
+
+Lo mismo, más el punto 12: instalar el `.exe` del instalador en un Windows limpio y anotar paso a paso lo que muestra Windows (SmartScreen, «Más información», «Ejecutar de todas formas»).
