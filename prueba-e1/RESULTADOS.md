@@ -55,3 +55,14 @@ Lo que no se puede comparar tal cual: el Chrome sin ventana gasta menos que uno 
 - Los puntos manuales (`SESION-MANUAL.md`), toda la columna de Windows y las medidas en el equipo mínimo.
 - En E1 no se aplica la regla 3 de seguridad de la sección 5 (la pestaña no puede navegar a `127.0.0.1`), porque la prueba de descarga la necesita.
 - La ventana emergente de ingreso va con bordes. La sección 5 la pide sin bordes; aquí se deja así para poder cerrarla a mano.
+
+## Sesión manual en el Mac (2026-12-03, con el dueño; pantalla externa de 1920 × 1200)
+
+| Punto | Resultado |
+| --- | --- |
+| 5 · Pantalla completa y proyección | **Sí.** La ventana principal ocupa la pantalla del Mac y la proyección la externa, a la vez, sin Escritorios aparte. Un versículo proyectado se ve en la externa. Control usable a los 2,7 s |
+| 6 · Himno y video | **No cumple.** El dueño vio el himno «a tirones». `cuadros`: 143 perdidos de 6446 (2,2 %; la meta es menos de 0,5 %), con dos videos a la vez (el control y la proyección). Falta medir lo mismo con Manna web en Chrome en este Mac, y en Windows |
+| 4 · Enlace `target=_blank` y descarga | La app sí los atrapa (`emergente_a_pestana` en el registro), pero no cargan: desde esta red no contestan `www.wikipedia.org` ni `github.com` (también fallan con `curl`). Repetir con otra red o con otros sitios |
+| 2 · WhatsApp Web | Sin `--ua-safari` dice que necesita Safari 15 o más nuevo, como preveía la sección 5 |
+
+**Observación del dueño sobre la distribución.** Con la pestaña del navegador al lado, el control queda angosto y se desaprovecha el espacio. Alternativas: **A**, rediseñar la vista angosta del control en el computador; **B**, que el navegador ocupe toda la ventana y se pase de uno a otro con un botón (nunca la pantalla partida); o las dos. Va al plan como decisión de E7.
