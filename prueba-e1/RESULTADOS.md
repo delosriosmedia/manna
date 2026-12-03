@@ -197,3 +197,12 @@ Node arrancando a la vez triplica lo que tarda WebView2 en este equipo (7,4 GB, 
 **Además:**
 - **Un Manna web reiniciado quedaba vivo.** Al reiniciarse dentro de la app (`system.restart`), Manna web se relanza suelto del vigilante, y su `node.exe` quedaba vivo al cerrar la app. Ahora la app entra en un «job» de Windows que cierra todo lo que lanzó cuando ella termina. Comprobado dos veces: reiniciar, cerrar y, a los 8 s, ningún `node.exe` de `web-e1`.
 - **Otro nombre en la red** en Windows (`MANNA_NAME=manna-e1-win`, en `lanzar-e1.ps1`), para que no choque con la app del Mac.
+
+## Windows, con los arreglos (2026-12-03, el dueño frente al PC de Leidy)
+
+| Punto | Resultado |
+| --- | --- |
+| 1 · Google | **Sí: entra** dentro de la app (WebView2), sin «Este navegador o esta app podrían no ser seguros». **La sesión sigue al cerrar y abrir la app** (comprobado con una foto solo de la ventana de la app en `myaccount.google.com`) |
+| 2 · WhatsApp | Abre sin presentarse como Safari y muestra el código QR. **La vinculación falló una vez:** se quedó en «Cargando chats», el iPhone dijo que no se pudo vincular, y después ni recargar ni escribir la dirección hicieron nada en esa pestaña. En ese momento WebView2 sumaba 1,2 GB en 20 procesos y al equipo le quedaba 1 GB libre. Repetir con el equipo descargado; revisar si recargar y «Ir» llegan a la pestaña en Windows y si un aviso de salir de WhatsApp queda escondido |
+| Pestañas desde el control | Con el control delante, pulsar una pestaña no pasa al navegador: debería pasar y mostrarla. El botón «+» sigue al extremo derecho (decisión 87) |
+| Limpieza | Al terminar se borraron el perfil de la app de prueba (131 MB, con las sesiones de Google y WhatsApp) y los datos de Manna web de la prueba |
