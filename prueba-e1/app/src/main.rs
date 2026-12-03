@@ -594,6 +594,17 @@ fn main() {
                 ventana.set_fullscreen(true)?;
                 marca("pantalla_completa", "");
             }
+            // En Windows, el cambio de tamaño de la pantalla completa (y el de escala al cambiar de pantalla) hecho
+            // aquí no llega como evento: las vistas se quedaban con el tamaño de antes, con franjas a la derecha y
+            // abajo. Se acomodan otra vez cuando la ventana ya tiene su tamaño.
+            let ha = h.clone();
+            std::thread::spawn(move || {
+                for espera in [300, 1500] {
+                    std::thread::sleep(Duration::from_millis(espera));
+                    let hb = ha.clone();
+                    let _ = ha.run_on_main_thread(move || drop(principal(&hb).map(|w| acomodar(&w))));
+                }
+            });
 
             // La proyección: solo en una segunda pantalla (CLAUDE.md:56). Se crea y después se lleva a su pantalla
             // (sección 7, issue 11307 de Windows). --proyeccion-aqui la abre siempre en una ventana pequeña, para medir.
