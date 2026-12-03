@@ -153,3 +153,15 @@ Con sesión, WhatsApp y Drive pesarán más. Con las tres abiertas, la app pasa 
 | Página de inicio (el dueño) | **Sí:** pestaña nueva con Favoritas, Las más usadas y Fijar. El botón «+» queda al extremo derecho de la tira; debe ir junto a la última pestaña |
 | Pantalla completa de macOS | **Falla:** al acercar el ratón arriba aparecen la barra de menús y la de título y tapan parte de los mandos de Manna. En Manna rust, la pantalla completa «simple» (sin Escritorio aparte, `set_simple_fullscreen` de Tauri en Mac) o esconder la barra de menús con las opciones de presentación de macOS |
 | 6 · Video, con el arreglo del reproductor (`cd5c78b`, de `video-sync`) | En la app, mismo video 1080p, 2 minutos en la proyección que suena: **0 cuadros perdidos** (antes 2,2 % y 32 %). En WKWebView las cuentas de cuadros totales no son fiables tras un salto; lo que decide es la vista del dueño. El agente midió en una ventana WKWebView: 0 saltos y 0 cambios de velocidad en 2 minutos, desfase medio 0,007 s; Chrome igual que antes |
+
+## Windows: el PC de Leidy (2026-12-03, Ryzen 5 5500U, 7,4 GB; equivale al equipo mínimo)
+
+Compilada por GitHub (`prueba-e1.yml`, artefacto `manna-e1-windows`: `manna-e1.exe` de 3,4 MB y su instalador NSIS sin firmar). Abierta en la sesión de Leidy con `MANNA_WEB` apuntando a una copia de la rama (con el arreglo del reproductor) y Node 24 del equipo. La proyección, en el televisor por pantalla inalámbrica (Miracast; antes hubo que poner el Wi-Fi del PC en «Automático»: estaba solo en 5 GHz y el emparejamiento fallaba).
+
+| Qué | Resultado |
+| --- | --- |
+| Arranque (primera vez, en frío) | Ventana a los 4,5 s; proyección abierta sola en la segunda pantalla (`DISPLAY6`, el televisor) a los 5,8 s; control usable a los 10,3 s. Hay que medir un segundo arranque, en caliente |
+| Video (un himno, 1 min, en la proyección que suena) | **8 perdidos de 2333 (0,34 %)**, dentro de la meta del 0,5 % |
+| Memoria | **unos 520 MB**: la app 5 MB, WebView2 426 MB (10 procesos: control, proyección, tira, pestaña y los suyos) y Manna web 90 MB. En el Mac eran 225 MB. Con Chrome de Leidy abierto, al equipo le quedaban 0,8 GB libres de 7,4 |
+| Otro Manna en la red | La app del Mac usaba el mismo nombre (`manna-prueba`) y Manna web de Windows se bloqueó hasta que se cerró la del Mac; luego se reinició solo. Para las pruebas en dos equipos, un nombre distinto en cada uno |
+| Compartir una pestaña | No hecho en Windows en el prototipo (solo diseñado) |
