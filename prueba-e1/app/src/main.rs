@@ -476,6 +476,8 @@ fn main() {
     let tiene = |f: &str| args.iter().any(|a| a == f);
     let pestana = args.iter().position(|a| a == "--pestana").and_then(|i| args.get(i + 1)).map(|u| Url::parse(u).expect("--pestana: dirección no válida"));
     let (sin_foco, aqui, completa) = (tiene("--sin-foco"), tiene("--proyeccion-aqui"), tiene("--pantalla-completa"));
+    // Solo para probar: la ventana principal en otra pantalla (por su nombre), para no tapar la de quien usa el equipo.
+    let en_pantalla = args.iter().position(|a| a == "--en-pantalla").and_then(|i| args.get(i + 1)).cloned();
     MEDIR_TAPADA.store(tiene("--medir-tapada"), Ordering::Relaxed);
 
     let puerto: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8123);
@@ -582,6 +584,10 @@ fn main() {
                 WindowEvent::Destroyed => hc.exit(0),
                 _ => {}
             });
+            if let Some(m) = en_pantalla.and_then(|n| ventana.available_monitors().ok()?.into_iter().find(|m| m.name().is_some_and(|x| x.contains(&n)))) {
+                ventana.set_position(*m.position())?;
+                marca("en_pantalla", &format!("{:?}", m.name()));
+            }
             if completa {
                 ventana.set_fullscreen(true)?;
                 marca("pantalla_completa", "");
@@ -668,7 +674,7 @@ fn main() {
                             for v in vistas {
                                 if let Some(wv) = h.get_webview(&v) {
                                     let n = if v.starts_with("pestana") { "pestana" } else { v.as_str() };
-                                    let _ = wv.eval(format!("{{ const v = document.querySelector('video'); location.href = 'https://medida.invalid/vista?' + new URLSearchParams({{ n: '{n}', w: innerWidth, h: innerHeight, visible: document.visibilityState === 'visible', dpr: devicePixelRatio, desde: Math.round(performance.now()), p: location.pathname, dir: document.getElementById('direccion')?.value ?? '', aviso: document.getElementById('aviso')?.textContent ?? '', video: v ? (v.paused ? 'pausado' : 'corre') + ':' + Math.round(v.currentTime) : 'no' }}); }}"));
+                                    let _ = wv.eval(format!("{{ const v = document.querySelector('video'); location.href = 'https://medida.invalid/vista?' + new URLSearchParams({{ n: '{n}', w: innerWidth, h: innerHeight, visible: document.visibilityState === 'visible', dpr: devicePixelRatio, desde: Math.round(performance.now()), p: location.pathname, dir: document.getElementById('direccion')?.value ?? '', aviso: document.getElementById('aviso')?.textContent ?? '', video: v ? (v.paused ? 'pausado' : 'corre') + ':' + Math.round(v.currentTime) : 'no', salir: (e => (window.dispatchEvent(e), e.defaultPrevented))(new Event('beforeunload', {{ cancelable: true }})) }}); }}"));
                                 }
                             }
                         }
