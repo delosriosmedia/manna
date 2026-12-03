@@ -204,5 +204,5 @@ Node arrancando a la vez triplica lo que tarda WebView2 en este equipo (7,4 GB, 
 | --- | --- |
 | 1 · Google | **Sí: entra** dentro de la app (WebView2), sin «Este navegador o esta app podrían no ser seguros». **La sesión sigue al cerrar y abrir la app** (comprobado con una foto solo de la ventana de la app en `myaccount.google.com`) |
 | 2 · WhatsApp | Abre sin presentarse como Safari y muestra el código QR. **La vinculación falló una vez:** se quedó en «Cargando chats», el iPhone dijo que no se pudo vincular, y después ni recargar ni escribir la dirección hicieron nada en esa pestaña. En ese momento WebView2 sumaba 1,2 GB en 20 procesos y al equipo le quedaba 1 GB libre. Repetir con el equipo descargado; revisar si recargar y «Ir» llegan a la pestaña en Windows y si un aviso de salir de WhatsApp queda escondido |
-| Pestañas desde el control | Con el control delante, pulsar una pestaña no pasa al navegador: debería pasar y mostrarla. El botón «+» sigue al extremo derecho (decisión 87) |
+| Pestañas desde el control | **En Mac y en Windows** (el dueño): con el control delante, pulsar una pestaña no pasa al navegador: debería pasar y mostrarla. El botón «+» sigue al extremo derecho (decisión 87) |
 | Limpieza | Al terminar se borraron el perfil de la app de prueba (131 MB, con las sesiones de Google y WhatsApp) y los datos de Manna web de la prueba |
