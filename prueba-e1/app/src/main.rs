@@ -124,6 +124,7 @@ fn alto_tira() -> f64 {
 fn acomodar(w: &tauri::Window) {
     let (Ok(f), Ok(s)) = (w.scale_factor(), w.inner_size()) else { return };
     let tira = (alto_tira() * f).round() as u32;
+    marca("acomodar", &format!("{}x{} escala={f}", s.width, s.height));
     let navegador = NAVEGADOR.load(Ordering::Relaxed);
     let delante = {
         let p = PESTANAS.lock().unwrap();
@@ -580,7 +581,8 @@ fn main() {
             acomodar(&ventana);
             let (w, hc) = (ventana.clone(), h.clone());
             ventana.on_window_event(move |e| match e {
-                WindowEvent::Resized(_) => acomodar(&w),
+                // Al cambiar de pantalla, Windows cambia la escala y el tamaño: también se vuelve a acomodar.
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => acomodar(&w),
                 WindowEvent::Destroyed => hc.exit(0),
                 _ => {}
             });
