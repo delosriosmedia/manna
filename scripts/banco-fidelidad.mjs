@@ -30,7 +30,9 @@ const REFERENCIA = path.join(ROOT, 'test', 'contrato', 'fidelidad', `referencia-
 const IMAGENES = path.join(ROOT, 'data', 'fidelidad', PLATAFORMA);
 const REALES = path.join(ROOT, 'data', 'fidelidad', 'reales');
 // El deckcraft-cli de la versión de Manna web (tools.js lo busca en <datos>/herramientas/); no se cambia.
-const DECKCRAFT = process.env.MANNA_DECKCRAFT_CLI || '/Users/angeldelosriosnieto/Documents/Deep/Manna/data/herramientas/deckcraft-cli';
+// Desde una copia de .claude/worktrees/, el de la carpeta principal del repositorio, que es donde Manna lo instaló.
+const PRINCIPAL = path.dirname(path.resolve(ROOT, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: ROOT, encoding: 'utf8' }).trim()));
+const DECKCRAFT = process.env.MANNA_DECKCRAFT_CLI || path.join(PRINCIPAL, 'data', 'herramientas', 'deckcraft-cli');
 const TOPE_MS = 180_000;
 
 // Cambia el XML de cada diapositiva de un .pptx hecho con makePptx.
