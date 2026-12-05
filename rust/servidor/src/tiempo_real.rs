@@ -171,7 +171,7 @@ async fn sonar(State(app): State<App>, ctx: Ctx, Cuerpo(cuerpo): Cuerpo) -> Resp
 }
 
 /// `URLSearchParams.get`.
-fn parametro(consulta: Option<&str>, nombre: &str) -> Option<String> {
+pub(crate) fn parametro(consulta: Option<&str>, nombre: &str) -> Option<String> {
     let leer = |t: &str| percent_decode_str(&t.replace('+', " ")).decode_utf8_lossy().into_owned();
     consulta?.split('&').find_map(|par| {
         let (k, v) = par.split_once('=').unwrap_or((par, ""));

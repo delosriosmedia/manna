@@ -2080,7 +2080,9 @@ name = "manna-servidor"
 version = "0.0.1"
 dependencies = [
  "axum",
+ "chrono",
  "getrandom 0.3.4",
+ "manna-biblia",
  "manna-borde",
  "manna-datos",
  "percent-encoding",
