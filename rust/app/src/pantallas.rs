@@ -11,7 +11,7 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{AppHandle, Manager, PhysicalPosition, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::broadcast::error::RecvError;
 
 const VENTANA: &str = "proyeccion";
@@ -121,11 +121,23 @@ fn abrir(app: &AppHandle, estado: &Estado, puerto: u16, p: &Pantalla) -> tauri::
             publicar(&estado, json!({ "on": false, "open": false }));
         }
     });
-    if let Err(e) = ventana.set_fullscreen_on_monitor(PhysicalPosition::new(f64::from(p.x), f64::from(p.y))) {
+    // Solo en la prueba sin segunda pantalla (ver `en_ventana_de_prueba`): una ventana de 1280 × 720 sobre la principal.
+    let puesta = if p.principal {
+        ventana.set_size(PhysicalSize::new(1280, 720)).and_then(|()| ventana.set_position(PhysicalPosition::new(p.x + 40, p.y + 40)))
+    } else {
+        ventana.set_fullscreen_on_monitor(PhysicalPosition::new(f64::from(p.x), f64::from(p.y)))
+    };
+    if let Err(e) = puesta {
         abierta.cerrar(app);
         return Err(e);
     }
     Ok(abierta)
+}
+
+/// Solo para pruebas (`MANNA_PROYECCION_EN_VENTANA=1`): sin segunda pantalla, la proyección se abre en una ventana sobre la
+/// principal, para medir sin proyector (pedido del dueño, 2026-12-05). En un culto nunca: la regla sigue siendo la segunda.
+fn en_ventana_de_prueba() -> bool {
+    std::env::var_os("MANNA_PROYECCION_EN_VENTANA").is_some_and(|v| !v.is_empty())
 }
 
 /// Una vuelta: mira las pantallas, abre o cierra la ventana y publica lo que ve. Devuelve el `on` que usó.
@@ -134,7 +146,7 @@ fn reconciliar(app: &AppHandle, servidor: &App, puerto: u16, abierta: &mut Optio
     let on = servidor.estado.leer("projection")["display"]["on"].as_bool();
     let bloqueado = !servidor.estado.leer("system")["blocked"].is_null();
     let preferida = servidor.ajustes.con(|v| v["projection"]["display"]["screen"].as_str().map(String::from));
-    let segunda = elegir(&pantallas, preferida.as_deref());
+    let segunda = elegir(&pantallas, preferida.as_deref()).or_else(|| pantallas.iter().find(|p| p.principal).filter(|_| en_ventana_de_prueba()));
     // Si alguien la cerró a mano, ya no hay ventana aunque aquí siga anotada.
     if app.get_webview_window(VENTANA).is_none() {
         *abierta = None;
