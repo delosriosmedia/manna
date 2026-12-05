@@ -679,6 +679,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   | 9 | Opus | Pequeño |
   | 10 | Opus | El PC de Leidy, el iPhone y leer los resultados |
 
+- **Medido el 2026-12-05, con las partes 0 a 5, 8 y 9 hechas** (tanda corta del banco en GitHub, contra Manna rust): las 7 metas se cumplen en Windows y en Mac. «Wifi dormido» avisa a los 11,0 s en Windows y a los 11,1 s en Mac (Manna web, 29,6 s); la página congelada vuelve al momento; la orden en pleno corte queda una vez; y tras cambiar de dirección la página se pasa a otra del mismo Manna a los 10,9 s y 10,8 s. Para medirlo bien, en todos los casos salvo «Cambio de dirección» el Chrome del banco solo llega al servidor por el intermediario: en Windows la página se escapaba por `manna.local`. Faltan la parte 6 (el cortafuegos), la 7 («Probar la conexión») y el cierre.
 - **Decidido por el dueño** (decisión 91): E4 aprobada, el PIN otra vez tras cambiar de dirección, Q5 (los usuarios) y Q11. **Espera al PC de Leidy:** la parte 6, la lista de equipos de verdad y el cable y el wifi a la vez.
 - **Siguiente paso:** E5.
 
