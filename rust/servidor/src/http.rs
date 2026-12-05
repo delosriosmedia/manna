@@ -59,7 +59,7 @@ pub fn json(v: Value) -> Response {
     json_con(StatusCode::OK, &v)
 }
 
-fn json_con(estado: StatusCode, v: &Value) -> Response {
+pub fn json_con(estado: StatusCode, v: &Value) -> Response {
     (estado, [(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], v.to_string()).into_response()
 }
 

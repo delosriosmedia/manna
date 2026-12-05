@@ -15,6 +15,7 @@ mod estatico;
 pub mod funciones;
 pub mod http;
 pub mod modulos;
+pub mod recordadas;
 pub mod sesiones;
 pub mod tareas;
 pub mod tiempo_real;
@@ -23,15 +24,17 @@ pub mod ventana;
 
 use almacen::Almacen;
 use axum::{
-    extract::State,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
     middleware,
     response::Response,
     routing::{get, post},
     Router,
 };
 use estado::Estado;
-use http::{json, Ctx, Cuerpo, HttpError};
+use http::{json, json_con, Ctx, Cuerpo, HttpError};
 use modulos::tipos::Tipo;
+use recordadas::{Guardada, Recordadas};
 use serde_json::{json as valor, Value};
 use sesiones::Sesiones;
 use std::{
@@ -114,6 +117,7 @@ pub struct Nucleo {
     pub tiempo_real: TiempoReal,
     pub sesiones: Sesiones,
     pub tareas: Tareas,
+    pub recordadas: Recordadas,
     pub contenido: watch::Sender<Contenido>,
     acciones: Mutex<HashMap<String, Accion>>,
     montajes: Mutex<Vec<(String, Carpeta)>>,
@@ -150,6 +154,7 @@ impl App {
         let app = App(Arc::new(Nucleo {
             tiempo_real: TiempoReal::nuevo(&estado),
             tareas: Tareas::nuevo(estado.clone()),
+            recordadas: Recordadas::default(),
             sesiones: Sesiones::abrir(&datos),
             estado,
             datos,
@@ -258,7 +263,11 @@ pub fn rutas(app: &App) -> Router {
         app.tareas.descartar(&texto_js(&datos["id"]));
         Ok(Value::Null)
     });
-    let mut r = Router::new().route("/api/action", post(orden)).route("/api/state", get(foto)).merge(tiempo_real::rutas());
+    let mut r = Router::new()
+        .route("/api/action", post(orden))
+        .route("/api/action/{clave}", get(estado_orden))
+        .route("/api/state", get(foto))
+        .merge(tiempo_real::rutas());
     for registrar in MODULOS {
         r = r.merge(registrar(app));
     }
@@ -270,7 +279,7 @@ pub fn rutas(app: &App) -> Router {
 }
 
 /// `POST /api/action` con `{ type, payload }`.
-async fn orden(State(app): State<App>, ctx: Ctx, Cuerpo(cuerpo): Cuerpo) -> Result<Response, HttpError> {
+async fn orden(State(app): State<App>, ctx: Ctx, cabeceras: HeaderMap, Cuerpo(cuerpo): Cuerpo) -> Result<Response, HttpError> {
     let tipo = &cuerpo["type"];
     let accion = tipo.as_str().and_then(|t| bloquear(&app.acciones).get(t).cloned());
     let Some(accion) = accion else {
@@ -279,8 +288,28 @@ async fn orden(State(app): State<App>, ctx: Ctx, Cuerpo(cuerpo): Cuerpo) -> Resu
     };
     ctx.exigir(accion.permiso)?;
     let datos = if verdadero(&cuerpo["payload"]) { cuerpo["payload"].clone() } else { valor!({}) };
-    let resultado = (accion.manejar)(app.clone(), ctx, datos).await?;
-    Ok(json(valor!({ "result": resultado })))
+    let Some(valor_clave) = cabeceras.get("x-manna-orden") else {
+        let resultado = (accion.manejar)(app.clone(), ctx, datos).await?;
+        return Ok(json(valor!({ "result": resultado })));
+    };
+    let Some(clave) = valor_clave.to_str().ok().filter(|s| recordadas::clave_valida(s)) else {
+        return Err(HttpError::new(400, "La clave de la orden no es válida."));
+    };
+    let sesion = ctx.sesion.as_ref().map(|s| s.id.clone());
+    let app_ejec = app.clone();
+    let guardada = app.recordadas.ejecutar(clave, sesion, move || async move {
+        match (accion.manejar)(app_ejec, ctx, datos).await {
+            Ok(resultado) => Guardada { estado: StatusCode::OK, cuerpo: valor!({ "result": resultado }) },
+            Err(err) => Guardada { estado: err.0, cuerpo: valor!({ "error": err.1 }) },
+        }
+    }).await?;
+    Ok(json_con(guardada.estado, &guardada.cuerpo))
+}
+
+/// `GET /api/action/{clave}`: dice si esa sesión mandó esa clave y ya terminó.
+async fn estado_orden(State(app): State<App>, ctx: Ctx, Path(clave): Path<String>) -> Response {
+    let hecha = app.recordadas.hecha(&clave, ctx.sesion.as_ref().map(|s| s.id.as_str())).await;
+    json(valor!({ "done": hecha }))
 }
 
 async fn foto(State(app): State<App>, ctx: Ctx) -> Response {
