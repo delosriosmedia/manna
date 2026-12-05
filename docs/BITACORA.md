@@ -19,10 +19,10 @@ Rama: `rama` · Commits: `abc1234`
 
 ## 2026-12-05 · Claude Code · Claude Fable 5.2 (la escucha en vivo: investigación y plan)
 
-Rama: `escucha`, desde `app` · Commits: el de esta entrada
+Rama: `app` · Commits: `7ae64df` y el de los informes
 
 - Hecho: investigación de cómo pasar la voz a texto en vivo para detectar las citas del sermón. Dos informes de Gemini 4 Neon · medium por `agy` (la nube y lo local), verificados en lo que decide, y una prueba en el Mac con siete modelos y el mismo audio de 17 citas. El dueño eligió Parakeet TDT 0.6B v3, local, para Manna rust cuando esté más consolidada (decisión 92; S72 en PLAN, sección 11). Todo en `docs/escucha-en-vivo.md`. No se tocó código.
-- A medias: nada. Los informes de Neon no se guardaron en el repositorio: sus cifras sin verificar no entraron al documento.
+- A medias: nada. Los informes de Neon están en `docs/escucha-investigacion/`, con sus cifras sin verificar; lo que vale es `docs/escucha-en-vivo.md`. El dueño confirmó la excepción (porque es local) y que la voz a texto en la nube queda descartada para esta función.
 - Para el siguiente: no empezar sin que el dueño lo diga. Primero la prueba pequeña (L0) con un sermón real, y hablar con él los criterios antes de L1.
 
 ## 2026-12-05 · Claude Code · Claude Opus 5.5 (cierre de E3 y propuesta de E4)

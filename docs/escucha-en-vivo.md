@@ -17,7 +17,7 @@ Fecha: 2026-12-05 · Investigación y plan técnico. No cambia código.
 - **Se puede hacer local, sin internet y sin costo por uso.** Solo hace falta un modelo que pase voz a texto. Entender la cita lo hace el detector que Manna ya tiene (`rust/biblia/src/citas.rs`), sin modelos de lenguaje.
 - **Modelo recomendado: Parakeet TDT 0.6B v3, de NVIDIA**, corrido frase a frase con el motor `transcribe.cpp`. En la prueba escribió las 17 citas, casi todas en cifras, a 13 veces el tiempo real usando solo el procesador.
 - **Respaldo liviano: Whisper small**, si el equipo no tiene memoria para Parakeet.
-- **La nube se descarta** (decisión 92). Soniox costaría unos 0,12 USD por hora, cerca de 1 USD al mes por iglesia, pero haría depender el sermón de internet. La sección 4 queda como referencia.
+- **Los servicios de voz a texto en la nube quedan descartados para esta función** (decisión 92). Soniox costaría unos 0,12 USD por hora, cerca de 1 USD al mes por iglesia, pero haría depender el sermón de internet. La sección 4 queda como referencia.
 - **Va en Manna rust**, no en Manna web, que está quieta en la 1.73.2.
 - **Falta medir lo que decide:** un sermón real, con la voz y la sala de la iglesia, en el PC de Leidy.
 
@@ -45,9 +45,9 @@ Lo que enseñó:
 - **En Nemotron por streaming**, el motor ignora el vocabulario y no deja elegir cómo salen los números.
 - **Moonshine**: su ficha dice MIT, pero su biblioteca avisa al cargar esos modelos que van con una licencia no comercial. Descartado mientras no se aclare.
 
-## 4. La nube, descartada
+## 4. Voz a texto en la nube: descartada para esta función
 
-Queda como referencia, por si lo local no pasara la prueba pequeña. Precios confirmados en buscadores contra las páginas oficiales el 2026-12-05; lo demás viene del informe del asistente y está **sin verificar**.
+Descartada por el dueño (decisión 92). No tiene que ver con Manna Iglesia en la nube. Queda solo como referencia. Precios confirmados en buscadores contra las páginas oficiales el 2026-12-05; lo demás viene del informe del asistente y está **sin verificar**.
 
 | Servicio | USD por hora en vivo | 8 h al mes | Notas |
 | --- | --- | --- | --- |
@@ -83,9 +83,9 @@ No empieza hasta que el dueño lo diga. Entra como módulo nuevo, sin tocar los 
 
 Tomadas el 2026-12-05 (decisión 92):
 
-- **El modelo:** Parakeet TDT 0.6B v3 (CC-BY-4.0, pide dar el crédito a NVIDIA), local. Es la única excepción a «sin modelos de lenguaje»: solo transcribe voz. No redacta ni decide: la cita la sigue armando código propio.
+- **El modelo:** Parakeet TDT 0.6B v3 (CC-BY-4.0, pide dar el crédito a NVIDIA), local. Es la única excepción a «sin modelos de lenguaje», y vale porque es local y solo transcribe voz. No redacta ni decide: la cita la sigue armando código propio.
 - **Dónde:** en Manna rust, cuando esté más consolidada. No en Manna web.
-- **La nube:** no se hace.
+- **Voz a texto en la nube:** descartada para esta función.
 
 Pendientes:
 
@@ -128,4 +128,4 @@ Lo que el oído de citas tiene que resolver, visto aquí: un mismo par capítulo
 - Moonshine streaming en español: https://huggingface.co/moonshine-ai/moonshine-streaming-small-es
 - `sherpa-onnx`: https://github.com/k2-fsa/sherpa-onnx
 - Soniox: https://soniox.com/pricing · ElevenLabs: https://elevenlabs.io/pricing/api · Deepgram: https://deepgram.com/pricing
-- Los informes completos de la investigación (16 servicios de la nube y 15 modelos locales, con cifras sin verificar) los escribió Gemini 4 Neon el 2026-12-05 y no se guardaron en el repositorio.
+- Los informes completos de la investigación (16 servicios de la nube y 15 modelos locales), que escribió Gemini 4 Neon el 2026-12-05, están en `docs/escucha-investigacion/`, con sus cifras sin verificar.
