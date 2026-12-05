@@ -7,7 +7,8 @@
 //   filtros: separados por comas (enrutador, culto). Sin filtro, corre los dos.
 //   --juez: sale con código 1 si alguna meta no cumple o algún caso no se pudo correr.
 //   BANCO_PANTALLAS: pantallas SSE a la vez (por defecto 50).
-//   BANCO_LARGA_MIN: duración del caso «culto» en minutos (por defecto 120; menos de 6 no evalúa memoria).
+//   BANCO_LARGA_MIN: duración del caso «culto» en minutos (por defecto 120, o 15 acelerada; menos de 6 no evalúa memoria).
+//   BANCO_ACELERADO=1: los mismos cortes y órdenes que en 2 horas, en unos 15 min (al cerrar cada fase).
 //   MANNA_CONTRATO: ruta al ejecutable de Manna rust; sin ella corre contra Manna web v1.73.2.
 // Guarda el resultado en data/banco-red/banco-red-larga-<fecha>.json (fuera de git).
 import { spawn } from 'node:child_process';
@@ -28,7 +29,10 @@ const juez = banderas.has('--juez');
 const filtro = (args.find((a) => !a.startsWith('--')) || '').split(',');
 
 const PANTALLAS = Math.max(1, Number(process.env.BANCO_PANTALLAS) || 50);
-const DURACION_MIN = Number(process.env.BANCO_LARGA_MIN) || 120;
+// Acelerada (decisión del dueño, 2026-12-05): lo que busca el culto largo depende de cuántos cortes y órdenes hay, no del
+// reloj. Con BANCO_ACELERADO=1, 15 min por defecto, una orden cada 2 a 4 s y un corte cada 10 a 20 s (la red mala, 20 s).
+const ACELERADO = process.env.BANCO_ACELERADO === '1';
+const DURACION_MIN = Number(process.env.BANCO_LARGA_MIN) || (ACELERADO ? 15 : 120);
 const ESPACIOS = ['projection', 'order', 'live'];
 
 const inicio = Date.now();
@@ -426,7 +430,7 @@ caso('culto', `Culto largo (${DURACION_MIN} min, ${PANTALLAS} pantallas)`, async
     // 2) Órdenes «Siguiente» o «Anterior» cada 20 a 40 s al azar.
     const bucleOrdenes = async () => {
       while (!corte.signal.aborted) {
-        await esperar(azar(20_000, 40_000), corte.signal);
+        await esperar(ACELERADO ? azar(2000, 4000) : azar(20_000, 40_000), corte.signal);
         if (corte.signal.aborted) break;
         try {
           const srv = await estadoServidor(esc.m, esc.cookie);
@@ -449,12 +453,12 @@ caso('culto', `Culto largo (${DURACION_MIN} min, ${PANTALLAS} pantallas)`, async
     const tiposFallo = [
       { tipo: 'cortar', duracionMs: 0 },
       { tipo: 'congelar', duracionMs: 30_000 },
-      { tipo: 'red-mala', duracionMs: 60_000 },
+      { tipo: 'red-mala', duracionMs: ACELERADO ? 20_000 : 60_000 },
     ];
     const bucleFallos = async () => {
       let indice = 0;
       while (!corte.signal.aborted) {
-        await esperar(azar(180_000, 360_000), corte.signal);
+        await esperar(ACELERADO ? azar(10_000, 20_000) : azar(180_000, 360_000), corte.signal);
         if (corte.signal.aborted) break;
         const f = tiposFallo[indice % tiposFallo.length];
         indice += 1;
