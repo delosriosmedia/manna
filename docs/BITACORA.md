@@ -17,6 +17,13 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-05 · Claude Code · Claude Opus 5.5 (cierre de la prueba E1)
+
+Ramas: `prueba/app-nativa` (en GitHub, hasta `a9c17aa`), `video-sync` (`d45989e`, sin subir; copiado en `prueba/app-nativa` como `cd5c78b`) y `plan-rust` (sin subir) · Commits de `plan-rust`: los de las decisiones 86, 87, 88 y 90
+
+- Hecho: la prueba E1 en el Mac con pantalla externa y en el PC de Leidy (2026-12-03), con su tabla en `prueba-e1/RESULTADOS.md`. Google entra en Mac y en Windows. WhatsApp funciona en Mac; en Windows se quedó una vez en «Cargando chats». El video en WebKit daba tirones por la corrección de desfase de `player.js`, no por la ventana del sistema: arreglado en `video-sync`. En Windows, Opus arregló la consola negra, la escala y el Node huérfano. El dueño decidió P3 (WebKit en Mac, decisión 88) y P10 (decisión 90), y la prueba E1 quedó cerrada.
+- Para el siguiente: el Mac y el PC de Leidy usan un `MANNA_NAME` distinto cada uno; con el mismo, Manna web se bloquea por «otro Manna en la red». Las pruebas las hace el asistente (por la API, con capturas de la segunda pantalla o de la propia ventana de la app); al dueño solo se le pide lo que exige su presencia. Al empezar E2, recordarle las presentaciones reales.
+
 ## 2026-12-03 · Claude Code · Claude Opus 5.5 (navegadores en Rust)
 
 Rama: `plan-rust` · Commits: el de la decisión 89

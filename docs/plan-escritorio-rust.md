@@ -72,7 +72,7 @@ No se vuelven a preguntar. Las abiertas están en la sección 14.
 - Los 613 himnos son video H.264 a 1080p (`docs/PLAN.md:28`).
 - Lo medido de las presentaciones está en la sección 10.
 
-**No se midió**, porque el encargo no dejaba arrancar servidores ni abrir navegadores: arranque, memoria, latencia, tamaño de los instaladores, cómo se portan WebView2 y WKWebView, y nada en el equipo mínimo. Todo número de esas cosas en este documento es **propuesto** y lo dice. Los mide E1.
+**No se midió**, porque el encargo no dejaba arrancar servidores ni abrir navegadores: arranque, memoria, latencia, tamaño de los instaladores, cómo se portan WebView2 y WKWebView, y nada en el equipo mínimo. Todo número de esas cosas en este documento es **propuesto** y lo dice. Los mide E1. **E1 los midió el 2026-12-03**: lo del equipo mínimo está en la sección 9, y el detalle, en `prueba-e1/RESULTADOS.md` de la rama `prueba/app-nativa`.
 
 ## 2. Qué cambió con las decisiones 82 a 85
 
@@ -332,23 +332,30 @@ Lo demás que pide Manna rust:
 
 ### Metas en el equipo mínimo
 
-Son **propuestas**. E1 mide el punto de partida con Manna web en ese equipo, y con eso se confirman o se corrigen (P10). Después se guardan en un archivo y se miden antes de cada versión que vaya a una iglesia.
+**Aprobadas por el dueño el 2026-12-05 (decisión 90, P10)**, con dos condiciones:
 
-| Meta | Cómo se mide | Manna web hoy | Manna rust en el equipo mínimo |
+1. **Las pestañas del navegador que no están delante se duermen.** En el PC de Leidy cada pestaña viva suma de 300 a 700 MB, y con el Chrome de Leidy abierto quedaban 0,8 GB libres. La meta de las tres pestañas se mide con ellas dormidas (E7).
+2. **El arranque se mide otra vez cuando exista Manna rust** (E3, en el PC de Leidy). En E1, unos 6 s de los 8 s del control eran el Node de Manna web, que Manna rust no tendrá. Si no llega a la meta, decide el dueño.
+
+Se guardan en un archivo y se miden antes de cada versión que vaya a una iglesia. La columna «Medido en E1» es del PC de Leidy (2026-12-03), con la app de prueba y Manna web de andamio, salvo donde dice Mac (un M3 Pro, que no es el equipo mínimo).
+
+| Meta | Cómo se mide | Medido en E1 | Manna rust en el equipo mínimo |
 | --- | --- | --- | --- |
-| Ventana visible tras el clic | Cronómetro del programa | Sin medir | 1 s o menos |
-| Control usable, en frío | Marca en la interfaz | Sin medir | 2 s o menos |
-| «Siguiente»: del toque a la proyección pintada, en el mismo equipo | Marca en las dos ventanas, percentil 95 | Sin medir | 50 ms o menos |
+| Ventana visible tras el clic | Cronómetro del programa | 4,5 s en frío; 0,4 s en caliente | 1 s o menos |
+| Control usable, en frío | Marca en la interfaz | 10,3 s en frío; 7,8 y 8,2 s en caliente, unos 6 s de ellos del Node de Manna web. Estimado para Manna rust: unos 2 s. Mac: Manna web, 1,76 s | 2 s o menos (condición 2) |
+| «Siguiente»: del toque a la proyección pintada, en el mismo equipo | Marca en las dos ventanas, percentil 95 | Sin medir. Mac, servidor de juguete: una orden vuelve como evento en 0,65 ms | 50 ms o menos |
 | «Siguiente» desde un celular por wifi | Igual | Sin medir | 150 ms o menos |
-| Memoria en reposo, con control y proyección | Suma del sistema | Sin medir | 600 MB o menos |
-| Memoria del servidor, sin contar las vistas | Su parte del proceso | Sin medir | 80 MB o menos |
-| Un himno a 1080p al aire, con el control abierto | Cuadros perdidos, de `getVideoPlaybackQuality` | Sin medir | Menos del 0,5 % |
+| Memoria en reposo, con control y proyección | Suma del sistema | Unos 520 MB, con la tira y una pestaña: WebView2 426 MB y Manna web 90 MB. Mac: Manna web 464 MB; la app de prueba 225 MB | 600 MB o menos |
+| Memoria del servidor, sin contar las vistas | Su parte del proceso | Manna web, 90 MB. Mac: Manna web 58 MB; el servidor de juguete 2 MB | 80 MB o menos |
+| Un himno a 1080p al aire, con el control abierto | Cuadros perdidos, de `getVideoPlaybackQuality` | 0,34 % (1 min, en WebView2). Mac: Chrome 0,08 %; WebKit 2,2 %, y 0 % con el arreglo del reproductor (rama `video-sync`) | Menos del 0,5 % |
 | Procesador con un himno al aire | Un minuto | Sin medir | 30 % o menos |
 | Procesador en reposo | Un minuto sin nada al aire | Sin medir | 2 % o menos |
 | Buscar en la Biblia | Tiempo de respuesta, percentil 95 | Sin medir | 30 ms o menos |
-| Con tres pestañas del navegador abiertas | Las metas de «Siguiente» y de video | No aplica | Se siguen cumpliendo |
-| Volver de un corte de red | Banco de red | Hasta 25 s en notarlo | 3 s o menos |
-| Tamaño del instalador | Archivo | Sin medir. Su instalador baja Node.js (36 MB, `server/core/tools.js:138`) y el programa | 25 MB o menos |
+| Con tres pestañas del navegador abiertas | Las metas de «Siguiente» y de video | Cada pestaña viva suma de 300 a 700 MB. Con WhatsApp vinculándose, WebView2 llegó a 1,2 GB y quedaba 1 GB libre | Se siguen cumpliendo, con las que no están delante dormidas (condición 1) |
+| Volver de un corte de red | Banco de red | Sin medir. Manna web tarda hasta 25 s en notarlo | 3 s o menos |
+| Tamaño del instalador | Archivo | La app de prueba, sin servidor: 3,4 MB, y 3,2 MB instalada. El instalador de Manna web baja Node.js (36 MB, `server/core/tools.js:138`) y el programa | 25 MB o menos |
+
+Lo que sigue sin medir se mide con Manna rust en el PC de Leidy, al cerrar la fase que lo construye: «Siguiente» y la Biblia en E3, la red en E4 y el procesador con un himno en E5.
 
 **Regla:** una versión no llega a una iglesia si empeora una meta más de un 10 %, salvo que el dueño apruebe cambiar la meta.
 
@@ -545,7 +552,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   10. Las mismas medidas con la app de prueba y con el servidor de juguete.
   11. «Compartir una pestaña» (`web/modules/web/share.js:23` y `:34`) llega a la proyección desde la ventana principal, o se decide reemplazarla (Q6).
   12. Lo que ve quien instala sin firma, en un Windows y un Mac donde nunca se instaló, paso a paso.
-- **Siguiente paso:** con la tabla, el dueño decide P3, P4, P10 y Q6.
+- **Cerrada el 2026-12-05.** Resultados en `prueba-e1/RESULTADOS.md` (rama `prueba/app-nativa`) y en la sección 9. Decididas: P3 (decisión 88), Q6 (decisión 86) y P10 (decisión 90); P4 no hizo falta. Lo que no se cerró pasa a su fase: WhatsApp en Windows, que se quedó una vez en «Cargando chats» con poca memoria libre, y compartir una pestaña en Windows (E7); el procesador, «Siguiente», la Biblia y la red del punto 9 (E3 a E5); lo que ve quien baja el instalador sin firma desde una versión de GitHub (E10).
 
 ### E2 · Las tres varas de medir, contra Manna web
 
@@ -727,12 +734,12 @@ Los números no son seguidos: P5 a P9, P11, P12, Q1 y Q3 ya se decidieron y est�
 | # | Decisión | Opciones | Recomiendo | Cuándo |
 | --- | --- | --- | --- | --- |
 | P3 | El motor del navegador en Mac | **Decidida (decisión 88): el del sistema, WebKit**, tras la tabla de E1 | — | Decidida |
-| P4 | Si Google bloquea el ingreso dentro de Manna rust | Abrir Google en un Chrome o Edge aparte con perfil de Manna; o dejar Google fuera | El Chrome aparte | Con la tabla de E1 |
-| P10 | Las metas | Aprobar las de la sección 9 o corregirlas | Decidir con las medidas | Con la tabla de E1 |
+| P4 | Si Google bloquea el ingreso dentro de Manna rust | **No hizo falta (E1):** Google dejó entrar en Mac y en Windows, y la sesión sigue al reabrir. Si un día lo bloquea: Chrome o Edge aparte con perfil de Manna, o Google fuera | El Chrome aparte, si llega a hacer falta | Cerrada |
+| P10 | Las metas | **Decidida (decisión 90):** aprobadas con dos condiciones, dormir las pestañas que no están delante y medir otra vez el arranque con Manna rust (sección 9) | — | Decidida |
 | Q2 | La regla del cortafuegos | Crearla con una sola orden elevada al instalar, con el aviso de permiso de Windows una vez; o depender del aviso del cortafuegos, como Manna web | Crearla al instalar | Antes de E10 |
 | Q4 | `nv`, que está en la 1.71.1 | Subirla a la 1.73.2 antes de su paso a Manna rust; o sumar al contrato datos de la 1.71.1 | Subirla a la 1.73.2 | Antes de E11 |
 | Q5 | Las iglesias emparejadas, mientras no hay nube | Tres cosas. Los usuarios: en Manna web los maneja su nube; en Manna rust se cambian en el equipo, sabiendo que al retomar la nube habrá que juntar las dos listas. Preparar desde casa: avisar de la pausa. Las copias: dónde y cada cuánto se guarda la carpeta de datos | Que se cambien en el equipo, avisar antes de pasar, y una copia semanal a una memoria | Lo de los usuarios, antes de E3; lo demás, antes de E11 |
-| Q6 | «Compartir una pestaña» | Mantenerla; cambiarla por «mandar esta pestaña al proyector» desde el navegador integrado; o quitarla | Cambiarla, si E1 muestra que la de hoy no funciona en la ventana del sistema | Con la tabla de E1 |
+| Q6 | «Compartir una pestaña» | **Decidida (decisión 86):** se comparten las pestañas del propio navegador, por dentro. En Mac funciona con ScreenCaptureKit (58 cuadros/s, sin pedir permiso); en Windows se construye en E7 | — | Decidida |
 | Q7 | Convertir también con la copia de DeckCraft | Usar la copia para todo: trae el mismo programa de órdenes y solo hay que compilarlo en GitHub para Windows y Mac, y cierra S61. O seguir convirtiendo con el original, el aprobado en la decisión 51, y dejar S61 abierto | Usar la copia para todo | Antes de E6 |
 | Q8 | El sonido de los videos dentro de una presentación (S58) | Dárselo a la copia de DeckCraft: es trabajo nuevo en su motor, sin tamaño medido, y puede alargar E6. O dejar el aviso de subir el video aparte a Medios | El aviso en E6, y el sonido después, como mejora aparte | Antes de E6 |
 | Q9 | Cómo se instala una versión aprobada | Con el botón «Actualizar», tras el aviso; o sola al abrirse, con las cuatro guardas de Manna web | Con el botón: una versión no se instala cinco minutos antes de un culto | Antes de E10 |
