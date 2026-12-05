@@ -1,7 +1,7 @@
 //! El módulo de usuarios (`server/modules/users/`): el administrador los crea, cambia y quita en Ajustes → Usuarios.
 //! Las cuentas y el PIN son del núcleo (`usuarios.rs`, `sesiones.rs`); aquí, sus órdenes y el espacio `users`, la
 //! lista sin PIN.
-use crate::{http::HttpError, texto_js, usuarios::Usuario, App};
+use crate::{http::HttpError, modulos::orden::Orden, texto_js, usuarios::Usuario, App};
 use axum::Router;
 use serde_json::{json, Value};
 
@@ -34,7 +34,11 @@ pub fn registrar(app: &App) -> Router<App> {
         }
         app.sesiones.usuarios.quitar(id)?;
         app.sesiones.cerrar_usuario(id.unwrap_or_default(), None);
-        // Segunda tanda: sus órdenes pasan a quien lo quita (`services.order.reassign` de Manna web).
+        // Sus órdenes pasan a quien lo quita (o al primer administrador), para que no queden sin dueño.
+        let a = ctx.sesion.as_ref().and_then(|s| s.usuario.as_ref()).map(|u| u.id.clone()).or_else(|| app.sesiones.usuarios.primer_admin().map(|u| u.id));
+        if let (Some(orden), Some(a)) = (app.servicio::<Orden>(), a) {
+            orden.reasignar(&app, id.unwrap_or_default(), &a);
+        }
         publicar(&app);
         Ok(Value::Null)
     });

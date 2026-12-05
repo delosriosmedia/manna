@@ -52,7 +52,12 @@ use tokio::sync::watch;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Para añadir un módulo: su archivo en `src/modulos/` y su función aquí.
-const MODULOS: [fn(&App) -> Router<App>; 2] = [modulos::sistema::registrar, modulos::usuarios::registrar];
+const MODULOS: [fn(&App) -> Router<App>; 4] = [
+    modulos::sistema::registrar,
+    modulos::usuarios::registrar,
+    modulos::proyeccion::registrar,
+    modulos::orden::registrar,
+];
 
 type Respuesta = Pin<Box<dyn Future<Output = Result<Value, HttpError>> + Send>>;
 type Manejador = Arc<dyn Fn(App, Ctx, Value) -> Respuesta + Send + Sync>;
@@ -295,6 +300,8 @@ pub async fn arrancar() -> io::Result<()> {
     vaciar_temporal(&app);
     fs::create_dir_all(app.datos.join("tmp"))?;
     app.estado.poner("system", valor!({ "port": servidor.puerto }));
+    // Con todos los tipos ya registrados (`listening` de Manna web).
+    modulos::proyeccion::restaurar(&app);
     // 127.0.0.1 y no localhost: en Windows localhost va primero a ::1, donde puede contestar otro programa.
     let control = match servidor.puerto { 80 => "http://127.0.0.1/control".to_string(), p => format!("http://127.0.0.1:{p}/control") };
     println!("Manna rust {VERSION}. En este equipo: {control}");
