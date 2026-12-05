@@ -3,7 +3,7 @@ use crate::{bloquear, verdadero, App, Fin};
 use manna_borde::{
     mdns::{Anuncio, Red, Respondedor},
     nombre_red, puertos_candidatos,
-    red::{interfaces_lan, origen},
+    red::{interfaces_lan, origen, Interfaz},
     Servidor,
 };
 use serde_json::{json as valor, Value};
@@ -19,7 +19,8 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
-const REFRESCO: Duration = Duration::from_secs(10);
+// Sin avisos del sistema: no hay una forma portable sin dependencias nuevas, y mirar cada segundo rehace el QR en un segundo.
+const REFRESCO: Duration = Duration::from_secs(1);
 const RIVAL_POR_DEFECTO_MS: u64 = 15_000;
 const TIMEOUT_PING: Duration = Duration::from_millis(700);
 const TOPE_PING: u64 = 64 * 1024;
@@ -74,7 +75,7 @@ pub async fn comprobar_al_arrancar(app: &App, fijo: Option<u16>) {
     }
 }
 
-/// Publica las direcciones en `system`, enciende el anuncio mDNS si no está bloqueado y vigila cada 10 s (y 15 s si bloqueado).
+/// Publica las direcciones en `system`, enciende el anuncio mDNS si no está bloqueado y vigila cada segundo (y 15 s si bloqueado).
 pub fn iniciar(app: &App, servidor: &Servidor, host: Option<IpAddr>) -> RedActiva {
     let info = InfoServidor {
         puerto: servidor.puerto,
@@ -88,7 +89,9 @@ pub fn iniciar(app: &App, servidor: &Servidor, host: Option<IpAddr>) -> RedActiv
     };
     // Con otro Manna en la red, este no se anuncia: los dispositivos irían a dos sitios.
     let anuncio = Arc::new(Mutex::new((!app.esta_bloqueado()).then(|| Anuncio::iniciar(&nombre_red(), host_v4))));
-    refrescar(app, info, &anuncio);
+    let iniciales = interfaces_lan();
+    let mut reales_antes = direcciones_reales(&iniciales);
+    refrescar(app, info, &anuncio, &iniciales);
 
     let mut tareas = Vec::new();
     let (app_red, anuncio_red) = (app.clone(), anuncio.clone());
@@ -97,7 +100,19 @@ pub fn iniciar(app: &App, servidor: &Servidor, host: Option<IpAddr>) -> RedActiv
         reloj.tick().await;
         loop {
             reloj.tick().await;
-            refrescar(&app_red, info, &anuncio_red);
+            let interfaces = interfaces_lan();
+            let reales = direcciones_reales(&interfaces);
+            if reales != reales_antes {
+                reales_antes = reales;
+                if !app_red.esta_bloqueado() {
+                    let anterior = bloquear(&anuncio_red).take();
+                    if let Some(anterior) = anterior {
+                        anterior.detener().await;
+                    }
+                    *bloquear(&anuncio_red) = Some(Anuncio::iniciar(&nombre_red(), host_v4));
+                }
+            }
+            refrescar(&app_red, info, &anuncio_red, &interfaces);
         }
     }));
 
@@ -121,14 +136,36 @@ pub fn iniciar(app: &App, servidor: &Servidor, host: Option<IpAddr>) -> RedActiv
     RedActiva { anuncio, tareas }
 }
 
-fn refrescar(app: &App, info: InfoServidor, anuncio: &Mutex<Option<Anuncio>>) {
-    let direcciones: Vec<String> = interfaces_lan().iter().map(|i| origen(&i.direccion.to_string(), info.puerto)).collect();
+fn direcciones_reales(interfaces: &[Interfaz]) -> Vec<Ipv4Addr> {
+    let mut reales: Vec<Ipv4Addr> = interfaces.iter().filter(|i| !i.es_virtual).map(|i| i.direccion).collect();
+    reales.sort_unstable();
+    reales
+}
+
+/// Arma `system.networks` a partir de las tarjetas de red y el puerto del servidor.
+pub(crate) fn armar_redes(interfaces: &[Interfaz], puerto: u16) -> Vec<Value> {
+    interfaces
+        .iter()
+        .map(|i| {
+            valor!({
+                "name": i.nombre,
+                "url": origen(&i.direccion.to_string(), puerto),
+                "virtual": i.es_virtual,
+            })
+        })
+        .collect()
+}
+
+fn refrescar(app: &App, info: InfoServidor, anuncio: &Mutex<Option<Anuncio>>, interfaces: &[Interfaz]) {
+    let direcciones: Vec<String> = interfaces.iter().map(|i| origen(&i.direccion.to_string(), info.puerto)).collect();
+    let redes = armar_redes(interfaces, info.puerto);
     let hostname = bloquear(anuncio).as_ref().and_then(Anuncio::nombre);
     let name_url = hostname.as_deref().map(|h| origen(h, info.puerto));
     // Sin puerto fijado, Manna prueba el 80; si abrió en otro, el 80 lo usa otro programa.
     let port_busy = puerto_fijo(app).is_none() && info.puerto != 80;
     let nuevo = valor!({
         "addresses": direcciones,
+        "networks": redes,
         "port": info.puerto,
         "altPort": info.puerto_alterno,
         "portBusy": port_busy,
@@ -358,5 +395,37 @@ mod pruebas {
         let viejo = valor!({ "app": "manna", "id": "otro", "version": "1.20.0" });
         assert!(evaluar_rival(&viejo, "mio", "manna", "127.0.0.1", 8000, true).is_some());
         assert!(evaluar_rival(&viejo, "mio", "jovenes", "127.0.0.1", 8000, true).is_none());
+    }
+
+    #[test]
+    fn arma_networks_desde_interfaces() {
+        use manna_borde::red::ordenar_interfaces;
+
+        let mascara = Ipv4Addr::new(255, 255, 255, 0);
+        let crudas = [
+            ("utun0".into(), Ipv4Addr::new(10, 8, 0, 2), mascara),
+            ("Wi-Fi".into(), Ipv4Addr::new(192, 168, 1, 20), mascara),
+            ("Ethernet".into(), Ipv4Addr::new(192, 168, 1, 10), mascara),
+        ];
+        // Ethernet es la salida: va primero, luego Wi-Fi y al final la VPN (virtual).
+        let interfaces = ordenar_interfaces(&crudas, Some(Ipv4Addr::new(192, 168, 1, 10)));
+
+        assert_eq!(
+            armar_redes(&interfaces, 80),
+            [
+                valor!({ "name": "Ethernet", "url": "http://192.168.1.10", "virtual": false }),
+                valor!({ "name": "Wi-Fi", "url": "http://192.168.1.20", "virtual": false }),
+                valor!({ "name": "utun0", "url": "http://10.8.0.2", "virtual": true }),
+            ]
+        );
+        assert_eq!(
+            armar_redes(&interfaces, 8000)[0],
+            valor!({ "name": "Ethernet", "url": "http://192.168.1.10:8000", "virtual": false })
+        );
+        assert!(armar_redes(&[], 80).is_empty());
+        assert_eq!(
+            direcciones_reales(&interfaces),
+            [Ipv4Addr::new(192, 168, 1, 10), Ipv4Addr::new(192, 168, 1, 20)]
+        );
     }
 }
