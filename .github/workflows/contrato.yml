@@ -19,3 +19,23 @@ jobs:
         with:
           node-version: 22
       - run: npm run contrato
+
+  # Manna rust compila, pasa clippy y sus pruebas en Windows y Mac (fase E3, parte 8).
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal -c clippy && rustup default 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
