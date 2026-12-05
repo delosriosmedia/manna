@@ -16,7 +16,7 @@ Según las secciones 4, 5, 6 y 8 de `docs/plan-escritorio-rust.md`:
 
 ### Entran en fases posteriores (sus pruebas C1 se añaden al empezar cada fase)
 
-- **E4 (red local robusta):** `system.recheck` («un solo Manna a la vez»).
+- **E4 (red local robusta):** `system.recheck` («un solo Manna a la vez»), con su prueba en `c1-un-solo-manna.test.js`.
 - **E5 (himnario, medios, páginas web y programas):**
   - Programas y disco: `tools.scan`, `tools.install`, `system.clean`, `GET /api/system/disk`.
   - Himnario: `hymns.favorite`, `order.setTrack` (solo aplica a elementos `song`), `GET /api/hymns`, `GET /api/hymns/search`, `GET /api/hymns/:number`, `GET /api/hymns/:number/pista.mp4`.
