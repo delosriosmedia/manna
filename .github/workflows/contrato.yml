@@ -49,3 +49,25 @@ jobs:
         working-directory: .
         env:
           MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna${{ runner.os == 'Windows' && '.exe' || '' }}
+
+  # Manna rust para Windows, optimizado, para probarlo y medirlo en el PC de Leidy (fase E3: las metas de la sección 9).
+  windows-prueba:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: release
+      - run: cargo build --release -p manna-servidor -p manna-app
+        working-directory: rust
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manna-rust-windows
+          retention-days: 7
+          path: |
+            rust/target/release/manna.exe
+            rust/target/release/manna-app.exe
+            web/
