@@ -47,7 +47,7 @@ const METAS = [
   {
     id: 'dormido',
     parte: 1,
-    exigida: false,
+    exigida: true,
     meta: 'sin conexión ≤ 12 s, vuelve ≤ 3 s e igual',
     falla: ({ medidas: md = {}, igual: eq }) => fallos(
       md.sinConexionMs == null ? 'no marcó sin conexión' : md.sinConexionMs > 12_000 && `sin conexión en ${seg(md.sinConexionMs)} s (> 12 s)`,

@@ -31,7 +31,13 @@ use tokio::{
 };
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
 
-const LATIDO: Duration = Duration::from_secs(10);
+// Sección 8, puntos 3 y 4 del plan: latido cada 5 s (la página da la conexión por muerta a los 11 s) y, si a una conexión
+// no se le puede entregar nada en 10 s (una wifi dormida que no cierra), se suelta y deja de contar como conectada.
+const LATIDO: Duration = Duration::from_secs(5);
+#[cfg(not(test))]
+const SIN_AVANCE: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const SIN_AVANCE: Duration = Duration::from_millis(100);
 
 struct Cliente {
     id: String,
@@ -119,7 +125,7 @@ async fn atender(app: App, id: String, sid: Option<String>, mut cambios: broadca
             Some(s) = senales.recv() => evento("signal", &s.to_string()),
             _ = latido.tick() => ping(),
         };
-        if tx.send(texto).await.is_err() {
+        if !matches!(tokio::time::timeout(SIN_AVANCE, tx.send(texto)).await, Ok(Ok(()))) {
             break;
         }
     }
@@ -206,6 +212,30 @@ mod pruebas {
         let admin = app.sesiones.usuarios.primer_admin().unwrap();
         app.sesiones.cerrar_usuario(&admin.id, None);
         assert_eq!(para(&app, &c, Some(&sid)), evento("expired", "{}"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn suelta_la_conexion_que_no_avanza() {
+        let dir = std::env::temp_dir().join(format!("manna-tiempo-real-{}", crate::azar_hex(6)));
+        let app = App::nuevo(dir.clone(), dir.join("Contenido"), dir.join("web"), "clave".into()).unwrap();
+        app.estado.registrar("prueba", valor!({ "n": 0 }));
+        // Un celular con la wifi dormida: su conexión sigue abierta, pero no se lleva nada (nadie lee `_pantalla`).
+        let (tx, _pantalla) = mpsc::channel(1);
+        let (senales_tx, senales) = mpsc::unbounded_channel();
+        bloquear(&app.tiempo_real.clientes).push(Cliente { id: "c1".into(), rol: "control".into(), local: false, puede_sonar: true, ip: "10.0.0.2".into(), senales: senales_tx });
+        tokio::spawn(atender(app.clone(), "c1".into(), None, app.estado.suscribir(), senales, tx));
+        for n in 1..5 {
+            app.estado.poner("prueba", valor!({ "n": n }));
+        }
+        let sigue = || bloquear(&app.tiempo_real.clientes).iter().any(|c| c.id == "c1");
+        for _ in 0..40 {
+            if !sigue() {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!sigue(), "la conexión que no avanza sigue contando como conectada");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
