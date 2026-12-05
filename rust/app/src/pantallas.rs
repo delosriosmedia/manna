@@ -148,7 +148,7 @@ fn reconciliar(app: &AppHandle, servidor: &App, puerto: u16, abierta: &mut Optio
         "screens": pantallas.iter().map(Pantalla::json).collect::<Vec<_>>(),
         "screen": segunda.map(|p| &p.id),
         "hasSecond": segunda.is_some(),
-        "open": app.get_webview_window(VENTANA).is_some(),
+        "open": abierta.is_some(),
     }));
     Ok(on)
 }
