@@ -230,7 +230,13 @@ fn candidatos_como_manna_web() {
 #[tokio::test]
 async fn con_el_puerto_ocupado_abre_el_siguiente() {
     let t = Temporal::new("ocupado");
-    let ocupa = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    // Un puerto libre con margen arriba: Windows a veces da uno de los últimos, y no habría «siguiente» (2026-12-05).
+    let ocupa = loop {
+        let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        if l.local_addr().unwrap().port() < 65_000 {
+            break l;
+        }
+    };
     let p = ocupa.local_addr().unwrap().port();
     let s = servir(app(t.0.clone()), Opciones { puerto: Some(p), host: Some(Ipv4Addr::LOCALHOST.into()), certificado: None }).await.unwrap();
     assert!((p + 1..=p + 10).contains(&s.puerto), "abrió {} y {p} estaba ocupado", s.puerto);
