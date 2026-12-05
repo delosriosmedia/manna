@@ -1,4 +1,4 @@
-import { action, api, connectionId, serverNow, silenceMs, state, stepAir, subscribe } from '../../core/api.js';
+import { action, api, connectionId, isOnline, onConnection, serverNow, silenceMs, state, stepAir, subscribe } from '../../core/api.js';
 import { h, dialog, guard, toast } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { kindBadge, kindOf, titleOf } from '../../core/kinds.js';
@@ -145,7 +145,7 @@ export function createEnVivo(ctx, { variant = 'control' } = {}) {
   }
 
   // ---- Conexión: sin barra nueva, para que nada se mueva ----
-  const offline = () => silenceMs() > OFFLINE_MS;
+  const offline = () => !isOnline() || silenceMs() > OFFLINE_MS;
   const ago = () => `hace ${Math.round(silenceMs() / 1000)} s`;
 
   // La cuenta, solo en el completo: en el teléfono, delante, porque el nombre se corta por detrás.
@@ -535,6 +535,13 @@ export function createEnVivo(ctx, { variant = 'control' } = {}) {
   };
   // Cada segundo: lo que cuenta (el aviso de «Volver», la cuenta de las capas, cuánto hace que no se oye al servidor).
   let wasAway = false;
+  const paintConnection = () => {
+    if (!state.projection) return;
+    wasAway = offline();
+    paintStatus(state.projection);
+    paintStrip(state.projection);
+  };
+  onConnection(paintConnection);
   setInterval(() => {
     for (const isle of isles.values()) paintIsleName(isle);
     if (!state.projection) return;
