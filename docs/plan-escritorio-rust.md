@@ -620,7 +620,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - Desde otro navegador del equipo, apagar Manna rust responde 403.
   - Se cumplen las metas de arranque, de «Siguiente» y de memoria en el PC de Leidy.
 - **Cerrada el 2026-12-05, salvo lo que pide pantallas y un celular de verdad.** En la rama `app`:
-  - **El servidor** (`rust/servidor`, con `rust/datos`, `rust/borde` y `rust/biblia`): estado, tiempo real, órdenes con permisos, sesiones, usuarios y PIN, almacén y tareas; puertos, `http` y `https`, `manna.local`, archivos por trozos y el QR; el centro (proyección, orden del culto y capas); la Biblia por HTTP (`verses` y `compare`, búsqueda y citas), textos y tiempo (`text`, `fixed` y `clock`).
+  - **El servidor** (`rust/servidor`, con `rust/datos`, `rust/borde` y `rust/biblia`): estado, tiempo real, órdenes con permisos, sesiones, usuarios y PIN, almacén y tareas; puertos, `http` y `https` y archivos por trozos; el centro (proyección, orden del culto y capas); la Biblia por HTTP (`verses` y `compare`, búsqueda y citas), textos y tiempo (`text`, `fixed` y `clock`).
   - **La ventana** (`rust/app`, Tauri 2): el servidor corre dentro de la app; la ventana principal va a pantalla completa y recibe la clave del arranque por una dirección de un solo uso. La app publica las pantallas en `projection.display` y abre o cierra `/proyeccion` en la segunda con Encender y Apagar (sección 7).
   - **Los datos:** abre los de Manna web, con un respaldo una sola vez por carpeta, y deja abrir **una sola copia por carpeta de datos**: es el arreglo de Nueva Vida, que tenía tres copias de Manna web a la vez y lo recibió en la 1.73.3.
   - **`web/` solo local**, y `scripts/probar-chrome.mjs` arranca el servidor por el arnés.
@@ -633,6 +633,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
     - **Reiniciar en Windows:** `relanzar()` de `rust/servidor/src/lib.rs` abre la copia nueva dentro del «job» de la app, que Windows cierra entero cuando la app termina. La copia nueva tiene que salir de él; falta hacerlo y probarlo en Windows.
     - **`rust/servidor/src/ventana.rs` repite el arranque** de `arrancar()` de `lib.rs`: hay que unirlos.
     - **Leer el texto de una imagen** (`POST /api/bible/ocr`) contesta 501: faltan Vision en Mac y `Windows.Media.Ocr` en Windows, que estaba en la lista de Windows de E3.
+    - **Las direcciones y `manna.local`** (corregido el 2026-12-05): `rust/borde` las sabe y sabe anunciar el nombre, pero el servidor no las publicaba ni anunciaba nada, así que «Dispositivos» quedaba sin direcciones ni QR. Lo conecta E4, parte 4.
     - **De E2:** el banco de fidelidad usa todavía `readZip` y `writeZip` de `server/`, y faltan las 9 presentaciones reales.
     - **Q5 y Q11** (sección 14) eran «antes de E3» y siguen sin decidir. Manna rust cambia los usuarios en el equipo, como recomienda Q5.
     - **Atajos anotados en el código** (`shortcut:`) que esperan su fase: dónde queda `web/`, `carpetas.json`, los LEEME y la Reina-Valera 1909 del programa, y abrir una sola vez la app (E10); comprobar si contesta la página de una capa (E5). Además, no se lee el guion de antes (`data/guion.json`) y, en Windows, el icono `.lnk` tampoco.
