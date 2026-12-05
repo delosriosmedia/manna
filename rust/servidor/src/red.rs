@@ -92,8 +92,10 @@ pub fn iniciar(app: &App, servidor: &Servidor, host: Option<IpAddr>) -> RedActiv
     let iniciales = interfaces_lan();
     let mut reales_antes = direcciones_reales(&iniciales);
     refrescar(app, info, &anuncio, &iniciales);
+    let (cortafuegos, tarea_cortafuegos) = crate::cortafuegos::iniciar(app);
 
     let mut tareas = Vec::new();
+    tareas.extend(tarea_cortafuegos);
     let (app_red, anuncio_red) = (app.clone(), anuncio.clone());
     tareas.push(tokio::spawn(async move {
         let mut reloj = tokio::time::interval(REFRESCO);
@@ -104,6 +106,7 @@ pub fn iniciar(app: &App, servidor: &Servidor, host: Option<IpAddr>) -> RedActiv
             let reales = direcciones_reales(&interfaces);
             if reales != reales_antes {
                 reales_antes = reales;
+                cortafuegos.revisar();
                 if !app_red.esta_bloqueado() {
                     let anterior = bloquear(&anuncio_red).take();
                     if let Some(anterior) = anterior {
