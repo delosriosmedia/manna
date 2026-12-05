@@ -2037,8 +2037,10 @@ name = "manna-app"
 version = "0.0.1"
 dependencies = [
  "manna-servidor",
+ "serde_json",
  "tauri",
  "tauri-build",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 

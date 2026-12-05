@@ -29,6 +29,11 @@ pub struct Arranque {
 }
 
 impl Arranque {
+    /// El núcleo, para que la app publique las pantallas en `projection.display` y reaccione a su `on`.
+    pub fn app(&self) -> App {
+        self.app.clone()
+    }
+
     /// Pide apagar; el hilo del servidor guarda lo pendiente, cierra y llama a `al_terminar`.
     pub fn apagar(&self) {
         self.app.fin.send_if_modified(|f| f.is_none() && f.replace(Fin::Apagar).is_none());

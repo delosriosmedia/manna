@@ -4,9 +4,11 @@
 //! `--en-ventana`: una ventana normal y sin tomar el foco, para probar sin tapar el escritorio.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod pantallas;
+
 use manna_servidor::ventana::{arrancar, Arranque};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, PhysicalPosition, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 // En Windows, la app y todo lo que lanza van en un «job» que Windows cierra entero cuando la app termina, de cualquier forma.
 #[cfg(windows)]
@@ -38,7 +40,7 @@ fn main() {
             let h = app.handle().clone();
             let arranque = arrancar(move |_| h.exit(0))?;
             principal(app.handle(), &arranque, en_ventana)?;
-            proyeccion(app.handle(), arranque.puerto)?;
+            pantallas::vigilar(app.handle().clone(), arranque.app(), arranque.puerto);
             app.manage(arranque);
             Ok(())
         })
@@ -79,22 +81,6 @@ fn principal(app: &AppHandle, arranque: &Arranque, en_ventana: bool) -> tauri::R
         ventana.set_fullscreen(true)?;
     }
     Ok(())
-}
-
-/// Solo con una segunda pantalla (como Manna web). Se crea y después se lleva a su pantalla: pedir la pantalla
-/// completa al crearla falla en Windows (issue 11307). Las posiciones son en píxeles físicos, con cualquier escala.
-fn proyeccion(app: &AppHandle, puerto: u16) -> tauri::Result<()> {
-    if std::env::var_os("MANNA_SIN_VENTANA").is_some_and(|v| !v.is_empty()) {
-        return Ok(());
-    }
-    let primera = app.primary_monitor()?.map(|m| *m.position());
-    let Some(segunda) = app.available_monitors()?.into_iter().find(|m| Some(*m.position()) != primera) else {
-        return Ok(());
-    };
-    let url = Url::parse(&format!("http://127.0.0.1:{puerto}/proyeccion")).expect("dirección válida");
-    let ventana = WebviewWindowBuilder::new(app, "proyeccion", WebviewUrl::External(url)).title("Proyección").decorations(false).focused(false).build()?;
-    let p = segunda.position();
-    ventana.set_fullscreen_on_monitor(PhysicalPosition::new(f64::from(p.x), f64::from(p.y)))
 }
 
 /// Pide apagar el servidor; cuando termina, él cierra la app. Si se atascara, la app sale sola a los 15 s.
