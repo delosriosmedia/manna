@@ -39,3 +39,13 @@ jobs:
           workspaces: rust
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      # El contrato entero contra Manna rust (sin ventanas), como contra Manna web en el trabajo de arriba.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build -p manna-servidor
+      - run: git fetch --tags --depth=1 origin v1.73.2
+      - run: npm run contrato
+        working-directory: .
+        env:
+          MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna${{ runner.os == 'Windows' && '.exe' || '' }}
