@@ -693,6 +693,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
 
 - **Medido el 2026-12-05, con las partes 0 a 5, 8 y 9 hechas** (tanda corta del banco en GitHub, contra Manna rust): las 7 metas se cumplen en Windows y en Mac. «Wifi dormido» avisa a los 11,0 s en Windows y a los 11,1 s en Mac (Manna web, 29,6 s); la página congelada vuelve al momento; la orden en pleno corte queda una vez; y tras cambiar de dirección la página se pasa a otra del mismo Manna a los 10,9 s y 10,8 s. Para medirlo bien, en todos los casos salvo «Cambio de dirección» el Chrome del banco solo llega al servidor por el intermediario: en Windows la página se escapaba por `manna.local`. Faltan la parte 6 (el cortafuegos), la 7 («Probar la conexión») y el cierre.
 - **Decidido por el dueño** (decisión 91): E4 aprobada, el PIN otra vez tras cambiar de dirección, Q5 (los usuarios) y Q11. **Espera al PC de Leidy:** la parte 6, la lista de equipos de verdad y el cable y el wifi a la vez.
+- **Cerrada el 2026-12-05, salvo lo que pide hardware que no hubo:** cable y wifi a la vez, una red Pública de verdad y reiniciar el enrutador con un culto andando. Las 11 partes hechas; la tanda corta del banco cumple sus 7 metas en GitHub (Windows y Mac) en cada cambio, y la acelerada, las suyas en el Mac. Queda por decidir el control usable en el equipo mínimo (2,8 s; meta, 2 s; sección 9). La primera tanda de 2 horas en GitHub corre el lunes.
 - **Siguiente paso:** E5.
 
 ### E5 · Lo que suena: himnario, medios y páginas
