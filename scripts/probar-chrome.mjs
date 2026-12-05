@@ -41,6 +41,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lanInterfaces } from '../server/modules/system/network.js';
 import { deadline, killOnExit, sleep, startChrome } from './lib/chrome.mjs';
+import { arrancar } from '../test/contrato/arnes.mjs';
 import { writeFakeYtDlp } from './lib/yt-dlp-falso.mjs';
 import { writeFakeCloudflared } from './lib/cloudflared-falso.mjs';
 import { fakePresentation, writeFakePowerPoint } from './lib/powerpoint-falso.mjs';
@@ -242,27 +243,25 @@ fs.mkdirSync(fontsDir, { recursive: true });
 fs.writeFileSync(path.join(fontsDir, 'prueba.ttf'), makeFont('Letra de Prueba'));
 // Y un Google Fonts de mentira (MANNA_LETRAS_URL) que solo tiene «Letra Que Falta».
 const fakeFonts = await serveFonts(['Letra Que Falta']);
+// Lo arranca el arnés del contrato: así la prueba habla con Manna web 1.73.2 (o con Manna rust, con MANNA_CONTRATO).
 function startServer(host, extra = {}) {
-  // MANNA_SIN_VENTANA: la prueba no abre su proyección en el proyector de verdad, si lo hay.
+  // MANNA_SIN_VENTANA (lo pone el arnés): la prueba no abre su proyección en el proyector de verdad, si lo hay.
   // MANNA_CONVERSION_LENTA: cada conversión tarda en empezar, para poder ver qué pasa mientras tanto.
-  const env = { ...process.env, MANNA_NAME: NAME, MANNA_NO_OPEN: '1', MANNA_SIN_VENTANA: '1', MANNA_CONVERSION_LENTA: '6000', MANNA_FALTA: 'yt-dlp,cloudflared,deckcraft', MANNA_POWERPOINT_PRUEBA: fakePpt, MANNA_HIMNARIO: hymnal.dir, MANNA_DATA: path.join(tmp, 'data'), MANNA_BIBLIAS: bibles, MANNA_CARPETA_PRUEBA: path.join(tmp, 'otra-iglesia'), PORT: String(PORT), MANNA_TUNEL_PRUEBA: `http://127.0.0.1:${PORT}`, MANNA_TUNEL_COMPROBAR_MS: '300', MANNA_NUBE_COMPROBAR_MS: '1500', MANNA_CAPAS_REINTENTO_MS: '500', MANNA_VERSIONES_URL: `http://127.0.0.1:${fakeGithub.address().port}/package.json`, MANNA_INSTALADORES_URL: `http://127.0.0.1:${fakeGithub.address().port}`, MANNA_VERSIONES_MS: '500', MANNA_ACTUALIZADOR_PRUEBA: fakeInstaller, MANNA_LETRAS: fontsDir, MANNA_LETRAS_URL: fakeFonts.url, ...extra };
-  if (host) env.MANNA_HOST = host;
-  // killOnExit: si la prueba se corta a medias, el servidor no se queda abierto ocupando el puerto.
-  return killOnExit(spawn(process.execPath, ['server/index.js'], { cwd: ROOT, stdio: 'ignore', env }));
+  const env = { MANNA_NAME: NAME, MANNA_CONVERSION_LENTA: '6000', MANNA_FALTA: 'yt-dlp,cloudflared,deckcraft', MANNA_POWERPOINT_PRUEBA: fakePpt, MANNA_HIMNARIO: hymnal.dir, MANNA_BIBLIAS: bibles, MANNA_CARPETA_PRUEBA: path.join(tmp, 'otra-iglesia'), MANNA_TUNEL_PRUEBA: `http://127.0.0.1:${PORT}`, MANNA_TUNEL_COMPROBAR_MS: '300', MANNA_NUBE_COMPROBAR_MS: '1500', MANNA_CAPAS_REINTENTO_MS: '500', MANNA_VERSIONES_URL: `http://127.0.0.1:${fakeGithub.address().port}/package.json`, MANNA_INSTALADORES_URL: `http://127.0.0.1:${fakeGithub.address().port}`, MANNA_VERSIONES_MS: '500', MANNA_ACTUALIZADOR_PRUEBA: fakeInstaller, MANNA_LETRAS: fontsDir, MANNA_LETRAS_URL: fakeFonts.url, ...extra };
+  const { PORT: puerto = PORT, MANNA_DATA: datos = path.join(tmp, 'data'), ...resto } = env;
+  // El arnés se encarga de apagarlo si la prueba se corta a medias.
+  return arrancar({ datos, puerto: Number(puerto), host, env: resto });
 }
-const stopServer = (child) => new Promise((resolve) => {
-  if (child.exitCode !== null || child.signalCode) { resolve(); return; }
-  child.on('exit', resolve);
-  child.kill();
-});
+// Con deGolpe (sin guardar), como antes: la prueba no espera al apagado ordenado.
+const stopServer = (m) => m.parar({ deGolpe: true });
 // Cierra lo que quede abierto en el puerto de la prueba, como lo haría el botón "Apagar". Hace
 // falta tras probar "Reiniciar": la copia que Manna lanza al reiniciarse ya no es hija de esta prueba.
-async function shutdownByPort() {
+async function shutdownByPort(clave) {
   try {
     const json = { 'Content-Type': 'application/json' };
     const login = await fetch(`http://127.0.0.1:${PORT}/api/session`, { method: 'POST', headers: json, body: JSON.stringify({ role: 'control' }), signal: AbortSignal.timeout(1500) });
     const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
-    await fetch(`http://127.0.0.1:${PORT}/api/action`, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify({ type: 'system.shutdown' }), signal: AbortSignal.timeout(1500) });
+    await fetch(`http://127.0.0.1:${PORT}/api/action`, { method: 'POST', headers: { ...json, cookie: `${cookie}; manna-arranque=${clave}` }, body: JSON.stringify({ type: 'system.shutdown' }), signal: AbortSignal.timeout(1500) });
     await sleep(800);
   } catch { /* no había nada abierto */ }
 }
@@ -441,7 +440,7 @@ async function reviewSection() {
   });
   await new Promise((resolve) => downloads.listen(0, '127.0.0.1', resolve));
   const from = `http://127.0.0.1:${downloads.address().port}`;
-  const review = startServer(null, {
+  const review = await startServer(null, {
     PORT: '8125', MANNA_NAME: 'manna-revision', MANNA_DATA: path.join(tmp, 'revision'), MANNA_FALTA: 'yt-dlp,navegador,cloudflared',
     // cloudflared «se descarga» del mismo sitio, pero su lista de huellas no lo nombra: «Instalar» se pulsa sin salir a internet y falla.
     MANNA_DESCARGAS: JSON.stringify({ 'yt-dlp': { url: `${from}/yt-dlp-prueba`, sums: `${from}/SUMAS`, file: 'yt-dlp', size: '60 KB' }, cloudflared: { url: `${from}/cloudflared-prueba`, sums: `${from}/SUMAS`, file: 'cloudflared', size: '60 KB' } }),
@@ -510,7 +509,7 @@ async function reviewSection() {
   }
 }
 
-let server = startServer();
+let server = await startServer();
 await sleep(3000);
 // Al compartir una pestaña (S35), Chrome elige sola la de este título en vez de preguntar.
 const SHARED_TAB = 'Pizarra de prueba';
@@ -4060,7 +4059,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
     // ================= 4. Cambio de IP =================
     console.log('\n4. Cambio de IP del equipo principal (IP vieja: 127.0.0.1, IP nueva: la de la red)');
     await stopServer(server);
-    server = startServer('127.0.0.1');
+    server = await startServer('127.0.0.1');
     // Chrome nuevo: el anterior recordaría durante un minuto la dirección del paso 2.
     harvest();
     chrome.close();
@@ -4074,7 +4073,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
     check('conectado por el nombre y proyectando', shown === 200 && await chrome.evaluate('!document.body.classList.contains("offline")'));
 
     await stopServer(server);
-    server = startServer(ip);
+    server = await startServer(ip);
     const t0 = Date.now();
     await sleep(4000);
     check('avisa de la desconexión', await chrome.evaluate('!document.querySelector(".offline-bar").hidden'));
@@ -4092,9 +4091,9 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
     // Otro Manna con el mismo nombre en la red y otros datos se abre en el puerto siguiente: no funciona y lo dice.
     console.log('\n5. Un solo Manna a la vez');
     await stopServer(server);
-    server = startServer(null);
+    server = await startServer(null);
     await sleep(3000);
-    const twin = startServer(null, { MANNA_DATA: path.join(tmp, 'gemelo') });
+    const twin = await startServer(null, { MANNA_DATA: path.join(tmp, 'gemelo') });
     const twinUrl = `http://localhost:${PORT + 1}`;
     let twinUp = false;
     for (let i = 0; i < 60 && !twinUp; i += 1) {
@@ -4115,7 +4114,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
     let twinClosed = false;
     for (let i = 0; i < 40 && !twinClosed; i += 1) {
       await sleep(250);
-      twinClosed = twin.exitCode !== null || twin.signalCode !== null;
+      twinClosed = twin.proceso.exitCode !== null || twin.proceso.signalCode !== null;
     }
     check('«Apagar este Manna» lo cierra, y el primero sigue funcionando', twinClosed && (await fetch(`${local}/api/ping`).then((res) => res.ok, () => false)));
     await chrome.send('Page.navigate', { url: `${local}/control` });
@@ -4136,7 +4135,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
     fs.cpSync(bibles, path.join(r2dir, 'Biblias'), { recursive: true });
     const fakeR2 = await startFakeR2(r2dir);
     const startCloud = () => startServer(null, { MANNA_NUBE: '1', MANNA_CLAVE_ALTA: 'clave-de-alta-de-prueba', MANNA_CLAVE_SUPER: 'clave-super-de-prueba', PORT: String(cloudPort), MANNA_DATA: path.join(tmp, 'nube'), ...fakeR2.env });
-    let cloudServer = startCloud();
+    let cloudServer = await startCloud();
     // Por 127.0.0.1: la cookie de la sesión va por nombre de equipo, y así no pisa la del equipo de la iglesia (localhost).
     const cloud = `http://127.0.0.1:${cloudPort}`;
     try {
@@ -4304,7 +4303,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
       const stored = JSON.parse(fs.readFileSync(cloudOrders, 'utf8'));
       Object.assign(stored.saved.find((o) => o.id === betoId), { name: 'Cambiado en la nube', updated: Date.now() + 1000 });
       fs.writeFileSync(cloudOrders, JSON.stringify(stored));
-      cloudServer = startCloud();
+      cloudServer = await startCloud();
       await chrome.send('Page.navigate', { url: `${local}/control#orden` });
       const conflictNote = `[...document.querySelectorAll('.order-conflicts .order-note')].find((n) => n.textContent.includes('Cambiado en la nube'))`;
       check('cambiado en los dos lados sin conexión: gana el último y el cajón Orden lo avisa', await until(conflictNote, 50)
@@ -4373,7 +4372,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
       for (let i = 0; i < 60 && !plain(); i += 1) await sleep(250);
       check('y baja el instalador de siempre, sin código: pone Manna al día sin volver a emparejarlo', Boolean(plain()) && fs.readFileSync(path.join(downloads, plain()), 'utf8') === 'instalador de prueba', fs.readdirSync(downloads).join(', '));
       await modalButton('Entendido');
-      server = startServer(null);
+      server = await startServer(null);
       for (let i = 0; i < 60 && !(await fetch(`${local}/api/ping`).then((res) => res.ok, () => false)); i += 1) await sleep(250);
       // La portada con el equipo de verdad, recién encendido: lo sabe por lo que él mismo le dice. Si tiene una dirección de
       // red local, ofrece entrar por ella; si no (aquí escucha solo en este equipo), dice que está encendido.
@@ -4395,7 +4394,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
       const superPort = PORT + 6;
       // Google, para las copias en Drive (fase 38): uno de mentira en este equipo.
       const fakeGoogle = await startFakeGoogle();
-      const superServer = startServer(null, { MANNA_NUBE: '1', MANNA_SUPER: '1', MANNA_CLAVE_ALTA: 'alta-del-super', MANNA_CLAVE_SUPER: 'clave-super-de-prueba', PORT: String(superPort), MANNA_DATA: path.join(tmp, 'super'),
+      const superServer = await startServer(null, { MANNA_NUBE: '1', MANNA_SUPER: '1', MANNA_CLAVE_ALTA: 'alta-del-super', MANNA_CLAVE_SUPER: 'clave-super-de-prueba', PORT: String(superPort), MANNA_DATA: path.join(tmp, 'super'),
         GOOGLE_CLIENT_ID: 'cliente-de-prueba', GOOGLE_CLIENT_SECRET: 'secreto-de-prueba', MANNA_GOOGLE_PRUEBA: fakeGoogle.url });
       const sup = `http://super.localhost:${superPort}`;
       try {
@@ -4488,7 +4487,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
   // Un Manna que "arrancó con el código de antes" (huella fingida): debe notarlo y decirlo.
   await stopServer(server);
   // De paso, sin ffmpeg: para ver cómo se comporta Medios en un equipo que no lo tiene.
-  server = startServer(null, { MANNA_HUELLA: 'de-antes', MANNA_REVISAR_CODIGO_MS: '300', MANNA_FALTA: 'ffmpeg,yt-dlp,powerpoint,cloudflared' });
+  server = await startServer(null, { MANNA_HUELLA: 'de-antes', MANNA_REVISAR_CODIGO_MS: '300', MANNA_FALTA: 'ffmpeg,yt-dlp,powerpoint,cloudflared' });
   await sleep(3000);
   await chrome.send('Page.navigate', { url: `${local}/control?fin=${Date.now()}#orden` });
   await sleep(2500);
@@ -4752,7 +4751,7 @@ fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'text/plain' }
 } finally {
   chrome.close();
   await stopServer(server);
-  await shutdownByPort();
+  await shutdownByPort(server.clave);
   await sleep(800);
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
 }

@@ -23,6 +23,8 @@ function mannaWeb() {
   fs.mkdirSync(tmp, { recursive: true });
   const tar = execFileSync('git', ['archive', '--format=tar', ETIQUETA, 'package.json', 'server', 'web'], { cwd: ROOT, maxBuffer: 1 << 28 });
   execFileSync('tar', ['-x', '-f', '-', '-C', tmp], { input: tar });
+  // La carpeta de contenido del repositorio, donde Manna web busca la suya (y de donde copia la Reina-Valera a una nueva).
+  fs.symlinkSync(path.join(ROOT, 'Contenido'), path.join(tmp, 'Contenido'), 'junction');
   try { fs.renameSync(tmp, dir); } catch { fs.rmSync(tmp, { recursive: true, force: true }); } // otro proceso se adelantó
   return dir;
 }
@@ -48,18 +50,20 @@ function biblias(dir) {
  * Arranca un Manna y espera a que conteste GET /api/ping.
  * datos: la carpeta de datos (para volver a abrir la misma); si falta, una temporal nueva.
  * env: variables que se suman o cambian (MANNA_FALTA, MANNA_HIMNARIO…).
+ * puerto: uno fijo (si falta, uno libre). host: MANNA_HOST, la dirección en la que escucha; el arnés le habla por ella.
  */
-export async function arrancar({ datos, env = {} } = {}) {
+export async function arrancar({ datos, env = {}, puerto, host } = {}) {
   const base = datos ? path.dirname(datos) : fs.mkdtempSync(path.join(os.tmpdir(), 'manna-contrato-'));
   datos ||= path.join(base, 'data');
   for (const d of ['himnario', 'medios']) fs.mkdirSync(path.join(base, d), { recursive: true });
   if (!fs.existsSync(path.join(base, 'biblias'))) biblias(path.join(base, 'biblias'));
-  const port = await puertoLibre();
+  const port = puerto || await puertoLibre();
   // La clave del arranque (sección 4 del plan): Manna rust solo apaga si la trae. Manna web la ignora.
   const clave = crypto.randomBytes(16).toString('hex');
   const entorno = {
     ...process.env,
     PORT: String(port),
+    ...(host ? { MANNA_HOST: host } : {}),
     MANNA_DATA: datos,
     MANNA_NAME: `manna-contrato-${process.pid}-${vez += 1}`, // otro nombre en cada uno: dos con el mismo se bloquean
     MANNA_NO_OPEN: '1',
@@ -82,7 +86,7 @@ export async function arrancar({ datos, env = {} } = {}) {
   proceso.stdout.on('data', guardar);
   proceso.stderr.on('data', guardar);
 
-  const url = `http://127.0.0.1:${port}`;
+  const url = `http://${host || '127.0.0.1'}:${port}`;
   const hasta = Date.now() + 30_000;
   for (;;) {
     if (proceso.exitCode !== null) throw new Error(`Manna se cerró al arrancar (${proceso.exitCode}):\n${salida}`);
