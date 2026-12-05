@@ -219,6 +219,8 @@ pub fn analizar(datos: &Value) -> Value {
 fn como_lista(valor: &Value) -> &[Value] {
     match valor {
         Value::Array(lista) => lista.as_slice(),
+        // PowerShell 5.1 escribe una lista vacía dentro de un objeto como `{}` (visto en el PC de Leidy, 2026-12-05).
+        Value::Object(o) if o.is_empty() => &[],
         Value::Object(_) => std::slice::from_ref(valor),
         _ => &[],
     }
@@ -298,6 +300,15 @@ fn es_publica(valor: &Value) -> bool {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn la_salida_real_de_un_windows_11_con_y_sin_regla() {
+        // Tal cual la dio el guion en el PC de Leidy (Windows 11, PowerShell 5.1), con la ruta en otra forma de mayúsculas.
+        let con = r#"{"profiles":[{"Name":"Domain","Enabled":"True"},{"Name":"Private","Enabled":"True"},{"Name":"Public","Enabled":"True"}],"networks":[{"InterfaceAlias":"Tailscale","NetworkCategory":"Private"},{"InterfaceAlias":"Wi-Fi","NetworkCategory":"Private"}],"rules":[{"Profile":"Private, Public","Direction":"Inbound","Action":"Allow","Enabled":"True"},{"Profile":"Private, Public","Direction":"Inbound","Action":"Allow","Enabled":"True"}]}"#;
+        let sin = con.replace(r#""rules":[{"Profile":"Private, Public","Direction":"Inbound","Action":"Allow","Enabled":"True"},{"Profile":"Private, Public","Direction":"Inbound","Action":"Allow","Enabled":"True"}]"#, r#""rules":{}"#);
+        assert_eq!(analizar_json(con).unwrap(), serde_json::json!({ "rule": true, "public": [], "enabled": true }));
+        assert_eq!(analizar_json(&sin).unwrap(), serde_json::json!({ "rule": false, "public": [], "enabled": true }));
+    }
 
     #[test]
     fn lee_enumerados_en_texto_con_varios_elementos() {
