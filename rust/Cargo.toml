@@ -26,3 +26,7 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# scrypt y demás dependencias optimizadas también al compilar para probar: sin esto, sellar un PIN tarda 1 s.
+[profile.dev.package."*"]
+opt-level = 3
