@@ -92,7 +92,7 @@ export async function arrancar({ datos, env = {} } = {}) {
   const json = async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return t; } };
   const ip = ipRed();
 
-  return {
+  const m = {
     url,
     urlRed: ip && `http://${ip}:${port}`,
     port,
@@ -146,11 +146,18 @@ export async function arrancar({ datos, env = {} } = {}) {
         cerrar: () => corte.abort(),
       };
     },
-    // Lo cierra de golpe y espera a que termine. La carpeta de datos queda para volver a abrirla.
-    parar: () => new Promise((ok) => {
-      if (proceso.exitCode !== null || proceso.signalCode) { ok(); return; }
-      proceso.on('exit', () => ok());
+    // Lo apaga como el botón «Apagar», que guarda lo pendiente (en Windows, kill() corta sin guardar); con
+    // deGolpe, o si no se apaga en 5 s, lo mata. La carpeta de datos queda para volver a abrirla.
+    async parar({ deGolpe = false } = {}) {
+      if (proceso.exitCode !== null || proceso.signalCode) return;
+      const fin = new Promise((ok) => { proceso.on('exit', () => ok(true)); });
+      if (!deGolpe) {
+        try { await m.accion(await m.entrar(), 'system.shutdown'); } catch { /* se cerró antes de contestar */ }
+        if (await Promise.race([fin, sleep(5000).then(() => false)])) return;
+      }
       proceso.kill();
-    }),
+      await fin;
+    },
   };
+  return m;
 }

@@ -1,0 +1,21 @@
+# El contrato de Manna rust (fase E2): C1 y C2 contra Manna web 1.73.2 y, cuando exista, contra Manna rust.
+name: Contrato
+on:
+  push:
+    branches: [app]
+jobs:
+  contrato:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # el arnés saca Manna web de la etiqueta v1.73.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run contrato

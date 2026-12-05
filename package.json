@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.js",
     "test": "node --test \"test/*.test.js\"",
-    "contrato": "node --test --test-concurrency=1 \"test/contrato/*.test.js\""
+    "contrato": "node --test --test-concurrency=1 --test-force-exit \"test/contrato/*.test.js\""
   },
   "engines": {
     "node": ">=18"
