@@ -14,18 +14,40 @@ function qr(text) {
 // Lo que se escribe a mano en el navegador: sin "http://", que el navegador pone solo.
 const typed = (url) => url.replace(/^http:\/\//, '');
 
+const deviceAlert = (title, step) => h('div', { class: 'device-alert', role: 'alert' },
+  h('strong', {}, title),
+  h('p', {}, step));
+
 // "Conectar dispositivos": cómo conectar celulares y otros equipos. Lo que dice (devicesBody) va en la
 // tarjeta del QR de la barra de arriba (conexion.js) y, desde Ajustes, en una ventana.
 // - Con una sola red real (o sin `networks`, en Manna web), un solo QR con la dirección recomendada.
 // - Con dos o más redes reales (cable y wifi), un QR por cada una con el nombre de su tarjeta.
 // - Para escribir a mano se ofrece la dirección con nombre ("manna.local"), más corta y estable.
 export async function devicesBody(isLocal) {
-  const { addresses, networks, nameUrl, altPort, secure } = state.system;
+  const { addresses, networks, nameUrl, altPort, secure, firewall } = state.system;
   const list = Array.isArray(networks) ? networks : [];
   const real = list.filter((n) => !n.virtual);
   const virtual = list.filter((n) => n.virtual);
   const multi = real.length >= 2;
   const body = [];
+
+  if (firewall && firewall.checked !== false) {
+    if (firewall.enabled && !firewall.rule) {
+      body.push(deviceAlert(
+        'Windows no deja entrar a los celulares: falta el permiso del cortafuegos para Manna.',
+        'Abre Firewall de Windows → «Permitir una aplicación a través del Firewall» → busca Manna y marca la casilla «Privada». Si no está, pulsa «Permitir otra aplicación» y elige Manna.',
+      ));
+    }
+    if (Array.isArray(firewall.public)) {
+      for (const name of firewall.public) {
+        if (!name) continue;
+        body.push(deviceAlert(
+          `La red «${name}» está como Pública: Windows no deja que los celulares entren.`,
+          `Cámbiala a Privada: Configuración → Red e Internet → Wi-Fi (o Ethernet) → «${name}» → Tipo de perfil de red → Privada.`,
+        ));
+      }
+    }
+  }
 
   if (!addresses.length) {
     body.push(h('p', { class: 'empty' }, 'Este equipo no está conectado a ninguna red. Conéctalo a la wifi o al cable para que otros dispositivos puedan entrar.'));

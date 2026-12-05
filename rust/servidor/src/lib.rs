@@ -10,6 +10,7 @@
 //! lo que otro módulo usa de él, con `app.dar_servicio(Arc::new(…))` y `app.servicio::<T>()` (`app.services`).
 pub mod almacen;
 pub mod candado;
+pub mod cortafuegos;
 pub mod estado;
 mod estatico;
 pub mod funciones;
