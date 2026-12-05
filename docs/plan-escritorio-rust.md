@@ -4,7 +4,7 @@ Fecha: 2026-12-03 · Rama `plan-rust`, creada desde `main` en la 1.73.2 · Rehec
 
 **Los nombres** (decisión 83): **Manna web** es la de hoy, con Node y navegador, en la 1.73.2. **Manna rust** es la app nativa de este plan. **Manna**, a secas, es el proyecto.
 
-**Ruta ODD:** grande · riesgo medio mientras se construye, porque ninguna iglesia deja Manna web, y alto en la última fase, que toca sus equipos y sus datos · en una rama propia (`app`), con `main` quieta en la 1.73.2 · cada fase se revierte con `git revert`, y cada iglesia vuelve al icono de Manna web, que abre los mismos datos · siguiente paso: E1, la prueba pequeña.
+**Ruta ODD:** grande · riesgo medio mientras se construye, porque ninguna iglesia deja Manna web, y alto en la última fase, que toca sus equipos y sus datos · en una rama propia (`app`), con `main` quieta en la 1.73.2 · cada fase se revierte con `git revert`, y cada iglesia vuelve al icono de Manna web, que abre los mismos datos · E1 y E2 cerradas, y E3 cerrada el 2026-12-05 salvo lo que pide pantallas y un celular de verdad · siguiente paso: E4, cuando el dueño la apruebe.
 
 ## En corto
 
@@ -247,8 +247,8 @@ Dos piezas, solo en el equipo principal:
 - **En Tauri:** `fullscreen`; `set_fullscreen_on_monitor`, que existe desde la 2.12.0 (2026-09-26) y recibe la posición de la pantalla; y, en Mac, `set_simple_fullscreen`, que no crea un Espacio aparte.
 - **La segunda pantalla:** el fallo de macOS al abrir una ventana en la segunda pantalla (issue 12167) se arregló en tauri 2.11.0. Sigue abierto uno de Windows (issue 11307, reportado con tauri 2.0.2 y sin confirmar en la 2.13): pedir pantalla completa al crear la ventana no funcionaba en una pantalla secundaria. Por eso la ventana de proyección se crea primero y después se lleva a su pantalla con `set_fullscreen_on_monitor`. E1 lo prueba en los dos sistemas, con las dos ventanas a la vez.
 - **«Sin salir de ella» no es bloquear el equipo.** Se puede cambiar de programa y salir de la pantalla completa desde Ajustes. Manna rust no reemplaza el escritorio ni esconde nada del sistema.
-- **Los cambios de pantalla** (conectar o quitar el proyector) llegan como avisos del sistema, en vez de la consulta cada 5 s.
-- **Con tres pantallas o más**, la proyección va a la primera que no es la principal, como en Manna web (`server/modules/projection/display.js:55-58`). Elegir cuál queda para después.
+- **Los cambios de pantalla** (conectar o quitar el proyector): Tauri no los avisa, así que la app mira las pantallas cada 2 s, y al instante cuando se pulsa Encender o Apagar (`rust/app/src/pantallas.rs`, E3). Manna web consulta cada 5 s.
+- **Con tres pantallas o más**, la proyección va a la primera que no es la principal, como en Manna web (`server/modules/projection/display.js:55-58`). La app ya usa la pantalla que diga `projection.display.screen` en los ajustes, si está conectada y no es la principal, pero todavía nada la elige.
 - El navegador y el explorador viven en la ventana principal. Nunca en la de proyección, salvo la página que va en su propia ventana (sección 3), con su perfil aparte.
 
 ## 8. La red local, hecha para no perderse
@@ -366,7 +366,14 @@ Se guardan en un archivo y se miden antes de cada versión que vaya a una iglesi
 | Volver de un corte de red | Banco de red | Manna web, con el wifi dormido: 29,6 s en notarlo y vuelve al momento (PC de Leidy; en Mac, 29,5 s) | 3 s o menos |
 | Tamaño del instalador | Archivo | La app de prueba, sin servidor: 3,4 MB, y 3,2 MB instalada. El instalador de Manna web baja Node.js (36 MB, `server/core/tools.js:138`) y el programa | 25 MB o menos |
 
-Lo que sigue sin medir se mide con Manna rust en el PC de Leidy, al cerrar la fase que lo construye: «Siguiente» y la Biblia en E3, la red en E4 y el procesador con un himno en E5.
+**Medido en E3 con Manna rust, sin ventanas** (PC de Leidy, 2026-12-05):
+
+- **Arranque del servidor:** 1,4 s en frío y 64 ms en caliente. La meta del control usable (2 s) pide además la ventana: sin medir.
+- **Memoria del servidor:** de 38 a 41 MB. Meta, 80 MB: **se cumple**.
+- **«Siguiente» en el servidor:** de 3 a 4 ms en el percentil 95. La meta (50 ms) va del toque a la proyección pintada: falta la parte de las ventanas.
+- **Sin medir:** la ventana visible tras el clic, la memoria con control y proyección abiertos (con la app de Tauri), «Siguiente» desde un celular y buscar en la Biblia.
+
+Lo que sigue sin medir se mide con Manna rust en el PC de Leidy, al cerrar la fase que lo construye: lo que quedó de E3 (arriba), la red en E4 y el procesador con un himno en E5.
 
 **Regla:** una versión no llega a una iglesia si empeora una meta más de un 10 %, salvo que el dueño apruebe cambiar la meta.
 
@@ -616,6 +623,23 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - Manna web vuelve a abrir esos datos sin perder nada.
   - Desde otro navegador del equipo, apagar Manna rust responde 403.
   - Se cumplen las metas de arranque, de «Siguiente» y de memoria en el PC de Leidy.
+- **Cerrada el 2026-12-05, salvo lo que pide pantallas y un celular de verdad.** En la rama `app`:
+  - **El servidor** (`rust/servidor`, con `rust/datos`, `rust/borde` y `rust/biblia`): estado, tiempo real, órdenes con permisos, sesiones, usuarios y PIN, almacén y tareas; puertos, `http` y `https`, `manna.local`, archivos por trozos y el QR; el centro (proyección, orden del culto y capas); la Biblia por HTTP (`verses` y `compare`, búsqueda y citas), textos y tiempo (`text`, `fixed` y `clock`).
+  - **La ventana** (`rust/app`, Tauri 2): el servidor corre dentro de la app; la ventana principal va a pantalla completa y recibe la clave del arranque por una dirección de un solo uso. La app publica las pantallas en `projection.display` y abre o cierra `/proyeccion` en la segunda con Encender y Apagar (sección 7).
+  - **Los datos:** abre los de Manna web, con un respaldo una sola vez por carpeta, y deja abrir **una sola copia por carpeta de datos**: es el arreglo de Nueva Vida, que tenía tres copias de Manna web a la vez y lo recibió en la 1.73.3.
+  - **`web/` solo local**, y `scripts/probar-chrome.mjs` arranca el servidor por el arnés.
+  - **Pruebas:** el contrato entero pasa contra Manna rust (50 de 50) y contra Manna web 1.73.2 (49, y 1 saltada que solo aplica a Manna rust). 91 pruebas de Rust y clippy sin avisos. GitHub corre todo en Windows y Mac (`.github/workflows/contrato.yml`) y compila la app de Windows en modo release.
+  - **En el PC de Leidy, sin ventanas:** las medidas de la sección 9; apagar sin la clave del arranque responde 403; y Manna web 1.73.2 vuelve a abrir los datos que escribió Manna rust, con el orden y el texto nuevos.
+  - **Sin probar:** la ventana de Tauri con pantallas de verdad (la segunda pantalla y la escala de Windows) y un celular de verdad que entra con su PIN por wifi y proyecta un orden. Las metas de la ventana y la memoria con control y proyección abiertos, sin medir (sección 9).
+  - **Falta:**
+    - **Con el PC de Leidy, cuando vuelva a estar disponible:** la ventana con la segunda pantalla y la escala de Windows; las metas que faltan de la sección 9; y el celular de verdad.
+    - **Elegir la pantalla de proyección con tres o más** (Nueva Vida tiene tres): la app ya usa `projection.display.screen`, pero nada la elige todavía.
+    - **Reiniciar en Windows:** `relanzar()` de `rust/servidor/src/lib.rs` abre la copia nueva dentro del «job» de la app, que Windows cierra entero cuando la app termina. La copia nueva tiene que salir de él; falta hacerlo y probarlo en Windows.
+    - **`rust/servidor/src/ventana.rs` repite el arranque** de `arrancar()` de `lib.rs`: hay que unirlos.
+    - **Leer el texto de una imagen** (`POST /api/bible/ocr`) contesta 501: faltan Vision en Mac y `Windows.Media.Ocr` en Windows, que estaba en la lista de Windows de E3.
+    - **De E2:** el banco de fidelidad usa todavía `readZip` y `writeZip` de `server/`, y faltan las 9 presentaciones reales.
+    - **Q5 y Q11** (sección 14) eran «antes de E3» y siguen sin decidir. Manna rust cambia los usuarios en el equipo, como recomienda Q5.
+    - **Atajos anotados en el código** (`shortcut:`) que esperan su fase: dónde queda `web/`, `carpetas.json`, los LEEME y la Reina-Valera 1909 del programa, y abrir una sola vez la app (E10); comprobar si contesta la página de una capa (E5). Además, no se lee el guion de antes (`data/guion.json`) y, en Windows, el icono `.lnk` tampoco.
 - **Siguiente paso:** E4.
 
 ### E4 · La red local robusta
@@ -631,6 +655,32 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - Sin la regla del cortafuegos, o con la red como pública, «Dispositivos» lo dice con el paso para arreglarlo.
   - Quitar la clave de un solo uso hace que una orden se aplique dos veces. Se ve fallar.
   - Un pase usado dos veces, o vencido, no deja entrar.
+- **Punto de partida** (banco de red, tanda corta, contra Manna rust en el Mac, 2026-12-05): da lo mismo que Manna web (sección 8), porque la página es la misma. Con el wifi dormido avisa a los 29,6 s; la orden enviada en pleno corte queda dos veces y la pantalla dice que salió bien; con la red dormida avisa a los 25 s; la página congelada no se marca; no busca la dirección nueva; con la red mala, cada orden tarda unos 0,6 s y la página, 23,7 s en cargar. El servidor reabierto vuelve a los 3,1 s, con lo que estaba al aire.
+- **Propuesta de cómo se hace** (2026-12-05, **sin aprobar**). Cada parte en su rama `e4-<parte>`, juntada a `app` como en E3, y con su caso del banco como juez:
+  0. **La red de seguridad, antes del código.** La tanda corta del banco entra en `.github/workflows/contrato.yml` contra Manna rust, y su resultado dice contra cuál corrió (hoy pone «web» siempre). Las pruebas de E4 se escriben antes que su código: C1 de `system.recheck` y, solo contra Manna rust, las de `test/contrato/diferencias.md` (la clave de cada orden, la revisión y el latido). Se escribe la tanda larga: las 50 pantallas ligeras y el culto con fallos al azar.
+  1. **El latido, en los dos sentidos** (puntos 3 y 4): cada 5 s, y la página da la conexión por muerta a los 12 s. El servidor suelta la conexión que no avanza en 10 s. La cola de cada conexión ya está acotada en Manna rust (16 mensajes y, si se atrasa, el estado entero: `rust/servidor/src/tiempo_real.rs`). Juez: «Wifi dormido», antes de 12 s.
+  2. **Volver sin golpear y sin adivinar** (puntos 1, 2 y 6): la espera creciente con azar, la revisión de cada espacio y «sin confirmar» al volver a la vista. Jueces: «Página congelada» y «Enrutador reiniciado».
+  3. **Una orden no se aplica dos veces** (punto 5): la clave de un solo uso en `web/core/api.js` y en el servidor, y la pantalla dice si la orden se hizo. Va sola, y se ve fallar quitándole la clave. Juez: «Orden en pleno corte», una vez.
+  4. **Un solo Manna a la vez en la red** (`system.recheck`): hoy Manna rust solo impide dos copias con la misma carpeta de datos. Se busca el rival en los puertos del equipo y por `manna.local`, como Manna web (`server/modules/system/network.js` y `mdns.js`).
+  5. **Varias tarjetas y el nombre** (puntos 7 y 9): los cambios de red como avisos del sistema, un QR por red en «Dispositivos» y la prueba con `manna.local` apagado.
+  6. **El cortafuegos y la red privada** (punto 10): Manna rust lo revisa y «Dispositivos» dice cómo arreglarlo; la regla la crea el instalador (E10). Solo se prueba en Windows.
+  7. **«Probar la conexión»** desde un celular (punto 11). Es una pantalla: antes se elige con qué se diseña.
+  8. **Cambio de dirección** (punto 8): la pantalla prueba las otras direcciones y sigue en la que contesta el mismo Manna. **Recomiendo hacerlo primero pidiendo el PIN otra vez**, como hoy, y dejar el pase sin PIN como parte aparte, al final y solo si el dueño lo quiere: es una credencial nueva y la única excepción a «una orden de otro sitio se rechaza», y lleva revisión independiente.
+  9. **Cierre:** las dos tandas del banco en GitHub (Windows y Mac); la lista de equipos de verdad en el PC de Leidy, con dos celulares; y el iPhone por cable (Safari con `safaridriver`) contra Manna rust en el Mac, que cierra también el celular de verdad que quedó de E3.
+- **Ruta ODD de la propuesta:** grande (varias sesiones) · riesgo medio; el pase, alto · ramas `e4-*` juntadas a `app` · se revierte con `git revert` del merge de cada parte · se empieza por la parte 0.
+- **Reparto propuesto** (antes de lanzar cada encargo se le pregunta el modelo al dueño, como pide el enrutador):
+
+  | Parte | Quién | Por qué |
+  | --- | --- | --- |
+  | 0 | Sonnet de Claude Code, nivel especialista | Hay que correr el banco y el flujo, y ajustarlos |
+  | 1, 2 y 4 | Gemini 4 Neon · medium escribe; Opus corre las pruebas y el banco | La sección 8 y Manna web dan la especificación cerrada |
+  | 3 | Neon · high escribe; Opus lo revisa | Concurrencia: la misma orden dos veces a la vez |
+  | 5 y 6 | Neon · high | Dependen del sistema: avisos de red y el cortafuegos de Windows |
+  | 7 | Opus decide el diseño; Sonnet 5.5 de Antigravity · medium escribe la pantalla | Código de interfaz con el diseño ya decidido |
+  | 8 | Opus diseña; Neon · high escribe; revisión a ciegas con Carbon · medium | Seguridad: sesiones y PIN |
+  | 9 | Opus | El PC de Leidy, el iPhone y leer los resultados |
+
+- **Antes de empezar, decide el dueño:** aprobar E4; el cambio de dirección con PIN otra vez o con pase; y Q5 y Q11, que quedaron de E3. **Espera al PC de Leidy:** la parte 6, la lista de equipos de verdad y el cable y el wifi a la vez.
 - **Siguiente paso:** E5.
 
 ### E5 · Lo que suena: himnario, medios y páginas
