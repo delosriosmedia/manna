@@ -168,10 +168,13 @@ async function abrirChrome(args = []) {
 }
 
 // ---------- un escenario: Manna + intermediario + la página ----------
-// El servidor escucha solo en 127.0.0.1: si no, con el intermediario congelado la página (que desde E4, parte 8, busca otra
-// dirección del mismo Manna) lo encontraría por su dirección de red y se saldría del caso. Salvo en «Cambio de dirección».
+// La página solo llega al servidor por el intermediario: si no, con el intermediario congelado (un wifi dormido) la página,
+// que desde E4 (parte 8) busca otra dirección del mismo Manna, lo encontraría directo (por su dirección de red o por su
+// nombre .local, que en Windows Chrome resuelve) y se saldría del caso. Salvo en «Cambio de dirección», que mide justo eso.
 async function preparar({ host, servidorEnRed = false } = {}) {
   const m = await arrancar(servidorEnRed ? {} : { host: '127.0.0.1' });
+  await chrome.send('Network.enable');
+  await chrome.send('Network.setBlockedURLs', { urls: servidorEnRed ? [] : [`*:${m.port}/*`] });
   const prox = await intermediario({ destino: { host: '127.0.0.1', puerto: m.port }, host });
   const cookie = await m.entrar();
   const esc = { m, prox, cookie, espejo: espejar(m, cookie), pagina: chrome };
@@ -291,6 +294,7 @@ caso('reabierto', 'Servidor reabierto con algo al aire (se mata y se abre otra v
     await sleep(3000);
     esc.espejo.cerrar();
     esc.m = await arrancar({ datos: esc.m.datos, host: '127.0.0.1' });
+    await chrome.send('Network.setBlockedURLs', { urls: [`*:${esc.m.port}/*`] }); // reabierto en otro puerto
     esc.prox.apuntar({ host: '127.0.0.1', puerto: esc.m.port });
     const t1 = Date.now();
     esc.cookie = await esc.m.entrar();
