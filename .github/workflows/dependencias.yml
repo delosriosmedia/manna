@@ -1,0 +1,23 @@
+# Avisos de seguridad de las dependencias de Manna rust (decisión 91, Q11 de docs/plan-escritorio-rust.md, en la rama
+# app). GitHub solo corre los flujos con horario desde la rama principal, y Manna rust vive en `app`: este flujo saca
+# esa rama y revisa sus dependencias cada día, con su deny.toml. No toca Manna web. Si encuentra un aviso, la ejecución
+# sale en rojo y GitHub se lo avisa por correo a quien puso este horario.
+name: Dependencias de Manna rust
+on:
+  schedule:
+    - cron: '17 11 * * *' # 6:17 de la mañana en Colombia
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  avisos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: app
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: rust/Cargo.toml
+          command: check advisories
