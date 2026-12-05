@@ -235,6 +235,67 @@ export function esperaReconexion(intentos, azar = Math.random) {
   return Math.round(base * (0.75 + azar() * 0.5));
 }
 
+// Otras direcciones del mismo servidor por si la actual deja de contestar (sección 8, punto 8).
+export function direccionesCandidatas(system, origenActual) {
+  if (!system) return [];
+  const vistas = new Set(origenActual ? [origenActual] : []);
+  const lista = [];
+  const direcciones = Array.isArray(system.addresses) ? system.addresses : [];
+  for (const dir of [...direcciones, system.nameUrl]) {
+    if (typeof dir !== 'string' || !dir || vistas.has(dir)) continue;
+    vistas.add(dir);
+    lista.push(dir);
+  }
+  return lista;
+}
+
+const BUSCAR_TRAS_MS = 10_000;
+const BUSCAR_CADA_MS = 3_000;
+let idServidor = null;
+let idPedido = false;
+let candidatas = [];
+let buscando = false;
+let cambiando = false;
+let ultimaBusqueda = 0;
+
+// Se recuerda la última lista no vacía por si el servidor deja de anunciar alguna tarjeta.
+function recordarCandidatas(system) {
+  const proximas = direccionesCandidatas(system, globalThis.location?.origin);
+  if (proximas.length) candidatas = proximas;
+}
+
+function pedirIdServidor() {
+  if (idPedido) return;
+  idPedido = true;
+  api('/api/ping', { timeout: 2000, cache: 'no-store' })
+    .then((ping) => { if (ping?.id) idServidor = ping.id; })
+    .catch(() => {});
+}
+
+async function buscarOtraDireccion(estaDetenida) {
+  if (buscando || cambiando || online || !idServidor || !candidatas.length) return;
+  // Desde https el navegador bloquea peticiones a direcciones http de la red local.
+  if (location.protocol === 'https:' || silenceMs() < BUSCAR_TRAS_MS) return;
+  if (Date.now() - ultimaBusqueda < BUSCAR_CADA_MS) return;
+  // Si la persona está escribiendo el PIN, no se le cambia la página.
+  if (document.querySelector('.modal-backdrop')) return;
+  buscando = true;
+  ultimaBusqueda = Date.now();
+  const lista = [...candidatas];
+  try {
+    await Promise.allSettled(lista.map(async (dir) => {
+      const ping = await api(`${dir}/api/ping`, { timeout: 2000, cache: 'no-store' });
+      // Otro Manna de la misma red tendría otro id: solo vale si es este mismo servidor.
+      if (ping?.id !== idServidor) return;
+      if (cambiando || online || estaDetenida() || document.querySelector('.modal-backdrop')) return;
+      cambiando = true;
+      location.replace(dir + location.pathname + location.search + location.hash);
+    }));
+  } finally {
+    buscando = false;
+  }
+}
+
 // Abre el canal en tiempo real y lo mantiene vivo: reconecta tras cualquier corte
 // y, al volver, recibe el estado completo, así que nunca queda desfasado.
 export function connect(role) {
@@ -249,7 +310,8 @@ export function connect(role) {
   function open() {
     clearTimeout(retry);
     source?.close();
-    seen();
+    // Al abrir aún no se ha oído al servidor; heardAt solo avanza con eventos para que silenceMs siga corriendo.
+    lastSeen = Date.now();
     const es = new EventSource(`/api/events?rol=${encodeURIComponent(role)}`);
     source = es;
     const confirm = () => { if (es === source && es.readyState === EventSource.OPEN) setOnline(true); };
@@ -274,6 +336,8 @@ export function connect(role) {
         whenUpdated();
         return;
       }
+      recordarCandidatas(state.system);
+      pedirIdServidor();
       confirm();
       Object.keys(state).forEach(emit);
     });
@@ -293,6 +357,7 @@ export function connect(role) {
       }
       confirm();
       state[ns] = next;
+      if (ns === 'system') recordarCandidatas(next);
       emit(ns);
     });
     es.addEventListener('signal', (e) => {
@@ -325,9 +390,11 @@ export function connect(role) {
 
   const isStale = () => Date.now() - lastSeen > STALE_MS;
   const watchdog = setInterval(() => {
-    if (!isStale()) return;
-    setOnline(false);
-    open();
+    if (isStale()) {
+      setOnline(false);
+      open();
+    }
+    if (!online) buscarOtraDireccion(() => stopped);
   }, 500); // con 5 s, se notaba hasta 5 s tarde
 
   let stopped = false;

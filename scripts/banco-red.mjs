@@ -85,11 +85,11 @@ const METAS = [
   {
     id: 'direccion',
     parte: 8,
-    exigida: false,
-    meta: 'encuentra la dirección nueva ≤ 15 s',
+    exigida: true,
+    meta: 'se pasa sola a otra dirección del mismo Manna ≤ 15 s',
     falla: ({ medidas: md = {} }) => fallos(
-      md.volvio !== true && 'no encontró la dirección nueva',
-      md.volvio === true && (md.vuelveMs == null ? 'sin tiempo de vuelta' : md.vuelveMs > 15_000 && `volvió en ${seg(md.vuelveMs)} s (> 15 s)`),
+      md.volvio !== true && 'no se pasó a otra dirección de este Manna',
+      md.volvio === true && md.encontradaMs > 15_000 && `se pasó a los ${seg(md.encontradaMs)} s (> 15 s)`,
     ),
   },
   {
@@ -168,8 +168,10 @@ async function abrirChrome(args = []) {
 }
 
 // ---------- un escenario: Manna + intermediario + la página ----------
-async function preparar({ host } = {}) {
-  const m = await arrancar();
+// El servidor escucha solo en 127.0.0.1: si no, con el intermediario congelado la página (que desde E4, parte 8, busca otra
+// dirección del mismo Manna) lo encontraría por su dirección de red y se saldría del caso. Salvo en «Cambio de dirección».
+async function preparar({ host, servidorEnRed = false } = {}) {
+  const m = await arrancar(servidorEnRed ? {} : { host: '127.0.0.1' });
   const prox = await intermediario({ destino: { host: '127.0.0.1', puerto: m.port }, host });
   const cookie = await m.entrar();
   const esc = { m, prox, cookie, espejo: espejar(m, cookie), pagina: chrome };
@@ -288,7 +290,7 @@ caso('reabierto', 'Servidor reabierto con algo al aire (se mata y se abre otra v
     await matar(esc.m);
     await sleep(3000);
     esc.espejo.cerrar();
-    esc.m = await arrancar({ datos: esc.m.datos });
+    esc.m = await arrancar({ datos: esc.m.datos, host: '127.0.0.1' });
     esc.prox.apuntar({ host: '127.0.0.1', puerto: esc.m.port });
     const t1 = Date.now();
     esc.cookie = await esc.m.entrar();
@@ -391,23 +393,29 @@ caso('congelada', 'Página congelada (CDP Page.setWebLifecycleState, 30 s)', asy
 
 caso('direccion', 'Cambio de dirección (el servidor pasa a otra dirección)', async () => {
   const ip = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
-  const esc = await preparar();
+  const esc = await preparar({ servidorEnRed: true });
   try {
     await esc.ir();
+    const antes = await esc.pagina.evaluate('location.origin');
     const t0 = Date.now();
     const nueva = await esc.prox.escuchar(ip ? { host: ip, puerto: 0 } : { puerto: 0 }); // el viejo deja de contestar
-    let volvio = false;
-    for (let i = 0; i < 120 && !volvio; i += 1) { // 30 s esperando a que la página encuentre la nueva sola
+    // Decisión 91: la página se pasa sola a otra dirección del mismo Manna (las que publica en system.addresses), donde
+    // pide otra vez el PIN. Se mide cuándo cambia de dirección.
+    let encontradaMs = null;
+    let destino = null;
+    for (let i = 0; i < 120 && encontradaMs == null; i += 1) { // 30 s vigilados
       await sleep(250);
-      volvio = await esc.pagina.evaluate("!document.body.classList.contains('offline') && window.__bn.ev.some((e) => e[0] > " + (t0 + 500) + " && e[1] !== 'error')");
+      const o = await esc.pagina.evaluate('location.origin').catch(() => antes);
+      if (o && o !== antes) { encontradaMs = Date.now() - t0; destino = o; }
     }
-    const med = medir(await esc.bn(), t0, t0);
+    const suyas = esc.espejo.estado().system?.addresses || [];
+    const volvio = destino != null && suyas.includes(destino);
     const aManoMs = await esc.ir(nueva);
     return {
-      medidas: { ...med, volvio: Boolean(volvio), aManoMs },
+      medidas: { volvio, encontradaMs, destino, aManoMs },
       igual: await igual(esc),
-      noLoHace: volvio ? [] : ['la pantalla no busca la dirección nueva: espera la vieja para siempre (30 s vigilados)'],
-      nota: `dirección nueva: ${ip ? 'la de la red' : 'otro puerto'}; abriéndola a mano: ${seg(aManoMs)} s; PIN: no se pudo medir, el intermediario entra al servidor desde este mismo equipo y Manna web no pide PIN al equipo principal`,
+      noLoHace: volvio ? [] : ['la pantalla no busca otra dirección: espera la vieja para siempre (30 s vigilados)'],
+      nota: `${volvio ? `se pasó a ${destino} a los ${seg(encontradaMs)} s` : destino ? `se pasó a ${destino}, que no es de este Manna` : 'no se pasó a otra dirección'}; abriendo la nueva a mano: ${seg(aManoMs)} s; el PIN en la dirección nueva no se mide (el intermediario entra desde este mismo equipo)`,
     };
   } finally { await esc.cerrar(); }
 });
@@ -517,7 +525,7 @@ const filas = resultados.map((f) => {
   const md = f.medidas || {};
   const sin = md.sinConexionMs != null ? `${seg(md.sinConexionMs)} s` : (f.id === 'sinnombre' || f.id === 'mala' ? '—' : 'no lo marca');
   const barra = md.barraMs != null ? `${seg(md.barraMs)} s` : (sin === '—' ? '—' : 'no la muestra');
-  const vuelve = f.id === 'sinnombre' ? `carga ${seg(md.cargaMs)} s` : f.id === 'mala' ? `carga ${seg(md.cargaMalaMs)} s` : md.vuelveMs != null ? `${seg(md.vuelveMs)} s` : md.volvio === false ? 'no lo hace' : (md.sinConexionMs == null ? 'nunca se fue' : '—');
+  const vuelve = f.id === 'direccion' ? (md.volvio ? `otra dirección ${seg(md.encontradaMs)} s` : 'no lo hace') : f.id === 'sinnombre' ? `carga ${seg(md.cargaMs)} s` : f.id === 'mala' ? `carga ${seg(md.cargaMalaMs)} s` : md.vuelveMs != null ? `${seg(md.vuelveMs)} s` : md.volvio === false ? 'no lo hace' : (md.sinConexionMs == null ? 'nunca se fue' : '—');
   return [f.caso, sin, barra, vuelve, f.igual?.igual ? 'sí' : `no (${(f.igual?.difieren || []).join(', ')})`, f.nota || ''];
 });
 const imprimirTabla = (cabecera, filasTabla, topes) => {
