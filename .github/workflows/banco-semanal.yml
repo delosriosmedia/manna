@@ -1,0 +1,38 @@
+# La tanda larga del banco de red contra Manna rust (decisión del dueño, 2026-12-05): una vez por semana, las 2 horas
+# completas en un Windows de GitHub, sin ocupar los equipos del dueño. GitHub solo corre los flujos con horario desde
+# main, y el programa vive en la rama app: este flujo la saca. Si una meta no se cumple, sale en rojo y GitHub lo avisa
+# por correo a quien puso el horario. No toca Manna web.
+name: Banco de red semanal de Manna rust
+on:
+  schedule:
+    - cron: '0 8 * * 1' # lunes, 3:00 de la mañana en Colombia
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tanda-larga:
+    runs-on: windows-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: app
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo build -p manna-servidor
+        working-directory: rust
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/banco-red-larga.mjs --juez
+        env:
+          MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: banco-red-larga
+          path: data/banco-red/
+          retention-days: 30
+          if-no-files-found: ignore
