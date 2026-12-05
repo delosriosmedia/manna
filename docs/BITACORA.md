@@ -17,6 +17,13 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-05 · Claude Code · Claude Opus 5.5 (fase E2)
+
+Rama: `app` (nueva, de `plan-rust`; en GitHub) · Commits: de `85f5bf8` a este
+
+- Hecho: E2 entera salvo las presentaciones reales. El arnés y el flujo de GitHub los hizo Opus; C1 y C2, Gemini 4 Neon (high y medium) por `agy`, y pasaron a la primera; el banco de red y el de fidelidad, Sonnet. Todo corrió también en el PC de Leidy (en `%TEMP%\claude\e2`, borrado al terminar). Detalle en la fase E2 y la sección 8 de `docs/plan-escritorio-rust.md`.
+- Para el siguiente: Manna rust se hace en la rama `app`; `plan-rust` queda atrás. En Manna web, una orden enviada justo en un corte queda dos veces: el contrato de E4 debe cubrirlo. El arnés no deja fijar el puerto (lo pidió el banco de red para repetir el cambio de IP con nombre). Faltan las 9 presentaciones reales del dueño.
+
 ## 2026-12-05 · Claude Code · Claude Opus 5.5 (cierre de la prueba E1)
 
 Ramas: `prueba/app-nativa` (en GitHub, hasta `a9c17aa`), `video-sync` (`d45989e`, sin subir; copiado en `prueba/app-nativa` como `cd5c78b`) y `plan-rust` (sin subir) · Commits de `plan-rust`: los de las decisiones 86, 87, 88 y 90

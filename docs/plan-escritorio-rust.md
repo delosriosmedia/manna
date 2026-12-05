@@ -50,7 +50,7 @@ No se vuelven a preguntar. Las abiertas están en la sección 14.
 | Versión de cada sitio de la nube (2026-12-02) | `pruebas` 1.73.2 · `admin` 1.73.2 · `central` 1.73.1 · **`nv` 1.71.1** |
 | `server/` de Manna web | 82 archivos, 14.985 líneas, 798.942 bytes |
 | Órdenes | 99 distintas. Quedan fuera de esta versión 14: las 9 del superadministrador, las 3 de la nube y las 2 de la conexión por internet. `order.dismissConflict` sí entra, aunque nació con la sincronización (`server/modules/order/index.js:427`): cierra avisos que ya pueden estar en los datos de una iglesia |
-| Rutas | 62 (`app.route(` en `server/`). De ellas, 25 son solo de la nube: las de `/api/nube/`, las dos de Drive y `POST /api/session/alta` (`server/modules/users/index.js:20`). Entran 37 |
+| Rutas | 62 (`app.route(` en `server/`). De ellas, 25 son solo de la nube: las de `/api/nube/`, las dos de Drive y `POST /api/session/alta` (`server/modules/users/index.js:20`). Entran 37. **Corregido en E2:** son 68 con las 4 del núcleo (`router.route`) y 2 más de un bucle; entran 39 y quedan 29 «después» (`test/contrato/inventario.json`) |
 | Lo que no se pasa a Rust en esta versión | La automatización de PowerPoint (unas 466 de las 626 líneas de `server/modules/slides/powerpoint.js`), la nube (`cloud`, `church`, `super`, `sync`, `r2` y Drive) y el túnel (`internet`) |
 | Lo que sí pasa de `powerpoint.js` | Qué es una presentación, los tamaños y la cola de conversión, que también usa DeckCraft (`server/modules/slides/powerpoint.js:30-44` y `:482-626`) |
 | Tipos de contenido registrados con `app.kind` | 16: 13 con nombre fijo en 8 módulos y 3 registrados en un bucle (`server/modules/media/library.js:305-306`) |
@@ -313,6 +313,17 @@ Lo que ya está bien y se conserva: el estado completo al reconectar, el QR con 
 | Red mala | 300 ms de demora y 1 % de pérdida | Nada se desordena; «Siguiente» llega | Corta |
 | Culto largo | 2 horas con fallos al azar cada pocos minutos | Ninguna pantalla queda distinta del servidor y la memoria no crece | Larga |
 
+**Medido en E2 contra Manna web 1.73.2** (`node scripts/banco-red.mjs`, 2026-12-05; el PC de Leidy dio lo mismo que el Mac, en 215 s):
+
+- **Wifi dormido:** avisa a los 29,6 s, por su vigilante de 25 s sin oír nada; la meta es 12 s. Al volver, queda igual al servidor.
+- **Orden en pleno corte:** si se pierde la respuesta, Chrome reenvía la petición solo y **la orden queda dos veces**, sin ningún aviso. Es lo que arregla la clave de cada orden (E4).
+- **Orden con la red dormida:** a los 25 s avisa «Puede que se haya hecho»; la orden no llega.
+- **Servidor reabierto:** las pantallas vuelven a los 0,1 s de contestar el servidor, y lo que estaba al aire sigue.
+- **Página congelada:** no marca «sin confirmar»; al despertar queda igual.
+- **Cambio de dirección:** no busca la nueva, sigue con la vieja.
+- **Red mala:** nada se desordena; cada orden tarda unos 0,6 s, pero la página tarda de 13 a 25 s en cargar.
+- **Sin medir:** el PIN tras cambiar de dirección (el intermediario entra desde el mismo equipo), un celular real y el apagado ordenado.
+
 **En equipos de verdad**, antes de cada versión que vaya a una iglesia, con el PC de Leidy y celulares reales: apagar el wifi del celular 30 s, bloquear la pantalla 2 minutos, reiniciar el enrutador con un himno al aire, y pasar el equipo de cable a wifi.
 
 ## 9. El equipo mínimo, vara de medir
@@ -352,7 +363,7 @@ Se guardan en un archivo y se miden antes de cada versión que vaya a una iglesi
 | Procesador en reposo | Un minuto sin nada al aire | Sin medir | 2 % o menos |
 | Buscar en la Biblia | Tiempo de respuesta, percentil 95 | Sin medir | 30 ms o menos |
 | Con tres pestañas del navegador abiertas | Las metas de «Siguiente» y de video | Cada pestaña viva suma de 300 a 700 MB. Con WhatsApp vinculándose, WebView2 llegó a 1,2 GB y quedaba 1 GB libre | Se siguen cumpliendo, con las que no están delante dormidas (condición 1) |
-| Volver de un corte de red | Banco de red | Sin medir. Manna web tarda hasta 25 s en notarlo | 3 s o menos |
+| Volver de un corte de red | Banco de red | Manna web, con el wifi dormido: 29,6 s en notarlo y vuelve al momento (PC de Leidy; en Mac, 29,5 s) | 3 s o menos |
 | Tamaño del instalador | Archivo | La app de prueba, sin servidor: 3,4 MB, y 3,2 MB instalada. El instalador de Manna web baja Node.js (36 MB, `server/core/tools.js:138`) y el programa | 25 MB o menos |
 
 Lo que sigue sin medir se mide con Manna rust en el PC de Leidy, al cerrar la fase que lo construye: «Siguiente» y la Biblia en E3, la red en E4 y el procesador con un himno en E5.
@@ -558,7 +569,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
 
 - **Al empezar:** se le recuerdan al dueño las presentaciones reales de las mediciones (decisión 84).
 - **Qué se hace:**
-  - **El inventario entero** de órdenes y rutas: las 85 órdenes y las 37 rutas que entran, y las que quedan «después».
+  - **El inventario entero** de órdenes y rutas: las 85 órdenes y las 39 rutas que entran, y las que quedan «después».
   - **El arnés único,** que arranca Manna web desde la etiqueta `v1.73.2` o Manna rust, en un puerto libre, y les habla por su dirección. Las pruebas en Chrome, que hoy arrancan Node (`scripts/probar-chrome.mjs:251`), pasan a usarlo.
   - **El contrato C1,** la API y los eventos: pruebas por HTTP que no importan nada del servidor. Aquí, las de los módulos de E3. Las de los demás se escriben al empezar su fase, antes que su código. Los mensajes de error en español son parte del contrato, porque la interfaz los muestra tal cual (`.claude/rules/servidor.md:10`).
   - **Lo que Manna rust añade al contrato** (la clave de cada orden, la revisión de cada espacio, la clave del arranque) va en una lista de diferencias declaradas: C1 compara lo común, y lo nuevo se prueba solo contra Manna rust.
@@ -574,6 +585,14 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - Cambiar a propósito una respuesta hace fallar la prueba. Se ve fallar.
   - El banco de red dice cuánto tarda Manna web en cada caso de la sección 8.
   - El banco de fidelidad tiene guardado, por diapositiva, lo que da Manna web con las presentaciones inventadas y con las reales que entregue el dueño.
+- **Cerrada el 2026-12-05, salvo las presentaciones reales.** En la rama `app`:
+  - **El arnés** (`test/contrato/arnes.mjs`) arranca Manna web desde `v1.73.2`, o Manna rust con `MANNA_CONTRATO`, y lo apaga como el botón «Apagar». `npm run contrato` corre todo, también en GitHub (`.github/workflows/contrato.yml`, Windows y Mac) y en el PC de Leidy: 42 pruebas en 84 s.
+  - **C1:** 36 pruebas de los módulos de E3, el inventario (99 órdenes y 68 rutas, cada una con su fase), las diferencias declaradas (`test/contrato/diferencias.md`) y una prueba que falla si una orden o ruta de E3 no tiene prueba. Las que piden pantalla o el sistema van en `SIN_PROBAR`, con su motivo.
+  - **C2:** la forma de cada archivo, la huella de la lista de usuarios, la ida y vuelta y los datos de la 1.73.2. Lo que el plan pide solo a Manna rust (respaldo y campos desconocidos) espera saltado.
+  - **Se vio fallar:** con una copia de Manna web cambiada a propósito, un mensaje de error distinto tumba dos pruebas de C1 y otro orden de campos tumba la huella de C2.
+  - **El banco de red:** sección 8.
+  - **El banco de fidelidad** (`scripts/banco-fidelidad.mjs`, `--comparar`): 6 presentaciones inventadas, 16 diapositivas, con DeckCraft 0.10.0. Dos corridas dan lo mismo, y las imágenes de Windows (PC de Leidy) son idénticas, byte por byte, a las del Mac.
+  - **Falta:** las 9 presentaciones reales (`MANNA_PRESENTACIONES_REALES`; no están en el Mac ni en AngelSSD). El banco de fidelidad usa todavía `readZip` y `writeZip` de `server/modules/slides/pptx.js`: hay que darle los suyos antes de quitar `server/`.
 - **Siguiente paso:** E3.
 
 ### E3 · El primer culto en Manna rust: la Biblia, desde un celular
