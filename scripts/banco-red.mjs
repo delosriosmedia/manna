@@ -176,13 +176,13 @@ async function preparar({ host } = {}) {
   await esc.espejo.listo();
 
   // Abre /control por el intermediario y espera a que la página esté conectada. Devuelve lo que tardó, en ms.
-  esc.ir = async (url = prox.url, c = esc.pagina) => {
+  esc.ir = async (url = prox.url, c = esc.pagina, maxMs = 25_000) => {
     paso(`abriendo ${url}/control`);
     const t = Date.now();
     await c.send('Page.navigate', { url: `${url}/control` });
     for (;;) {
       await sleep(100);
-      if (Date.now() - t > 25_000) throw new Error(`la página no se conectó en 25 s (${url})`);
+      if (Date.now() - t > maxMs) throw new Error(`la página no se conectó en ${maxMs / 1000} s (${url})`);
       const ok = await c.evaluate(`Boolean(window.__bn && window.__bn.t0 >= ${t} && window.__bn.ev.some((e) => e[1] === 'state') && document.body && !document.body.classList.contains('offline'))`);
       if (ok) break;
     }
@@ -456,7 +456,8 @@ caso('mala', 'Red mala (300 ms de demora y 1 % de trozos con retransmisión de 1
     const limpia = await tanda(esc.pagina);
     esc.prox.demorar(300);
     esc.prox.perder(1, 1000);
-    const cargaMalaMs = await esc.ir();
+    // Con la red mala tarda unos 24 s en cargar (en el Mac de desarrollo); el Mac de GitHub pasaba de 25 s.
+    const cargaMalaMs = await esc.ir(esc.prox.url, esc.pagina, 90_000);
     const t0 = Date.now();
     const mala = await tanda(esc.pagina);
     const orden = esc.espejo.estado().order.items.map((i) => i.data.ref.book);
