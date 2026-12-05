@@ -236,6 +236,7 @@ mod pruebas {
             sleep(Duration::from_millis(50)).await;
         }
         assert!(!sigue(), "la conexión que no avanza sigue contando como conectada");
-        std::fs::remove_dir_all(dir).unwrap();
+        // En Windows el almacén puede seguir escribiendo un instante: la carpeta temporal se borra si se puede.
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
