@@ -368,7 +368,12 @@ Se guardan en un archivo y se miden antes de cada versión que vaya a una iglesi
 - **Memoria del servidor:** de 38 a 41 MB. Meta, 80 MB: **se cumple**.
 - **«Siguiente» en el servidor:** de 3 a 4 ms en el percentil 95. La meta (50 ms) va del toque a la proyección pintada: falta la parte de las ventanas.
 - **Buscar en la Biblia** (medido el 2026-12-05 con lo de E4, sin ventanas, en la RVR1960): percentil 95 de 4,3 ms en 100 búsquedas (mediana 2,8 ms). Meta, 30 ms: **se cumple**. La memoria del servidor con dos biblias cargadas, 42 MB; el arranque, 2,1 s la primera vez desde una carpeta nueva.
-- **Sin medir:** la ventana visible tras el clic, la memoria con control y proyección abiertos (con la app de Tauri) y «Siguiente» desde un celular.
+- **Con la app de Tauri en el PC de Leidy** (2026-12-05, en su sesión, en ventana y sin segunda pantalla, con permiso del dueño):
+  - **Ventana visible:** 0,33 s la primera vez, y 0,28 y 0,36 s después. Meta, 1 s: **se cumple**.
+  - **Control usable** (la página conectada): 4,6 s la primera vez, 3,7 s y 2,8 s después. Meta, 2 s: **no se cumple**; lo decide el dueño (decisión 90, condición 2).
+  - **Memoria con el control abierto:** 220 MB privados (36 de la app con el servidor dentro y 184 de sus seis procesos de WebView2); 355 MB de conjunto de trabajo. Meta con control y proyección, 600 MB; la proyección no se midió porque no había segunda pantalla.
+  - **«Siguiente» desde un celular por wifi** (el iPhone del dueño, por cable con `safaridriver`): de la orden a ver el cambio en el propio celular, mediana 23 ms y percentil 95 de 25 ms en 20 toques. Meta, 150 ms: **se cumple**. Del toque a la proyección pintada no se pudo medir sin segunda pantalla.
+- **Sin medir:** la proyección en la segunda pantalla, la escala de Windows y la memoria con la proyección abierta.
 
 Lo que sigue sin medir se mide con Manna rust en el PC de Leidy, al cerrar la fase que lo construye: lo que quedó de E3 (arriba), la red en E4 y el procesador con un himno en E5.
 
@@ -629,9 +634,9 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - **En el PC de Leidy, sin ventanas:** las medidas de la sección 9; apagar sin la clave del arranque responde 403; y Manna web 1.73.2 vuelve a abrir los datos que escribió Manna rust, con el orden y el texto nuevos.
   - **Sin probar:** la ventana de Tauri con pantallas de verdad (la segunda pantalla y la escala de Windows) y un celular de verdad que entra con su PIN por wifi y proyecta un orden. Las metas de la ventana y la memoria con control y proyección abiertos, sin medir (sección 9).
   - **Falta:**
-    - **Con el PC de Leidy, cuando vuelva a estar disponible:** la ventana con la segunda pantalla y la escala de Windows; las metas que faltan de la sección 9; y el celular de verdad.
+    - **Con el PC de Leidy:** la ventana con la segunda pantalla y la escala de Windows. El celular de verdad y las metas que se podían medir sin segunda pantalla quedaron el 2026-12-05 (sección 9).
     - **Elegir la pantalla de proyección con tres o más** (Nueva Vida tiene tres): la app ya usa `projection.display.screen`, pero nada la elige todavía.
-    - **Reiniciar en Windows:** `relanzar()` de `rust/servidor/src/lib.rs` abre la copia nueva dentro del «job» de la app, que Windows cierra entero cuando la app termina. La copia nueva tiene que salir de él; falta hacerlo y probarlo en Windows.
+    - **Reiniciar en Windows:** confirmado en el PC de Leidy (tras «Reiniciar» no quedaba ningún `manna-app.exe`) y **resuelto el 2026-12-05**: el job deja salir a quien lo pide y la copia nueva sale (`CREATE_BREAKAWAY_FROM_JOB`). Probado allí: vuelve a contestar a los 2,5 s y los controles se reconectan solos.
     - **`rust/servidor/src/ventana.rs` repite el arranque** de `arrancar()` de `lib.rs`: hay que unirlos.
     - **Leer el texto de una imagen** (`POST /api/bible/ocr`) contesta 501: faltan Vision en Mac y `Windows.Media.Ocr` en Windows, que estaba en la lista de Windows de E3.
     - **Las direcciones y `manna.local`** (corregido el 2026-12-05): `rust/borde` las sabe y sabe anunciar el nombre, pero el servidor no las publicaba ni anunciaba nada, así que «Dispositivos» quedaba sin direcciones ni QR. **Resuelto en E4, parte 4.**
