@@ -8,3 +8,13 @@ license.workspace = true
 [dependencies]
 axum.workspace = true
 tokio.workspace = true
+# Versiones exactas. Van aquí y no en el espacio de trabajo porque este encargo solo toca `rust/borde/`.
+hyper-util = { version = "=0.1.21", features = ["tokio", "server-auto", "service"] }
+tokio-util = { version = "=0.7.18", features = ["io"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "=0.14.11", default-features = false, features = ["ring", "pem"] }
+x509-parser = "=0.18.1"
+time = "=0.3.55"
+if-addrs = "=0.15.0"
+socket2 = { version = "=0.6.5", features = ["all"] }
