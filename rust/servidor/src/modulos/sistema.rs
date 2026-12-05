@@ -4,6 +4,7 @@
 use crate::{
     funciones::FUNCIONES,
     http::{json, Ctx, Cuerpo, HttpError},
+    red::{self, Revisor},
     verdadero, App, Fin, VERSION,
 };
 use axum::{
@@ -14,7 +15,7 @@ use axum::{
     Router,
 };
 use serde_json::{json as valor, Value};
-use std::{fs, path::Path};
+use std::{fs, path::Path, sync::Arc};
 
 pub fn registrar(app: &App) -> Router<App> {
     app.estado.registrar("system", valor!({
@@ -22,6 +23,13 @@ pub fn registrar(app: &App) -> Router<App> {
         "portBusy": false, "secure": false, "securePort": null, "hostname": null, "nameUrl": null, "blocked": null, "update": null,
         "content": contenido(app),
     }));
+    app.dar_servicio(Arc::new(Revisor::default()));
+    app.accion("system.recheck", None, |app, _, _| async move {
+        if !app.esta_bloqueado() {
+            return Ok(Value::Null);
+        }
+        Ok(red::revisar(&app).await)
+    });
     app.accion("system.shutdown", Some("system.admin"), |app, ctx, _| async move {
         desde_la_ventana(&ctx, "apagar")?;
         app.terminar(Fin::Apagar);

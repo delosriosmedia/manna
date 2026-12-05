@@ -20,6 +20,8 @@ use tokio_stream::StreamExt;
 const ALGO_FALLO: &str = "Algo falló en Manna. Inténtalo de nuevo; si sigue pasando, reinicia Manna desde Ajustes.";
 const MUY_GRANDE: &str = "El archivo o la petición es demasiado grande.";
 pub const ENTRAR: &str = "Escribe el PIN de Manna para entrar.";
+pub const BLOQUEADO: &str = "Este Manna no funciona mientras haya otro en la red: usa ese, o apágalo y pulsa «Volver a comprobar».";
+const ABIERTO_BLOQUEADO: [&str; 3] = ["/api/session", "/api/events/sound", "/api/action"];
 const LIMITE_JSON: usize = 1024 * 1024;
 const TOPE_DESCARTE: usize = 64 * 1024 * 1024;
 // Un túnel o un proxy abierto en este mismo equipo entrega desde 127.0.0.1 lo que llega de fuera, y lo marca así.
@@ -120,6 +122,9 @@ pub async fn contexto(State(app): State<App>, mut req: Request, next: Next) -> R
     let ajena = h.get(header::ORIGIN).is_some_and(|o| o == "null") || h.get("sec-fetch-site").is_some_and(|s| s == "cross-site" || s == "same-site");
     if !lee && ajena {
         return HttpError::new(403, "Esa orden no viene de Manna.").into_response();
+    }
+    if !lee && !ABIERTO_BLOQUEADO.contains(&req.uri().path()) && app.esta_bloqueado() {
+        return HttpError::new(409, BLOQUEADO).into_response();
     }
     let remota = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
     let ctx = Ctx::de(&app, req.headers(), remota);
