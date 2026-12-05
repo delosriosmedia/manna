@@ -850,6 +850,7 @@ No son fases de este plan. Se retoman cuando el dueño lo decida.
 - **R2** (el himnario y las biblias de la nube) y **las copias en Drive.**
 - **El superadministrador.**
 - **La app nativa de los celulares.**
+- **La escucha en vivo** (decisión 92): Manna rust escucha el sermón y proyecta las citas bíblicas que dice el predicador, con un modelo local de voz a texto (Parakeet TDT 0.6B v3). Entra como módulo nuevo, sin tocar los que haya. Plan en `docs/escucha-en-vivo.md`.
 - **La firma del sistema,** en Windows y en Mac (decisión 85).
 - **Congelar la nube** y subir `central` y `nv` a la 1.73.2. Solo queda lo que pida Q4.
 
