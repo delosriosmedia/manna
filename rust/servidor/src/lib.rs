@@ -6,6 +6,8 @@
 //! registra su espacio (`app.estado.registrar`, o `registrar_personal` si cada sesión ve otro), sus órdenes
 //! (`app.accion("modulo.verbo", Some("modulo.permiso"), |app, ctx, datos| async move { … })`), sus archivos
 //! (`app.almacen`), sus carpetas (`app.montar`) y devuelve sus rutas de lectura y subida (axum, con `Ctx`).
+//! Un tipo de contenido proyectable se registra con `app.tipo("nombre", Arc::new(MiTipo))` (ver `modulos/tipos.rs`);
+//! lo que otro módulo usa de él, con `app.dar_servicio(Arc::new(…))` y `app.servicio::<T>()` (`app.services`).
 pub mod almacen;
 pub mod estado;
 mod estatico;
@@ -27,9 +29,11 @@ use axum::{
 };
 use estado::Estado;
 use http::{json, Ctx, Cuerpo, HttpError};
+use modulos::tipos::Tipo;
 use serde_json::{json as valor, Value};
 use sesiones::Sesiones;
 use std::{
+    any::{Any, TypeId},
     collections::HashMap,
     fs,
     future::Future,
@@ -53,6 +57,7 @@ const MODULOS: [fn(&App) -> Router<App>; 2] = [modulos::sistema::registrar, modu
 type Respuesta = Pin<Box<dyn Future<Output = Result<Value, HttpError>> + Send>>;
 type Manejador = Arc<dyn Fn(App, Ctx, Value) -> Respuesta + Send + Sync>;
 type Carpeta = Arc<dyn Fn() -> PathBuf + Send + Sync>;
+type Cierre = Box<dyn Fn(&App) + Send>;
 
 #[derive(Clone)]
 struct Accion {
@@ -102,6 +107,9 @@ pub struct Nucleo {
     acciones: Mutex<HashMap<String, Accion>>,
     montajes: Mutex<Vec<(String, Carpeta)>>,
     almacenes: Mutex<Vec<Arc<Almacen>>>,
+    tipos: Mutex<HashMap<String, Arc<dyn Tipo>>>,
+    servicios: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
+    cierres: Mutex<Vec<Cierre>>,
     fin: watch::Sender<Option<Fin>>,
 }
 
@@ -142,6 +150,9 @@ impl App {
             acciones: Mutex::default(),
             montajes: Mutex::default(),
             almacenes: Mutex::default(),
+            tipos: Mutex::default(),
+            servicios: Mutex::default(),
+            cierres: Mutex::default(),
             fin: watch::Sender::new(None),
         }));
         app.montar("/media/", move || subidas.clone());
@@ -177,6 +188,29 @@ impl App {
         a
     }
 
+    /// `app.kind(nombre, def)`: un tipo de contenido proyectable.
+    pub fn tipo(&self, nombre: &str, tipo: Arc<dyn Tipo>) {
+        bloquear(&self.tipos).insert(nombre.into(), tipo);
+    }
+
+    pub fn tipo_de(&self, nombre: &str) -> Option<Arc<dyn Tipo>> {
+        bloquear(&self.tipos).get(nombre).cloned()
+    }
+
+    /// Lo que un módulo ofrece a los demás (`app.services`), uno por tipo.
+    pub fn dar_servicio<T: Any + Send + Sync>(&self, servicio: Arc<T>) {
+        bloquear(&self.servicios).insert(TypeId::of::<T>(), servicio);
+    }
+
+    pub fn servicio<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        bloquear(&self.servicios).get(&TypeId::of::<T>()).cloned()?.downcast().ok()
+    }
+
+    /// `app.onClose`: lo que un módulo hace al apagar, antes de guardar lo pendiente.
+    pub fn al_cerrar(&self, f: impl Fn(&App) + Send + 'static) {
+        bloquear(&self.cierres).push(Box::new(f));
+    }
+
     /// Cambia la carpeta de contenido y avisa a quien la sigue.
     pub fn poner_contenido(&self, dir: PathBuf) -> io::Result<()> {
         let nuevo = Contenido { biblias: dir.join("Biblias"), medios: dir.join("Medios"), himnario: dir.join("Himnario"), dir };
@@ -196,6 +230,9 @@ impl App {
     }
 
     fn vaciar(&self) {
+        for f in bloquear(&self.cierres).iter() {
+            f(self);
+        }
         self.ajustes.vaciar();
         self.sesiones.vaciar();
         for a in bloquear(&self.almacenes).iter() {
@@ -355,7 +392,7 @@ fn relanzar(app: &App) {
     }
 }
 
-fn activa(variable: &str) -> bool {
+pub(crate) fn activa(variable: &str) -> bool {
     std::env::var_os(variable).is_some_and(|v| !v.is_empty())
 }
 
@@ -420,6 +457,11 @@ pub fn verdadero(v: &Value) -> bool {
         Value::String(s) => !s.is_empty(),
         _ => true,
     }
+}
+
+/// Un número entero (`Number.isInteger`), o `None`.
+pub fn entero_js(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 9e15).map(|f| f as i64))
 }
 
 /// Los primeros `max` caracteres, contados en UTF-16 como `slice` de JavaScript.

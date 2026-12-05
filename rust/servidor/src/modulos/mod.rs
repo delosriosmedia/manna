@@ -1,4 +1,6 @@
-//! Los módulos (`server/modules/` de Manna web). La proyección, el orden, las capas, la Biblia, los textos y el tiempo
-//! llegan en la segunda tanda de E3.
+//! Los módulos (`server/modules/` de Manna web), con lo que comparten: los tipos de contenido (`tipos.rs`) y reconocer
+//! una imagen (`imagenes.rs`).
+pub mod imagenes;
 pub mod sistema;
+pub mod tipos;
 pub mod usuarios;
