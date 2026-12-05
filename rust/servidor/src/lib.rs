@@ -16,6 +16,7 @@ pub mod sesiones;
 pub mod tareas;
 pub mod tiempo_real;
 pub mod usuarios;
+pub mod ventana;
 
 use almacen::Almacen;
 use axum::{
