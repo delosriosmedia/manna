@@ -1,7 +1,6 @@
-// Banco de red, tanda corta (fase E2 de docs/plan-escritorio-rust.md, sección 8, «Cómo se prueba, cortando la red a
-// propósito»). Mide cuánto tarda Manna web 1.73.2 en cada caso de red, para comparar después con Manna rust. No es
-// pasa/no pasa: mide y anota. Lo que Manna web no tiene se anota «no lo hace»; lo que aquí no se puede reproducir, «no se
-// pudo» con su motivo.
+// Banco de red, tanda corta (fases E2 y E4 de docs/plan-escritorio-rust.md, sección 8, «Cómo se prueba, cortando la
+// red a propósito»). Corre contra Manna web (v1.73.2) o contra Manna rust (si existe MANNA_CONTRATO) y evalúa las metas
+// de la sección 8; con --juez falla (código 1) si alguna meta exigida no cumple o no se pudo correr.
 //
 // Cada caso levanta su Manna (test/contrato/arnes.mjs) con datos temporales, le pone delante un intermediario TCP
 // (scripts/lib/intermediario.mjs) y abre /control, a través de él, en un Chrome sin ventana. Las pantallas hablan con el
@@ -11,18 +10,23 @@
 //   vuelve        desde que la red vuelve hasta que la página quita `offline`
 //   igual         si order, projection y live de la página son los del servidor
 //
-// Uso: node scripts/banco-red.mjs [filtros]   (separados por comas: solo los casos cuyo id los lleve: dormido, reabierto,
-// orden, congelada, direccion, sinnombre, mala). Guarda el resultado en data/banco-red/ (fuera de git).
+// Uso: node scripts/banco-red.mjs [filtros] [--juez]
+//   filtros: separados por comas, solo los casos cuyo id los lleve (dormido, reabierto, orden, congelada, direccion,
+//   sinnombre, mala). Con MANNA_CONTRATO=<ejecutable> corre contra Manna rust. Guarda el resultado en data/banco-red/.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startChrome, deadline, sleep } from './lib/chrome.mjs';
 import { intermediario } from './lib/intermediario.mjs';
-import { arrancar, ETIQUETA } from '../test/contrato/arnes.mjs';
+import { arrancar, ETIQUETA, BAJO_PRUEBA } from '../test/contrato/arnes.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const filtro = (process.argv[2] || '').split(',');
+const MANNA = BAJO_PRUEBA === 'rust' ? `rust (${path.basename(process.env.MANNA_CONTRATO)})` : `web ${ETIQUETA}`;
+const args = process.argv.slice(2);
+const banderas = new Set(args.filter((a) => a.startsWith('--')));
+const juez = banderas.has('--juez');
+const filtro = (args.find((a) => !a.startsWith('--')) || '').split(',');
 const inicio = Date.now();
 let donde = 'arrancando';
 deadline(Number(process.env.BANCO_MAX_MIN) || 8, 'banco-red', () => donde);
@@ -34,6 +38,82 @@ const JUAN = { kind: 'verses', data: { versionId: 'version-de-prueba', ref: { bo
 const SALMO_LARGO = { kind: 'verses', data: { versionId: 'reina-valera-1909', ref: { book: 19, chapter: 23, verseStart: 1, verseEnd: 6 } } };
 const ESPACIOS = ['order', 'projection', 'live'];
 const seg = (ms) => (ms == null ? null : Math.round(ms / 100) / 10);
+const fallos = (...motivos) => motivos.filter(Boolean).join('; ') || null;
+const fallaIgual = (eq) => (!eq?.igual && `difieren ${(eq?.difieren || []).join(', ') || 'estado'}`);
+
+// Metas de la tabla de la sección 8 (docs/plan-escritorio-rust.md). `exigida` se enciende conforme se cierra cada parte
+// de E4; con --juez, solo las exigidas hacen fallar. `orden-dormida` no entra en la tabla: se mide sin meta.
+const METAS = [
+  {
+    id: 'dormido',
+    parte: 1,
+    exigida: false,
+    meta: 'sin conexión ≤ 12 s, vuelve ≤ 3 s e igual',
+    falla: ({ medidas: md = {}, igual: eq }) => fallos(
+      md.sinConexionMs == null ? 'no marcó sin conexión' : md.sinConexionMs > 12_000 && `sin conexión en ${seg(md.sinConexionMs)} s (> 12 s)`,
+      md.vuelveMs == null ? 'no volvió' : md.vuelveMs > 3000 && `volvió en ${seg(md.vuelveMs)} s (> 3 s)`,
+      fallaIgual(eq),
+    ),
+  },
+  {
+    id: 'reabierto',
+    parte: 0,
+    exigida: true,
+    meta: 'vuelve sola y queda igual al servidor',
+    falla: ({ medidas: md = {}, igual: eq }) => fallos(
+      !md.volvio && 'la pantalla no volvió',
+      fallaIgual(eq),
+    ),
+  },
+  {
+    id: 'orden-respuesta',
+    parte: 3,
+    exigida: false,
+    meta: 'queda una vez y dice si se hizo',
+    falla: ({ medidas: md = {} }) => (md.vecesEnElServidor === 1 ? null : `quedó ${md.vecesEnElServidor ?? 'sin medir'} vez/veces en el servidor`),
+  },
+  {
+    id: 'congelada',
+    parte: 2,
+    exigida: false,
+    meta: 'marca «sin confirmar» y vuelve ≤ 2 s',
+    falla: ({ medidas: md = {} }) => fallos(
+      md.sinConexionMs == null && 'no marcó «sin confirmar»',
+      md.sinConexionMs != null && (md.vuelveMs == null ? 'no volvió' : md.vuelveMs > 2000 && `volvió en ${seg(md.vuelveMs)} s (> 2 s)`),
+    ),
+  },
+  {
+    id: 'direccion',
+    parte: 8,
+    exigida: false,
+    meta: 'encuentra la dirección nueva ≤ 15 s',
+    falla: ({ medidas: md = {} }) => fallos(
+      md.volvio !== true && 'no encontró la dirección nueva',
+      md.volvio === true && (md.vuelveMs == null ? 'sin tiempo de vuelta' : md.vuelveMs > 15_000 && `volvió en ${seg(md.vuelveMs)} s (> 15 s)`),
+    ),
+  },
+  {
+    id: 'sinnombre',
+    parte: 0,
+    exigida: true,
+    meta: 'entra por dirección numérica y maneja el culto',
+    falla: ({ medidas: md = {}, igual: eq }) => fallos(
+      md.cargaMs == null && 'no cargó por la dirección numérica',
+      fallaIgual(eq),
+    ),
+  },
+  {
+    id: 'mala',
+    parte: 0,
+    exigida: true,
+    meta: 'nada se desordena y «Siguiente» llega',
+    falla: ({ medidas: md = {}, igual: eq }) => fallos(
+      !md.siguienteLlego && '«Siguiente» no llegó',
+      !md.ordenado && 'el orden de los 16 elementos se desordenó',
+      fallaIgual(eq),
+    ),
+  },
+];
 
 // Lo que cada página guarda de sí misma: cuándo oyó al servidor y cuándo cambió su estado de conexión. Se instala antes de
 // que corra nada de la página, y mira lo mismo que ve una persona: la clase `offline` y la barra de aviso.
@@ -393,7 +473,7 @@ caso('mala', 'Red mala (300 ms de demora y 1 % de trozos con retransmisión de 1
     const eq = await igual(esc);
     const ordenado = JSON.stringify(orden) === JSON.stringify(esperado);
     return {
-      medidas: { cargaLimpiaMs, cargaMalaMs, ordenMedianaLimpiaMs: mediana(limpia), ordenMedianaMalaMs: mediana(mala), ordenMaximaMalaMs: Math.max(...mala), siguienteMs: pasos, siguienteLlego: alAire === 'Salmos 23:4', parpadeosSinConexion: parpadeos },
+      medidas: { cargaLimpiaMs, cargaMalaMs, ordenMedianaLimpiaMs: mediana(limpia), ordenMedianaMalaMs: mediana(mala), ordenMaximaMalaMs: Math.max(...mala), siguienteMs: pasos, siguienteLlego: alAire === 'Salmos 23:4', ordenado, parpadeosSinConexion: parpadeos },
       igual: eq,
       nota: `carga ${seg(cargaLimpiaMs)} s limpia y ${seg(cargaMalaMs)} s mala; orden añadida: mediana ${mediana(limpia)} ms limpia y ${mediana(mala)} ms mala (máx. ${Math.max(...mala)}); orden de los 16 elementos ${ordenado ? 'correcto' : 'DESORDENADO'}; «Siguiente» x3: ${pasos.join('/')} ms, al aire ${alAire} (esperado Salmos 23:4); marcó «sin conexión» ${parpadeos} vez/veces`,
     };
@@ -406,9 +486,10 @@ const fecha = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const salida = path.join(ROOT, 'data', 'banco-red', `banco-red-${fecha}.json`);
 const guardar = (extra = {}) => {
   fs.mkdirSync(path.dirname(salida), { recursive: true });
-  fs.writeFileSync(salida, `${JSON.stringify({ fecha: new Date().toISOString(), manna: `web ${ETIQUETA}`, node: process.version, so: `${os.type()} ${os.release()} ${os.arch()}`, chrome: chrome?.version, duracionS: Math.round((Date.now() - inicio) / 1000), tanda: 'corta', casos: resultados, ...extra }, null, 2)}\n`);
+  fs.writeFileSync(salida, `${JSON.stringify({ fecha: new Date().toISOString(), manna: MANNA, node: process.version, so: `${os.type()} ${os.release()} ${os.arch()}`, chrome: chrome?.version, duracionS: Math.round((Date.now() - inicio) / 1000), tanda: 'corta', casos: resultados, ...extra }, null, 2)}\n`);
 };
 
+console.log(`Banco de red (tanda corta) contra Manna ${MANNA}${juez ? ' — modo juez' : ''}`);
 try {
   chrome = await abrirChrome();
   chrome.version = (await chrome.send('Browser.getVersion')).result?.product;
@@ -438,12 +519,41 @@ const filas = resultados.map((f) => {
   const vuelve = f.id === 'sinnombre' ? `carga ${seg(md.cargaMs)} s` : f.id === 'mala' ? `carga ${seg(md.cargaMalaMs)} s` : md.vuelveMs != null ? `${seg(md.vuelveMs)} s` : md.volvio === false ? 'no lo hace' : (md.sinConexionMs == null ? 'nunca se fue' : '—');
   return [f.caso, sin, barra, vuelve, f.igual?.igual ? 'sí' : `no (${(f.igual?.difieren || []).join(', ')})`, f.nota || ''];
 });
+const imprimirTabla = (cabecera, filasTabla, topes) => {
+  const anchos = cabecera.map((_, i) => Math.min(topes[i] ?? 60, Math.max(...[cabecera, ...filasTabla].map((f) => String(f[i]).length))));
+  const linea = (f) => f.map((x, i) => String(x).padEnd(anchos[i])).join(' | ').trimEnd();
+  console.log(`\n${linea(cabecera)}\n${anchos.map((a) => '-'.repeat(a)).join('-+-')}`);
+  for (const f of filasTabla) console.log(linea(f));
+};
+
 const cab = ['Caso', 'Sin conexión', 'Barra', 'Vuelve', 'Igual', 'Notas'];
-const anchos = cab.map((_, i) => Math.min(i === 5 ? 200 : 60, Math.max(...[cab, ...filas].map((f) => String(f[i]).length))));
-const linea = (f) => f.map((x, i) => String(x).padEnd(anchos[i])).join(' | ').trimEnd();
-console.log(`\n${linea(cab)}\n${anchos.map((a) => '-'.repeat(a)).join('-+-')}`);
-for (const f of filas) console.log(linea(f));
+imprimirTabla(cab, filas, [60, 60, 60, 60, 60, 200]);
+
+// ---------- las metas (juez) ----------
+const evaluacion = [];
+for (const f of resultados) {
+  const meta = METAS.find((x) => x.id === f.id);
+  if (!meta) continue;
+  let cumple = false;
+  let resultado;
+  if (f.noSePudo) {
+    resultado = `no se pudo: ${f.noSePudo}`;
+  } else {
+    const motivo = meta.falla(f);
+    cumple = !motivo;
+    resultado = cumple ? 'cumple' : meta.exigida ? `no cumple: ${motivo}` : `pendiente (parte ${meta.parte}): ${motivo}`;
+  }
+  evaluacion.push({ id: meta.id, caso: f.caso, meta: meta.meta, parte: meta.parte, exigida: meta.exigida, cumple, resultado });
+}
+if (evaluacion.length) {
+  const cabJuez = ['Caso', 'Meta', 'Parte de E4', 'Resultado'];
+  const filasJuez = evaluacion.map((e) => [e.caso, e.meta, `parte ${e.parte}${e.exigida ? ' (exigida)' : ''}`, e.resultado]);
+  imprimirTabla(cabJuez, filasJuez, [60, 60, 24, 120]);
+}
+
+const fallosExigidos = evaluacion.filter((e) => e.exigida && !e.cumple);
 const total = Math.round((Date.now() - inicio) / 1000);
-console.log(`\nTanda corta en ${total} s. Resultado: ${path.relative(ROOT, salida)}`);
-guardar({ tabla: { cab, filas } });
-process.exit(0);
+console.log(`\nTanda corta contra Manna ${MANNA} en ${total} s. Resultado: ${path.relative(ROOT, salida)}`);
+if (juez && fallosExigidos.length) console.error(`✖ Juez: no cumplió ${fallosExigidos.length} meta(s) exigida(s): ${fallosExigidos.map((e) => e.id).join(', ')}`);
+guardar({ tabla: { cab, filas }, juez: evaluacion });
+process.exit(juez && fallosExigidos.length ? 1 : 0);

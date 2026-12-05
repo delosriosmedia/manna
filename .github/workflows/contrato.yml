@@ -49,6 +49,17 @@ jobs:
         working-directory: .
         env:
           MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna${{ runner.os == 'Windows' && '.exe' || '' }}
+      - run: node scripts/banco-red.mjs --juez
+        working-directory: .
+        env:
+          MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna${{ runner.os == 'Windows' && '.exe' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: banco-red-${{ matrix.os }}
+          path: data/banco-red/
+          retention-days: 7
+          if-no-files-found: ignore
 
   # Manna rust para Windows, optimizado, para probarlo y medirlo en el PC de Leidy (fase E3: las metas de la sección 9).
   windows-prueba:
