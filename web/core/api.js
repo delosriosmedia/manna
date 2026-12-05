@@ -58,7 +58,7 @@ export const watchActions = (fn) => { actionWatcher = fn; };
 
 // Ejecuta una acción de un módulo, p. ej. action('projection.show', { versionId, ref }).
 // options.timeout: lo que puede tardar en contestar (como en api()); 0, sin límite (una ventana en el equipo principal).
-// Una orden espera hasta 25 s, lo mismo que el tiempo real sin noticias: con la wifi lenta, a los 10 s el aviso llegaba
+// Una orden espera hasta 25 s: con la wifi lenta, a los 10 s el aviso llegaba
 // cuando lo pedido ya se había hecho, y al repetirlo el canto quedaba dos veces en el orden (N1-5-1).
 export async function action(type, payload = {}, options = {}) {
   const sent = postJson('/api/action', { type, payload }, { timeout: 25_000, ...options });
@@ -163,9 +163,10 @@ export function reportSound(able) {
 const signals = new Set();
 export const onSignal = (fn) => signals.add(fn);
 
-// El servidor envía un latido cada 10 s. Si pasan 25 s sin recibir nada, la conexión
-// está "muerta aunque abierta" (wifi caída, router reiniciado, equipo dormido) y se rehace.
-const STALE_MS = 25_000;
+// El servidor envía un latido cada 5 s. Si pasan 11 s sin recibir nada (dos latidos perdidos y 1 s de margen), la
+// conexión está "muerta aunque abierta" (wifi caída, router reiniciado, equipo dormido) y se rehace. Así se avisa antes
+// de 12 s desde el corte aunque el último latido llegara justo antes (sección 8 de docs/plan-escritorio-rust.md).
+const STALE_MS = 11_000;
 let reopen = () => {};
 let stop = () => {};
 
@@ -174,7 +175,7 @@ export const reconnect = () => reopen();
 
 // Corta la conexión y deja de reintentar (al apagar Manna desde esta página).
 export const disconnect = () => stop();
-// Cuánto hace que no se oye al servidor (late cada 10 s). Lo dice «En vivo».
+// Cuánto hace que no se oye al servidor (late cada 5 s). Lo dice «En vivo».
 let heardAt = Date.now();
 export const silenceMs = () => Date.now() - heardAt;
 
@@ -243,7 +244,7 @@ export function connect(role) {
     if (!isStale()) return;
     setOnline(false);
     open();
-  }, 5000);
+  }, 500); // con 5 s, se notaba hasta 5 s tarde
 
   let stopped = false;
   stop = () => {
