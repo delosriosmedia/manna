@@ -87,10 +87,11 @@ export async function arrancar({ datos, env = {}, puerto, host } = {}) {
   proceso.stderr.on('data', guardar);
 
   const url = `http://${host || '127.0.0.1'}:${port}`;
-  const hasta = Date.now() + 30_000;
+  // 60 s: en el Mac de GitHub, Manna web 1.73.2 a veces tarda más de 30 s en abrir (revisa los programas y la red).
+  const hasta = Date.now() + 60_000;
   for (;;) {
     if (proceso.exitCode !== null) throw new Error(`Manna se cerró al arrancar (${proceso.exitCode}):\n${salida}`);
-    if (Date.now() > hasta) { proceso.kill(); throw new Error(`Manna no contestó en 30 s:\n${salida}`); }
+    if (Date.now() > hasta) { proceso.kill(); throw new Error(`Manna no contestó en 60 s:\n${salida}`); }
     try { if ((await fetch(`${url}/api/ping`, { signal: AbortSignal.timeout(1000) })).ok) break; } catch { /* aún no escucha */ }
     await sleep(100);
   }
