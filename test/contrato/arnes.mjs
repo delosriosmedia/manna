@@ -2,6 +2,7 @@
 // con datos temporales, y le habla solo por su dirección. Nada de aquí importa el servidor.
 // Por defecto, Manna web desde la etiqueta v1.73.2; con MANNA_CONTRATO=<ejecutable>, ese (Manna rust).
 import { spawn, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -54,6 +55,8 @@ export async function arrancar({ datos, env = {} } = {}) {
   for (const d of ['himnario', 'medios']) fs.mkdirSync(path.join(base, d), { recursive: true });
   if (!fs.existsSync(path.join(base, 'biblias'))) biblias(path.join(base, 'biblias'));
   const port = await puertoLibre();
+  // La clave del arranque (sección 4 del plan): Manna rust solo apaga si la trae. Manna web la ignora.
+  const clave = crypto.randomBytes(16).toString('hex');
   const entorno = {
     ...process.env,
     PORT: String(port),
@@ -66,6 +69,8 @@ export async function arrancar({ datos, env = {} } = {}) {
     MANNA_MEDIOS: path.join(base, 'medios'),
     MANNA_FALTA: 'navegador,ffmpeg,yt-dlp,node,cloudflared,deckcraft,deckcraft-web,powerpoint',
     MANNA_LETRAS_URL: 'http://127.0.0.1:9',
+    MANNA_CLAVE_ARRANQUE: clave,
+    MANNA_WEB: path.join(ROOT, 'web'), // la interfaz que sirve Manna rust (Manna web usa la suya)
     ...env,
   };
   const [orden, args, cwd] = process.env.MANNA_CONTRATO
@@ -97,6 +102,7 @@ export async function arrancar({ datos, env = {} } = {}) {
     urlRed: ip && `http://${ip}:${port}`,
     port,
     datos,
+    clave,
     proceso,
     salida: () => salida,
     pedir,
@@ -152,7 +158,7 @@ export async function arrancar({ datos, env = {} } = {}) {
       if (proceso.exitCode !== null || proceso.signalCode) return;
       const fin = new Promise((ok) => { proceso.on('exit', () => ok(true)); });
       if (!deGolpe) {
-        try { await m.accion(await m.entrar(), 'system.shutdown'); } catch { /* se cerró antes de contestar */ }
+        try { await m.accion(`${await m.entrar()}; manna-arranque=${clave}`, 'system.shutdown'); } catch { /* se cerró antes de contestar */ }
         if (await Promise.race([fin, sleep(5000).then(() => false)])) return;
       }
       proceso.kill();

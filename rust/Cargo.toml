@@ -1,0 +1,28 @@
+# Manna rust (docs/plan-escritorio-rust.md): un programa con su servidor. Cada parte es una biblioteca;
+# `servidor` las junta y es el ejecutable (también sin ventanas, para el contrato de test/contrato/).
+[workspace]
+members = ["servidor", "biblia", "borde", "datos"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+# Versiones exactas, como en la prueba E1. Quien añada una la añade aquí.
+[workspace.dependencies]
+axum = "=0.8.9"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "fs", "time", "sync", "signal", "io-util"] }
+tokio-stream = { version = "=0.1.17", features = ["sync"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+# preserve_order: los campos se escriben en el orden en que se ponen (la huella de usuarios depende de eso).
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+manna-biblia = { path = "biblia" }
+manna-borde = { path = "borde" }
+manna-datos = { path = "datos" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

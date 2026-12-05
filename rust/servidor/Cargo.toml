@@ -1,0 +1,18 @@
+[package]
+name = "manna-servidor"
+version = "0.0.1"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "manna"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+manna-borde.workspace = true
+manna-datos.workspace = true
