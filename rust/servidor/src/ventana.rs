@@ -10,7 +10,6 @@ use axum::{
     Router,
 };
 use crate::http::{Ctx, HttpError};
-use serde_json::json as valor;
 use std::{
     fs,
     io::{self, Read, Write},
@@ -56,13 +55,14 @@ pub fn arrancar(al_terminar: impl FnOnce(Fin) + Send + 'static) -> io::Result<Ar
 }
 
 async fn servir(aviso: mpsc::Sender<io::Result<Arranque>>, al_terminar: impl FnOnce(Fin)) {
-    let (app, servidor, entrada) = match preparar().await {
+    let (app, servidor, red, entrada) = match preparar().await {
         Ok(listo) => listo,
         Err(e) => return drop(aviso.send(Err(e))),
     };
     println!("Manna rust {VERSION}. En este equipo: http://127.0.0.1:{}", servidor.puerto);
     let _ = aviso.send(Ok(Arranque { puerto: servidor.puerto, entrada: format!("http://127.0.0.1:{}/arranque/{entrada}", servidor.puerto), app: app.clone() }));
     let fin = esperar_fin(&app).await;
+    red.detener().await;
     app.tareas.cerrar();
     app.vaciar();
     servidor.cerrar();
@@ -74,7 +74,7 @@ async fn servir(aviso: mpsc::Sender<io::Result<Arranque>>, al_terminar: impl FnO
 }
 
 // shortcut: repite el arranque de `arrancar()` (lib.rs) sin la espera ni el navegador; unirlos cuando lib.rs esté libre.
-async fn preparar() -> io::Result<(App, manna_borde::Servidor, String)> {
+async fn preparar() -> io::Result<(App, manna_borde::Servidor, crate::red::RedActiva, String)> {
     let carpetas = manna_datos::Carpetas::encontrar()?;
     // shortcut: la segunda copia de la app solo avisa; con el plugin de una sola instancia de Tauri (E10) traerá al frente la abierta.
     if let crate::candado::Copia::Otra(_) = crate::candado::tomar(&carpetas.datos, std::env::var_os("MANNA_REINICIO").is_some())? {
@@ -83,20 +83,22 @@ async fn preparar() -> io::Result<(App, manna_borde::Servidor, String)> {
     let web = std::env::var_os("MANNA_WEB").filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("web"), PathBuf::from);
     let clave = std::env::var("MANNA_CLAVE_ARRANQUE").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| azar_hex(16));
     let app = App::nuevo(carpetas.datos, carpetas.contenido, web, clave)?;
-    let puerto = std::env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).filter(|p| *p != 0)
-        .or_else(|| app.ajustes.con(|v| v["port"].as_u64()).and_then(|p| u16::try_from(p).ok()));
+    let puerto = crate::red::puerto_fijo(&app);
+    let entrada = azar_hex(16);
+    let router = rutas(&app).merge(ruta_de_entrada(&app, &entrada));
+    crate::red::comprobar_al_arrancar(&app, puerto).await;
+    let host = std::env::var("MANNA_HOST").ok().and_then(|h| h.parse().ok());
     let opciones = manna_borde::Opciones {
         puerto,
-        host: std::env::var("MANNA_HOST").ok().and_then(|h| h.parse().ok()),
+        host,
         certificado: std::env::var_os("MANNA_SIN_HTTPS").filter(|v| !v.is_empty()).is_none().then(|| app.datos.join("certificado")),
     };
-    let entrada = azar_hex(16);
-    let servidor = manna_borde::servir(rutas(&app).merge(ruta_de_entrada(&app, &entrada)), opciones).await?;
+    let servidor = manna_borde::servir(router, opciones).await?;
     crate::candado::anotar_puerto(&app.datos, servidor.puerto)?;
     vaciar_temporal(&app);
     fs::create_dir_all(app.datos.join("tmp"))?;
-    app.estado.poner("system", valor!({ "port": servidor.puerto }));
-    Ok((app, servidor, entrada))
+    let red = crate::red::iniciar(&app, &servidor, host);
+    Ok((app, servidor, red, entrada))
 }
 
 /// `GET /arranque/<token>`: vale una vez y solo desde este equipo. La clave va en una cookie `HttpOnly`: la interfaz

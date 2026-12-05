@@ -132,13 +132,14 @@ fn abrir(app: &AppHandle, estado: &Estado, puerto: u16, p: &Pantalla) -> tauri::
 fn reconciliar(app: &AppHandle, servidor: &App, puerto: u16, abierta: &mut Option<Abierta>) -> tauri::Result<Option<bool>> {
     let pantallas = listar(app)?;
     let on = servidor.estado.leer("projection")["display"]["on"].as_bool();
+    let bloqueado = !servidor.estado.leer("system")["blocked"].is_null();
     let preferida = servidor.ajustes.con(|v| v["projection"]["display"]["screen"].as_str().map(String::from));
     let segunda = elegir(&pantallas, preferida.as_deref());
     // Si alguien la cerró a mano, ya no hay ventana aunque aquí siga anotada.
     if app.get_webview_window(VENTANA).is_none() {
         *abierta = None;
     }
-    let objetivo = segunda.filter(|_| on == Some(true));
+    let objetivo = segunda.filter(|_| !bloqueado && on == Some(true));
     match decidir(objetivo, abierta.as_ref().map(|a| a.id.as_str())) {
         Paso::Abrir(p) => *abierta = Some(abrir(app, &servidor.estado, puerto, p)?),
         Paso::Cerrar => abierta.take().into_iter().for_each(|a| a.cerrar(app)),

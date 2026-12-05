@@ -16,6 +16,7 @@ pub mod funciones;
 pub mod http;
 pub mod modulos;
 pub mod recordadas;
+pub mod red;
 pub mod sesiones;
 pub mod tareas;
 pub mod tiempo_real;
@@ -125,6 +126,7 @@ pub struct Nucleo {
     tipos: Mutex<HashMap<String, Arc<dyn Tipo>>>,
     servicios: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     cierres: Mutex<Vec<Cierre>>,
+    bloqueado: Mutex<Option<Value>>,
     fin: watch::Sender<Option<Fin>>,
 }
 
@@ -169,6 +171,7 @@ impl App {
             tipos: Mutex::default(),
             servicios: Mutex::default(),
             cierres: Mutex::default(),
+            bloqueado: Mutex::default(),
             fin: watch::Sender::new(None),
         }));
         app.montar("/media/", move || subidas.clone());
@@ -235,6 +238,19 @@ impl App {
         Ok(())
     }
 
+    /// Si otro Manna con el mismo nombre funciona en este equipo o en la red.
+    pub fn esta_bloqueado(&self) -> bool {
+        bloquear(&self.bloqueado).is_some()
+    }
+
+    pub fn poner_bloqueado(&self, valor_bloqueo: Option<Value>) {
+        *bloquear(&self.bloqueado) = valor_bloqueo.clone();
+        let nuevo = valor_bloqueo.unwrap_or(Value::Null);
+        if self.estado.leer("system")["blocked"] != nuevo {
+            self.estado.poner("system", valor!({ "blocked": nuevo }));
+        }
+    }
+
     /// Apaga o reinicia tras un instante, para que la respuesta llegue antes al navegador.
     pub fn terminar(&self, fin: Fin) {
         let app = self.clone();
@@ -286,6 +302,9 @@ async fn orden(State(app): State<App>, ctx: Ctx, cabeceras: HeaderMap, Cuerpo(cu
         let nombre = match cuerpo.get("type") { None => "undefined".into(), Some(Value::Null) => "null".into(), Some(t) => recortar(&texto_js(t), 60) };
         return Err(HttpError::new(404, format!("Manna no reconoce la orden «{nombre}». Si acabas de actualizarlo, reinícialo desde Ajustes.")));
     };
+    if app.esta_bloqueado() && !matches!(tipo.as_str(), Some("system.shutdown" | "system.recheck")) {
+        return Err(HttpError::new(409, http::BLOQUEADO));
+    }
     ctx.exigir(accion.permiso)?;
     let datos = if verdadero(&cuerpo["payload"]) { cuerpo["payload"].clone() } else { valor!({}) };
     let Some(valor_clave) = cabeceras.get("x-manna-orden") else {
@@ -335,21 +354,25 @@ pub async fn arrancar() -> io::Result<()> {
     let web = std::env::var_os("MANNA_WEB").filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("web"), PathBuf::from);
     let clave = std::env::var("MANNA_CLAVE_ARRANQUE").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| azar_hex(16));
     let app = App::nuevo(carpetas.datos, carpetas.contenido, web, clave)?;
-    let puerto = std::env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).filter(|p| *p != 0)
-        .or_else(|| app.ajustes.con(|v| v["port"].as_u64()).and_then(|p| u16::try_from(p).ok()));
+    let puerto = red::puerto_fijo(&app);
+    let router = rutas(&app);
+    red::comprobar_al_arrancar(&app, puerto).await;
+    let host = std::env::var("MANNA_HOST").ok().and_then(|h| h.parse().ok());
     let opciones = manna_borde::Opciones {
         puerto,
-        host: std::env::var("MANNA_HOST").ok().and_then(|h| h.parse().ok()),
+        host,
         certificado: (!activa("MANNA_SIN_HTTPS")).then(|| app.datos.join("certificado")),
     };
-    let servidor = manna_borde::servir(rutas(&app), opciones).await?;
+    let servidor = manna_borde::servir(router, opciones).await?;
     candado::anotar_puerto(&app.datos, servidor.puerto)?;
     // Hasta aquí no se toca la carpeta temporal: podría ser de otro Manna ya abierto con estos datos.
     vaciar_temporal(&app);
     fs::create_dir_all(app.datos.join("tmp"))?;
-    app.estado.poner("system", valor!({ "port": servidor.puerto }));
+    let red = red::iniciar(&app, &servidor, host);
     // Con todos los tipos ya registrados (`listening` de Manna web).
-    modulos::proyeccion::restaurar(&app);
+    if !app.esta_bloqueado() {
+        modulos::proyeccion::restaurar(&app);
+    }
     // 127.0.0.1 y no localhost: en Windows localhost va primero a ::1, donde puede contestar otro programa.
     let control = match servidor.puerto { 80 => "http://127.0.0.1/control".to_string(), p => format!("http://127.0.0.1:{p}/control") };
     println!("Manna rust {VERSION}. En este equipo: {control}");
@@ -359,6 +382,7 @@ pub async fn arrancar() -> io::Result<()> {
     }
     let fin = esperar_fin(&app).await;
     println!("Manna se {}.", if fin == Fin::Reiniciar { "reinicia" } else { "apaga" });
+    red.detener().await;
     app.tareas.cerrar();
     app.vaciar();
     servidor.cerrar();
