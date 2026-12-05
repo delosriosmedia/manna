@@ -1,0 +1,215 @@
+{
+  "origen": "Manna web",
+  "plataforma": "win32-x64",
+  "deckcraft": "0.10.0",
+  "presentaciones": {
+    "normal": {
+      "paginasQueSeVen": 3,
+      "diapositivas": [
+        {
+          "numero": 1,
+          "saltada": false,
+          "imagen": "01.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 81079,
+          "sha256": "e501be76eb8373abe851e5e80a3ba221ef1e80acfb3d1e310119335bd13ff82c"
+        },
+        {
+          "numero": 2,
+          "saltada": false,
+          "imagen": "02.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 82567,
+          "sha256": "ed7db48e1d864fcce36b6853545ce14e8835a6599e0c7dcea93f25b8b9c877c9"
+        },
+        {
+          "numero": 3,
+          "saltada": false,
+          "imagen": "03.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 82145,
+          "sha256": "d8b6792b9cb5479c31d187083a97391cb8fbd7c657e62e9518e64dcb9adde77e"
+        }
+      ],
+      "letrasFaltantes": [],
+      "letrasReemplazadas": [
+        {
+          "name": "Arial",
+          "as": "Liberation Sans"
+        }
+      ]
+    },
+    "con-oculta": {
+      "paginasQueSeVen": 2,
+      "diapositivas": [
+        {
+          "numero": 1,
+          "saltada": false,
+          "imagen": "01.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 81079,
+          "sha256": "e501be76eb8373abe851e5e80a3ba221ef1e80acfb3d1e310119335bd13ff82c"
+        },
+        {
+          "numero": 2,
+          "saltada": true
+        },
+        {
+          "numero": 3,
+          "saltada": false,
+          "imagen": "03.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 82145,
+          "sha256": "d8b6792b9cb5479c31d187083a97391cb8fbd7c657e62e9518e64dcb9adde77e"
+        },
+        {
+          "numero": 4,
+          "saltada": true
+        }
+      ],
+      "letrasFaltantes": [],
+      "letrasReemplazadas": [
+        {
+          "name": "Arial",
+          "as": "Liberation Sans"
+        }
+      ]
+    },
+    "con-animacion": {
+      "paginasQueSeVen": 2,
+      "diapositivas": [
+        {
+          "numero": 1,
+          "saltada": false,
+          "imagen": "01.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 81079,
+          "sha256": "e501be76eb8373abe851e5e80a3ba221ef1e80acfb3d1e310119335bd13ff82c"
+        },
+        {
+          "numero": 2,
+          "saltada": false,
+          "imagen": "02.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 82567,
+          "sha256": "ed7db48e1d864fcce36b6853545ce14e8835a6599e0c7dcea93f25b8b9c877c9"
+        }
+      ],
+      "letrasFaltantes": [],
+      "letrasReemplazadas": [
+        {
+          "name": "Arial",
+          "as": "Liberation Sans"
+        }
+      ]
+    },
+    "con-efecto-ajeno": {
+      "paginasQueSeVen": 2,
+      "diapositivas": [
+        {
+          "numero": 1,
+          "saltada": false,
+          "imagen": "01.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 81079,
+          "sha256": "e501be76eb8373abe851e5e80a3ba221ef1e80acfb3d1e310119335bd13ff82c"
+        },
+        {
+          "numero": 2,
+          "saltada": false,
+          "imagen": "02.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 95860,
+          "sha256": "6e8eaf2340cb18d8633e6955118edd93a08650fcce94d95544a685b7c4d7021b"
+        }
+      ],
+      "letrasFaltantes": [],
+      "letrasReemplazadas": [
+        {
+          "name": "Arial",
+          "as": "Liberation Sans"
+        }
+      ]
+    },
+    "letra-que-falta": {
+      "paginasQueSeVen": 3,
+      "diapositivas": [
+        {
+          "numero": 1,
+          "saltada": false,
+          "imagen": "01.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 86660,
+          "sha256": "17ed8083ec33ed97c50e33e2e0e5287d5a8f7c58ff364049b934386bcc43024c"
+        },
+        {
+          "numero": 2,
+          "saltada": false,
+          "imagen": "02.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 86036,
+          "sha256": "e6e1e2cec84cf08e465790e0ce775265ac1654d149a75bc04606cc4084c01fcc"
+        },
+        {
+          "numero": 3,
+          "saltada": false,
+          "imagen": "03.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 91636,
+          "sha256": "409636a6625ed9886a18cfc0ce59ea79ae169d091841ed40b9c9986a188b1d94"
+        }
+      ],
+      "letrasFaltantes": [
+        "Letra Que Falta"
+      ],
+      "letrasReemplazadas": [
+        {
+          "name": "Arial",
+          "as": "Liberation Sans"
+        }
+      ]
+    },
+    "keynote": {
+      "paginasQueSeVen": 2,
+      "diapositivas": [
+        {
+          "numero": 1,
+          "saltada": false,
+          "imagen": "01.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 94248,
+          "sha256": "c43a8dd4eb449237acde0c1681a5bf5d3ecf3eb10251bdc111d9d1fd2e796958"
+        },
+        {
+          "numero": 2,
+          "saltada": false,
+          "imagen": "02.png",
+          "ancho": 2560,
+          "alto": 1440,
+          "bytes": 97129,
+          "sha256": "1cbf9ee7d9eed0bcb4001bcce62ce3538f9e3062e04286d174c9e325e02c4984"
+        }
+      ],
+      "letrasFaltantes": [],
+      "letrasReemplazadas": [
+        {
+          "name": "Arial",
+          "as": "Liberation Sans"
+        }
+      ]
+    }
+  }
+}
