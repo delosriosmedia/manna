@@ -37,7 +37,8 @@ test('ningún archivo importa algo que no existe ni tapa con un nombre propio al
 });
 
 test('la interfaz solo pide al servidor órdenes y direcciones que el servidor tiene', () => {
-  const { problems, actions, routes } = checkContract(web, server, { root: ROOT });
+  const rust = fs.readdirSync(path.join(ROOT, 'rust/servidor/src'), { recursive: true }).filter((f) => f.endsWith('.rs')).map((f) => path.join(ROOT, 'rust/servidor/src', f));
+  const { problems, actions, routes } = checkContract(web, [...server, ...rust], { root: ROOT });
   assert.ok(actions.size > 30 && routes.length > 10, 'se encontraron las órdenes y direcciones del servidor');
   assert.deepEqual(problems, []);
 });

@@ -24,11 +24,11 @@ export async function api(path, { timeout = 10_000, ...options } = {}) {
   return body;
 }
 
-const postJson = (path, data, options = {}) => api(path, {
+const postJson = (path, data, { headers, ...options } = {}) => api(path, {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(data),
   ...options,
+  headers: { 'Content-Type': 'application/json', ...headers },
 });
 
 // Sube un archivo mostrando el avance. body: un File o Blob; onProgress(0..1).
@@ -56,14 +56,38 @@ export function upload(path, body, { headers = {}, onProgress } = {}) {
 let actionWatcher = null;
 export const watchActions = (fn) => { actionWatcher = fn; };
 
+// Clave de 32 caracteres hexadecimales sin usar crypto.randomUUID (no existe en http:// de red local).
+function claveDeOrden() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Claves de órdenes que fallaron sin respuesta del servidor; al volver la conexión se pregunta si llegaron.
+const ordenesDudosas = new Set();
+
 // Ejecuta una acción de un módulo, p. ej. action('projection.show', { versionId, ref }).
 // options.timeout: lo que puede tardar en contestar (como en api()); 0, sin límite (una ventana en el equipo principal).
 // Una orden espera hasta 25 s: con la wifi lenta, a los 10 s el aviso llegaba
 // cuando lo pedido ya se había hecho, y al repetirlo el canto quedaba dos veces en el orden (N1-5-1).
 export async function action(type, payload = {}, options = {}) {
-  const sent = postJson('/api/action', { type, payload }, { timeout: 25_000, ...options });
+  const clave = claveDeOrden();
+  const sent = postJson('/api/action', { type, payload }, {
+    timeout: 25_000,
+    ...options,
+    headers: { ...options.headers, 'X-Manna-Orden': clave },
+  });
   actionWatcher?.(sent);
-  return (await sent).result;
+  try {
+    return (await sent).result;
+  } catch (err) {
+    if (err?.status === 0) {
+      ordenesDudosas.add(clave);
+      // Con la conexión viva (wifi lenta, sin corte) no habrá reconexión que lo pregunte: se pregunta ya.
+      if (online) setTimeout(comprobarOrdenesDudosas, 1000);
+    }
+    throw err;
+  }
 }
 
 export const session = {
@@ -122,6 +146,30 @@ export function onConnection(fn) {
   statusListeners.add(fn);
   fn(online);
 }
+
+// Importa dom.js al vuelo porque toca document.body al cargarse y rompería las pruebas de Node (test/reconexion.test.js).
+async function comprobarOrdenesDudosas() {
+  if (!ordenesDudosas.size) return;
+  const claves = [...ordenesDudosas];
+  ordenesDudosas.clear();
+  for (const clave of claves) {
+    try {
+      const { done } = await api(`/api/action/${encodeURIComponent(clave)}`);
+      const { toast } = await import('./dom.js');
+      toast(
+        done
+          ? 'La orden llegó a Manna: no hace falta repetirla.'
+          : 'La orden no llegó a Manna: puedes volver a tocar.',
+      );
+    } catch {
+      // Si la pregunta también falla, se olvida sin avisar.
+    }
+  }
+}
+
+onConnection((conectada) => {
+  if (conectada) comprobarOrdenesDudosas();
+});
 
 // Un error al pintar algo no deja sin pintar lo demás: se lanza aparte, y sigue constando como error de la página.
 function emit(ns) {

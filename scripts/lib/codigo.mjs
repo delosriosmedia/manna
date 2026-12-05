@@ -238,6 +238,11 @@ export function checkContract(webFiles, serverFiles, { root }) {
   const endpoints = []; // { method, path }: lo mismo que routes, con su método
   const permissions = new Set();
   for (const file of serverFiles) {
+    // Las rutas de Manna rust (`.route("/api/…", get(…))`), a las que la interfaz también habla desde E3.
+    if (file.endsWith('.rs')) {
+      for (const m of fs.readFileSync(file, 'utf8').matchAll(/\.route\(\s*"(\/[^"]+)"/g)) routes.push(m[1]);
+      continue;
+    }
     const kept = strip(fs.readFileSync(file, 'utf8'), { keepStrings: true });
     for (const m of kept.matchAll(/permission:\s*'([\w.]+)'|\.require\(\s*'([\w.]+)'/g)) permissions.add(m[1] || m[2]);
     for (const m of kept.matchAll(/\.action\(\s*'([\w.]+)'/g)) actions.add(m[1]);
@@ -247,7 +252,7 @@ export function checkContract(webFiles, serverFiles, { root }) {
     }
   }
   const modules = new Set([...actions].map((name) => name.split('.')[0]));
-  const asPattern = (route) => new RegExp(`^${route.split('/').map((part) => (part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')}$`);
+  const asPattern = (route) => new RegExp(`^${route.split('/').map((part) => (part.startsWith(':') || /^\{\w+\}$/.test(part) ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')}$`);
   const known = routes.map(asPattern);
   const problems = [];
   for (const file of webFiles) {

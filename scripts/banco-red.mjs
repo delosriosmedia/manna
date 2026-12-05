@@ -68,7 +68,7 @@ const METAS = [
   {
     id: 'orden-respuesta',
     parte: 3,
-    exigida: false,
+    exigida: true,
     meta: 'queda una vez y dice si se hizo',
     falla: ({ medidas: md = {} }) => (md.vecesEnElServidor === 1 ? null : `quedó ${md.vecesEnElServidor ?? 'sin medir'} vez/veces en el servidor`),
   },
