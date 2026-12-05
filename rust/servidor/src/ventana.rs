@@ -71,6 +71,10 @@ async fn servir(aviso: mpsc::Sender<io::Result<Arranque>>, al_terminar: impl FnO
 // shortcut: repite el arranque de `arrancar()` (lib.rs) sin la espera ni el navegador; unirlos cuando lib.rs esté libre.
 async fn preparar() -> io::Result<(App, manna_borde::Servidor, String)> {
     let carpetas = manna_datos::Carpetas::encontrar()?;
+    // shortcut: la segunda copia de la app solo avisa; con el plugin de una sola instancia de Tauri (E10) traerá al frente la abierta.
+    if let crate::candado::Copia::Otra(_) = crate::candado::tomar(&carpetas.datos, std::env::var_os("MANNA_REINICIO").is_some())? {
+        return Err(io::Error::other("Manna ya está abierto con estos datos."));
+    }
     let web = std::env::var_os("MANNA_WEB").filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("web"), PathBuf::from);
     let clave = std::env::var("MANNA_CLAVE_ARRANQUE").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| azar_hex(16));
     let app = App::nuevo(carpetas.datos, carpetas.contenido, web, clave)?;
@@ -83,6 +87,7 @@ async fn preparar() -> io::Result<(App, manna_borde::Servidor, String)> {
     };
     let entrada = azar_hex(16);
     let servidor = manna_borde::servir(rutas(&app).merge(ruta_de_entrada(&app, &entrada)), opciones).await?;
+    crate::candado::anotar_puerto(&app.datos, servidor.puerto)?;
     vaciar_temporal(&app);
     fs::create_dir_all(app.datos.join("tmp"))?;
     app.estado.poner("system", valor!({ "port": servidor.puerto }));

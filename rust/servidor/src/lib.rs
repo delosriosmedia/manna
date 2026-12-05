@@ -9,6 +9,7 @@
 //! Un tipo de contenido proyectable se registra con `app.tipo("nombre", Arc::new(MiTipo))` (ver `modulos/tipos.rs`);
 //! lo que otro módulo usa de él, con `app.dar_servicio(Arc::new(…))` y `app.servicio::<T>()` (`app.services`).
 pub mod almacen;
+pub mod candado;
 pub mod estado;
 mod estatico;
 pub mod funciones;
@@ -287,6 +288,18 @@ async fn foto(State(app): State<App>, ctx: Ctx) -> Response {
 /// Arranca sin ventanas, con las variables de entorno de Manna web, y espera a que lo apaguen.
 pub async fn arrancar() -> io::Result<()> {
     let carpetas = manna_datos::Carpetas::encontrar()?;
+    if let candado::Copia::Otra(puerto) = candado::tomar(&carpetas.datos, activa("MANNA_REINICIO"))? {
+        // Como Manna web: pulsar el icono con Manna abierto solo vuelve a mostrar su control.
+        match puerto {
+            Some(p) => {
+                let control = match p { 80 => "http://127.0.0.1/control".to_string(), p => format!("http://127.0.0.1:{p}/control") };
+                println!("Manna ya está abierto con estos datos. Se muestra el control: {control}");
+                abrir_navegador(&control);
+            }
+            None => println!("Manna ya está abierto con estos datos."),
+        }
+        return Ok(());
+    }
     // shortcut: sin MANNA_WEB, la carpeta web/ de donde se abre; el instalador (E10) dirá dónde queda.
     let web = std::env::var_os("MANNA_WEB").filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("web"), PathBuf::from);
     let clave = std::env::var("MANNA_CLAVE_ARRANQUE").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| azar_hex(16));
@@ -299,6 +312,7 @@ pub async fn arrancar() -> io::Result<()> {
         certificado: (!activa("MANNA_SIN_HTTPS")).then(|| app.datos.join("certificado")),
     };
     let servidor = manna_borde::servir(rutas(&app), opciones).await?;
+    candado::anotar_puerto(&app.datos, servidor.puerto)?;
     // Hasta aquí no se toca la carpeta temporal: podría ser de otro Manna ya abierto con estos datos.
     vaciar_temporal(&app);
     fs::create_dir_all(app.datos.join("tmp"))?;
