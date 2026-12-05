@@ -111,7 +111,13 @@ fn agrupa_las_escrituras_seguidas() {
         a.guardar(json!({ "i": i })).unwrap();
     }
     assert!(!t.0.join("orden.json").exists(), "no debe escribir en cada guardado");
-    sleep(Duration::from_millis(700));
+    // Hasta 5 s: con 700 ms fijos fallaba a veces en el Windows de GitHub, ocupado (2026-12-05).
+    for _ in 0..50 {
+        if t.0.join("orden.json").exists() {
+            break;
+        }
+        sleep(Duration::from_millis(100));
+    }
     assert_eq!(json_de(&t.0.join("orden.json")), json!({ "i": 3 }));
     // Una sola escritura: el archivo era nuevo y no hubo nada que copiar a .anterior.
     assert!(!t.0.join("orden.json.anterior").exists());
