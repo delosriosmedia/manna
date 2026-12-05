@@ -96,6 +96,7 @@ export const stepAir = (delta) => action('projection.step', { delta, uid: state.
 const listeners = new Map(); // ns -> Set<fn>
 const statusListeners = new Set();
 let online = false;
+export const isOnline = () => online;
 
 // subscribe('projection', fn): llama a fn(estado) ahora (si ya hay datos) y en cada cambio.
 // Devuelve la función que cancela la suscripción.
@@ -179,6 +180,13 @@ export const disconnect = () => stop();
 let heardAt = Date.now();
 export const silenceMs = () => Date.now() - heardAt;
 
+// Espera entre reintentos de SSE (sección 8, punto 1): 250, 500, 1000 y 2000 ms (tope), con azar de 0,75 a 1,25.
+const RETRY_MS = [250, 500, 1000, 2000];
+export function esperaReconexion(intentos, azar = Math.random) {
+  const base = RETRY_MS[Math.min(Math.max(0, intentos), RETRY_MS.length - 1)];
+  return Math.round(base * (0.75 + azar() * 0.5));
+}
+
 // Abre el canal en tiempo real y lo mantiene vivo: reconecta tras cualquier corte
 // y, al volver, recibe el estado completo, así que nunca queda desfasado.
 export function connect(role) {
@@ -186,55 +194,83 @@ export function connect(role) {
   let source = null;
   let lastSeen = Date.now();
   let retry = null;
+  let attempts = 0;
+  let revs = {};
   const seen = () => { lastSeen = Date.now(); heardAt = lastSeen; };
 
   function open() {
     clearTimeout(retry);
     source?.close();
     seen();
-    source = new EventSource(`/api/events?rol=${encodeURIComponent(role)}`);
-    source.addEventListener('hello', (e) => {
+    const es = new EventSource(`/api/events?rol=${encodeURIComponent(role)}`);
+    source = es;
+    const confirm = () => { if (es === source && es.readyState === EventSource.OPEN) setOnline(true); };
+    es.addEventListener('hello', (e) => {
       seen();
+      attempts = 0;
+      confirm();
       try { ({ id: clientId, local: clientLocal = false } = JSON.parse(e.data)); } catch { clientId = null; }
       // Tras un reinicio la conexión es otra, y el servidor no sabe que esta página no puede sonar: se le repite, si nadie
       // la ha tocado desde entonces. Si no, el aviso «no suena en ningún sitio» desaparecía y el himno corría mudo (N2-4-1).
       if (soundAble === false && !navigator.userActivation?.hasBeenActive) reportSound(false);
     });
-    source.addEventListener('state', (e) => {
+    es.addEventListener('state', (e) => {
       seen();
-      Object.assign(state, JSON.parse(e.data));
+      const data = JSON.parse(e.data);
+      revs = data._revs && typeof data._revs === 'object' ? data._revs : {};
+      delete data._revs;
+      Object.assign(state, data);
       const build = state.system?.build ?? null;
       if (knownBuild === undefined) knownBuild = build;
       else if (build !== knownBuild) {
         whenUpdated();
         return;
       }
-      setOnline(true);
+      confirm();
       Object.keys(state).forEach(emit);
     });
-    source.addEventListener('patch', (e) => {
+    es.addEventListener('patch', (e) => {
       seen();
-      const { ns, state: next } = JSON.parse(e.data);
+      const { ns, state: next, rev } = JSON.parse(e.data);
+      if (typeof rev === 'number' && typeof revs[ns] === 'number') {
+        if (rev <= revs[ns]) {
+          confirm();
+          return;
+        }
+        if (rev > revs[ns] + 1) {
+          open();
+          return;
+        }
+        revs[ns] = rev;
+      }
+      confirm();
       state[ns] = next;
       emit(ns);
     });
-    source.addEventListener('signal', (e) => {
+    es.addEventListener('signal', (e) => {
       seen();
+      confirm();
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
       signals.forEach((fn) => fn(msg));
     });
     // La sesión de esta página ya no existe: se vuelve a cargar, como al actualizar Manna (sin preguntar «¿salir del
     // sitio?»). En el equipo principal entra sola de nuevo; en otro dispositivo, pide el nombre y el PIN.
-    source.addEventListener('expired', () => whenUpdated());
-    source.addEventListener('ping', (e) => {
+    es.addEventListener('expired', () => whenUpdated());
+    es.addEventListener('ping', (e) => {
       seen();
+      confirm();
       try { syncClock(JSON.parse(e.data).t); } catch { /* latido sin hora */ }
     });
-    source.onerror = () => {
+    es.onerror = () => {
+      if (es !== source) return;
       setOnline(false);
-      // El navegador reintenta solo, salvo cuando da la conexión por cerrada.
-      if (source.readyState === EventSource.CLOSED) retry = setTimeout(open, 2000);
+      // Se cierra para que el navegador no reintente solo a intervalo fijo y todos los celulares se escalonen.
+      es.close();
+      if (stopped) return;
+      clearTimeout(retry);
+      retry = setTimeout(open, esperaReconexion(attempts));
+      attempts += 1;
     };
   }
   reopen = open;
@@ -254,11 +290,14 @@ export function connect(role) {
     source?.close();
   };
 
-  // Al volver del segundo plano (celular), no esperar al siguiente reintento.
-  // Al volver a la página, se reconecta si lleva 12 s sin noticias, lo que tarda «En vivo» en darse por desconectado:
-  // entre 12 y 25 s, «Siguiente» quedaba apagado hasta el siguiente latido (E5-10 de la auditoría integral).
-  const wake = () => { if (!stopped && (!online || Date.now() - lastSeen > 12_000)) open(); };
+  // Al volver a la vista o descongelarse (celular con wifi dormida), se marca sin confirmar hasta oír al servidor.
+  const wake = () => {
+    if (stopped) return;
+    setOnline(false);
+    if (Date.now() - lastSeen > 7_000 || source?.readyState === EventSource.CLOSED) open();
+  };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+  document.addEventListener('resume', wake);
   // Al cambiar de red (otro wifi, o de wifi a datos) la conexión vieja queda muerta aunque nada lo diga, y el vigilante
   // tardaría hasta 30 s: se rehace ya. Del tipo de red solo cuenta que cambie (wifi, datos, ninguna), no la velocidad.
   // La red recién vuelta a veces aún no deja pasar nada (en la tablet, el navegador reintentaba 5 s después): si en
@@ -275,7 +314,7 @@ export function connect(role) {
   const net = navigator.connection;
   let netType = net?.type;
   net?.addEventListener('change', () => { if (net.type !== netType) { netType = net.type; renew(); } });
-  window.addEventListener('pageshow', (e) => { if (e.persisted && !stopped) open(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) wake(); });
   // Al salir de la página se suelta la conexión. Si no, el navegador puede dejar la página
   // "congelada" con la conexión abierta, y tras unas cuantas navegaciones agota las seis que
   // permite por servidor: la app dejaría de cargar.

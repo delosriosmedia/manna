@@ -75,7 +75,7 @@ const METAS = [
   {
     id: 'congelada',
     parte: 2,
-    exigida: false,
+    exigida: true,
     meta: 'marca «sin confirmar» y vuelve ≤ 2 s',
     falla: ({ medidas: md = {} }) => fallos(
       md.sinConexionMs == null && 'no marcó «sin confirmar»',

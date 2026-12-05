@@ -11,9 +11,10 @@ use tokio::sync::broadcast;
 
 pub type Vista = Arc<dyn Fn(&Value, Option<&Sesion>) -> Value + Send + Sync>;
 
-/// Un espacio que cambió. `datos` es el `{ ns, state }` ya escrito, salvo en un espacio personal.
+/// Un espacio que cambió. `datos` es el `{ ns, state, rev }` ya escrito, salvo en un espacio personal.
 pub struct Cambio {
     pub ns: String,
+    pub rev: u64,
     pub estado: Value,
     pub datos: Option<String>,
 }
@@ -21,8 +22,14 @@ pub struct Cambio {
 #[derive(Clone)]
 pub struct Estado(Arc<Interior>);
 
+#[derive(Default)]
+struct Datos {
+    espacios: Map<String, Value>,
+    revs: HashMap<String, u64>,
+}
+
 struct Interior {
-    espacios: Mutex<Map<String, Value>>,
+    datos: Mutex<Datos>,
     vistas: Mutex<HashMap<String, Vista>>,
     cambios: broadcast::Sender<Arc<Cambio>>,
 }
@@ -31,13 +38,15 @@ impl Default for Estado {
     fn default() -> Self {
         // Una conexión que se queda atrás más de esto recibe otra vez el estado entero (tiempo_real.rs).
         let (cambios, _) = broadcast::channel(256);
-        Estado(Arc::new(Interior { espacios: Mutex::default(), vistas: Mutex::default(), cambios }))
+        Estado(Arc::new(Interior { datos: Mutex::default(), vistas: Mutex::default(), cambios }))
     }
 }
 
 impl Estado {
     pub fn registrar(&self, ns: &str, inicial: Value) {
-        bloquear(&self.0.espacios).insert(ns.into(), inicial);
+        let mut datos = bloquear(&self.0.datos);
+        datos.espacios.insert(ns.into(), inicial);
+        datos.revs.entry(ns.into()).or_insert(0);
     }
 
     pub fn registrar_personal(&self, ns: &str, inicial: Value, vista: impl Fn(&Value, Option<&Sesion>) -> Value + Send + Sync + 'static) {
@@ -46,22 +55,25 @@ impl Estado {
     }
 
     pub fn leer(&self, ns: &str) -> Value {
-        bloquear(&self.0.espacios).get(ns).cloned().unwrap_or(Value::Null)
+        bloquear(&self.0.datos).espacios.get(ns).cloned().unwrap_or(Value::Null)
     }
 
     /// `store.set(ns, patch)`: junta `parche` con lo que había (lo de primer nivel) y lo avisa.
     pub fn poner(&self, ns: &str, parche: Value) {
         let personal = self.personal(ns);
-        // Se avisa con el candado puesto: así los cambios llegan a cada conexión en el orden en que pasaron.
-        let mut espacios = bloquear(&self.0.espacios);
-        let actual = espacios.entry(ns).or_insert_with(|| json!({}));
+        // Se avisa con el candado puesto: así los cambios y sus revisiones llegan en el orden en que pasaron.
+        let mut guard = bloquear(&self.0.datos);
+        let actual = guard.espacios.entry(ns).or_insert_with(|| json!({}));
         match (&mut *actual, parche) {
             (Value::Object(a), Value::Object(p)) => a.extend(p),
             (otro, p) => *otro = p,
         }
         let estado = actual.clone();
-        let datos = (!personal).then(|| json!({ "ns": ns, "state": estado }).to_string());
-        let _ = self.0.cambios.send(Arc::new(Cambio { ns: ns.into(), estado, datos }));
+        let rev = guard.revs.entry(ns.into()).or_insert(0);
+        *rev += 1;
+        let rev = *rev;
+        let datos = (!personal).then(|| json!({ "ns": ns, "state": estado, "rev": rev }).to_string());
+        let _ = self.0.cambios.send(Arc::new(Cambio { ns: ns.into(), rev, estado, datos }));
     }
 
     pub fn personal(&self, ns: &str) -> bool {
@@ -75,8 +87,26 @@ impl Estado {
 
     /// Todo, como lo ve esa sesión (`snapshotFor`).
     pub fn foto(&self, sesion: Option<&Sesion>) -> Value {
-        let espacios = bloquear(&self.0.espacios).clone();
+        let espacios = bloquear(&self.0.datos).espacios.clone();
         Value::Object(espacios.into_iter().map(|(ns, v)| { let visto = self.vista(&ns, &v, sesion); (ns, visto) }).collect())
+    }
+
+    /// Igual que `foto`, más `_revs` con la revisión de cada espacio tomada en el mismo instante.
+    pub fn foto_con_revs(&self, sesion: Option<&Sesion>) -> Value {
+        let (espacios, revs) = {
+            let guard = bloquear(&self.0.datos);
+            (guard.espacios.clone(), guard.revs.clone())
+        };
+        let mut objeto: Map<String, Value> = espacios
+            .into_iter()
+            .map(|(ns, v)| { let visto = self.vista(&ns, &v, sesion); (ns, visto) })
+            .collect();
+        let revs: Map<String, Value> = objeto
+            .keys()
+            .map(|ns| (ns.clone(), json!(revs.get(ns).copied().unwrap_or(0))))
+            .collect();
+        objeto.insert("_revs".into(), Value::Object(revs));
+        Value::Object(objeto)
     }
 
     pub fn suscribir(&self) -> broadcast::Receiver<Arc<Cambio>> {
@@ -97,9 +127,30 @@ mod pruebas {
         e.poner("texts", json!({ "b": 2, "list": [3] }));
         e.poner("orders", json!({ "list": [] }));
         let c = rx.try_recv().unwrap();
-        assert_eq!(c.datos.as_deref(), Some(r#"{"ns":"texts","state":{"list":[3],"a":1,"b":2}}"#));
+        assert_eq!(c.rev, 1);
+        assert_eq!(c.datos.as_deref(), Some(r#"{"ns":"texts","state":{"list":[3],"a":1,"b":2},"rev":1}"#));
         let c = rx.try_recv().unwrap();
+        assert_eq!(c.rev, 1);
         assert!(c.datos.is_none());
         assert_eq!(e.foto(None), json!({ "texts": { "list": [3], "a": 1, "b": 2 }, "orders": { "list": [], "mia": false } }));
+    }
+
+    #[test]
+    fn revision_sube_y_viaja_en_foto_con_revs() {
+        let e = Estado::default();
+        e.registrar("a", json!({ "n": 0 }));
+        e.registrar("b", json!({ "n": 0 }));
+        assert_eq!(e.foto_con_revs(None)["_revs"], json!({ "a": 0, "b": 0 }));
+        assert!(e.foto(None).get("_revs").is_none());
+        let mut rx = e.suscribir();
+        e.poner("a", json!({ "n": 1 }));
+        e.poner("a", json!({ "n": 2 }));
+        let c1 = rx.try_recv().unwrap();
+        let c2 = rx.try_recv().unwrap();
+        assert_eq!(c1.rev, 1);
+        assert_eq!(c1.datos.as_deref(), Some(r#"{"ns":"a","state":{"n":1},"rev":1}"#));
+        assert_eq!(c2.rev, 2);
+        assert_eq!(c2.datos.as_deref(), Some(r#"{"ns":"a","state":{"n":2},"rev":2}"#));
+        assert_eq!(e.foto_con_revs(None), json!({ "a": { "n": 2 }, "b": { "n": 0 }, "_revs": { "a": 2, "b": 0 } }));
     }
 }

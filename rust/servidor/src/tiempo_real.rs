@@ -95,7 +95,7 @@ async fn eventos(State(app): State<App>, ctx: Ctx, uri: Uri) -> Response {
     let cambios = app.estado.suscribir();
     let (tx, rx) = mpsc::channel(16);
     let hola = valor!({ "id": id, "local": ctx.local }).to_string();
-    let todo = app.estado.foto(ctx.sesion.as_ref()).to_string();
+    let todo = app.estado.foto_con_revs(ctx.sesion.as_ref()).to_string();
     let _ = tx.try_send(format!("retry: 1500\n\n{}{}{}", evento("hello", &hola), evento("state", &todo), ping()));
     publicar_conteo(&app);
     tokio::spawn(atender(app, id, ctx.sesion.map(|s| s.id), cambios, senales, tx));
@@ -118,7 +118,7 @@ async fn atender(app: App, id: String, sid: Option<String>, mut cambios: broadca
                 // Se quedó atrás (una wifi lenta): recibe todo otra vez, como al reconectar.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     let sesion = sid.as_deref().and_then(|s| app.sesiones.de_id(s));
-                    evento("state", &app.estado.foto(sesion.as_ref()).to_string())
+                    evento("state", &app.estado.foto_con_revs(sesion.as_ref()).to_string())
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
@@ -142,7 +142,7 @@ fn para(app: &App, c: &Cambio, sid: Option<&str>) -> String {
     if sid.is_some() && sesion.is_none() {
         return evento("expired", "{}");
     }
-    evento("patch", &valor!({ "ns": c.ns, "state": app.estado.vista(&c.ns, &c.estado, sesion.as_ref()) }).to_string())
+    evento("patch", &valor!({ "ns": c.ns, "state": app.estado.vista(&c.ns, &c.estado, sesion.as_ref()), "rev": c.rev }).to_string())
 }
 
 /// El recuento se agrupa (uno cada 100 ms como mucho): con miles de conexiones a la vez, cada una lo reenviaba a todas.
@@ -207,8 +207,8 @@ mod pruebas {
         let mut cambios = app.estado.suscribir();
         app.estado.poner("orders", valor!({ "list": [2] }));
         let c = cambios.try_recv().unwrap();
-        assert_eq!(para(&app, &c, Some(&sid)), evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":"control"}}"#));
-        assert_eq!(para(&app, &c, None), evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":null}}"#));
+        assert_eq!(para(&app, &c, Some(&sid)), evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":"control"},"rev":1}"#));
+        assert_eq!(para(&app, &c, None), evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":null},"rev":1}"#));
         let admin = app.sesiones.usuarios.primer_admin().unwrap();
         app.sesiones.cerrar_usuario(&admin.id, None);
         assert_eq!(para(&app, &c, Some(&sid)), evento("expired", "{}"));
