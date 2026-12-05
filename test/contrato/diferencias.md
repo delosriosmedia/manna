@@ -1,0 +1,40 @@
+# Diferencias declaradas del contrato C1
+
+El contrato C1 compara por HTTP lo común entre **Manna web 1.73.2** y **Manna rust**. Por eso cada prueba comprueba campos concretos y nunca el objeto entero: lo que Manna rust añade se prueba aparte contra Manna rust, sin romper la referencia de Manna web.
+
+## Lo que Manna rust añade y C1 no compara
+
+Según las secciones 4, 5, 6 y 8 de `docs/plan-escritorio-rust.md`:
+
+1. **Clave de un solo uso por orden** (sección 8, punto 5 · fase E4): `web/core/api.js` enviará una clave única en cada `POST /api/action` para que una orden cuya respuesta se pierde en un corte de red no se aplique dos veces. C1 no exige ni compara esa clave.
+2. **Revisión de cada espacio** (sección 8, punto 2 · fase E4): los eventos `state` y `patch` de `GET /api/events` incluirán un número de revisión por espacio para detectar eventos perdidos. C1 compara los campos del contenido y admite propiedades adicionales en el evento y en cada espacio.
+3. **Clave del arranque** (sección 4 · fase E3): en Manna rust, apagar (`system.shutdown`), reiniciar (`system.restart`) y el explorador de archivos (E8) piden además una cookie de sesión de arranque (`HttpOnly` y `SameSite=Strict`) que solo recibe la ventana principal (o el arnés en pruebas sin ventana). En Manna web 1.73.2 basta `isLocal` y el permiso `system.admin`.
+4. **Cabecera `Host` para contar como equipo principal** (sección 5, regla 3 · fase E7): en Manna rust, una petición desde `127.0.0.1` con un `Host` ajeno se trata como dispositivo de la red y pide PIN (defensa contra DNS rebinding). Manna web 1.73.2 no revisa `Host`.
+5. **Latido más corto y espacios privados por conexión** (secciones 4 y 8): en Manna rust el `ping` pasa de 10 s a 5 s (E4) y los espacios del navegador integrado (E7) y del explorador/dispositivos (E8) se envían solo a conexiones locales. C1 no fija el intervalo entre `ping` ni exige una lista cerrada de espacios en `state`.
+
+## Órdenes y rutas de Manna web que E3 no lleva
+
+### Entran en fases posteriores (sus pruebas C1 se añaden al empezar cada fase)
+
+- **E4 (red local robusta):** `system.recheck` («un solo Manna a la vez»).
+- **E5 (himnario, medios, páginas web y programas):**
+  - Programas y disco: `tools.scan`, `tools.install`, `system.clean`, `GET /api/system/disk`.
+  - Himnario: `hymns.favorite`, `order.setTrack` (solo aplica a elementos `song`), `GET /api/hymns`, `GET /api/hymns/search`, `GET /api/hymns/:number`, `GET /api/hymns/:number/pista.mp4`.
+  - Medios: `media.rename`, `media.fit`, `media.youtube`, `media.youtubeMany`, `media.retry`, `media.subtitlesRemove`, `media.remove`, `media.categoryAdd`, `media.categoryRename`, `media.categoryRemove`, `media.categoryMove`, `media.order`, `media.categoryOrder`, `POST /api/media/images`, `POST /api/media/images/:id/thumb`, `POST /api/media/youtube/enlaces`, `POST /api/media/clips`, `POST /api/media/clips/:id/thumb`, `POST /api/media/clips/:id/subtitles`, `POST /api/media/clips/:id/original`.
+  - Páginas web: `web.add`, `web.rename`, `web.remove`, `POST /api/web`, `GET /paginas/:id`.
+- **E6 (presentaciones con DeckCraft):** `slides.finish`, `slides.rename`, `slides.live`, `slides.reconvert`, `slides.installFonts`, `slides.remove`, `GET /api/slides/:id/original`, `GET /api/slides/:id/fuentes`, `POST /api/slides/deckcraft`, `POST /api/slides`, `POST /api/slides/:id/pages/:n`, `POST /api/slides/powerpoint`, `POST /api/slides/letra`.
+- **E7 (navegador integrado):** `web.share`, `web.shareStop`, `POST /api/web/share/signal` (decisión 86).
+- **E10 (instalador y actualizador):** `system.checkUpdate`, `system.update` (sección 12).
+
+### Quedan fuera de esta versión (`despues`, secciones 1 y 16)
+
+- **14 órdenes:** `internet.set`, `internet.own` (2); `cloud.code`, `cloud.pair`, `cloud.hymnal` (3); `super.refresh`, `super.add`, `super.remove`, `super.set`, `super.access`, `super.plan`, `super.backup`, `super.backups`, `super.restore` (9).
+- **29 rutas:** las 17 de `/api/nube/` (`cloud`), las 5 de `/api/nube/super/` (`church`), las 2 de Google Drive (`super`), `POST /api/session/alta` (`users`) y las 4 rutas de himnario en la nube/R2 (`GET /himnos/:file`, `GET /himnos-letras/:dir/:file`, `GET /himnos-nube/:file`, `GET /himnos-letras-nube/:dir/:file`). En local, los himnos se sirven montando las carpetas locales, no por esas rutas.
+
+## Diferencias de conteo respecto a la sección 1 del plan
+
+La sección 1 del plan contó `62` rutas buscando `app.route(` en `server/` (`37` dentro y `25` en `despues`). Al inventariar todas las rutas registradas aparecen **68 rutas** (`39` dentro y `29` en `despues`):
+
+- `+4` rutas registradas con `router.route(` en el núcleo (`POST /api/action`, `GET /api/state`, `GET /api/events`, `POST /api/events/sound`).
+- `+2` rutas porque el bucle de `server/modules/system/index.js` registra 3 redirecciones con una sola llamada (`GET /presentador`, `GET /orden`, `GET /guion`).
+- `4` rutas del himnario (`GET /himnos/:file`, `GET /himnos-letras/:dir/:file`, `GET /himnos-nube/:file`, `GET /himnos-letras-nube/:dir/:file`) pasan a `despues` porque solo existen para R2 o un equipo emparejado con la nube.

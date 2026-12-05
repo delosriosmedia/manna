@@ -458,7 +458,9 @@ describe(`contrato C2: datos en disco (${BAJO_PRUEBA})`, () => {
 
   test('2. La huella de la lista de usuarios respeta el orden exacto de campos de Node', async () => {
     // 2a. Comprueba la lista ya escrita por el servidor en la prueba 1: JSON.parse preserva el orden en disco.
-    if (compartido) {
+    // Sin ella no vale saltarla: el orden al crear usuarios solo se ve aquí (2b reescribe usuarios que ya existen).
+    assert.ok(compartido, 'Necesita los datos generados en la prueba 1');
+    {
       const disco = leerJson(path.join(compartido.datos, 'usuarios.json'));
       const canonica = disco.list.map((u) => ({
         id: u.id,
