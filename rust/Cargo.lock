@@ -618,6 +618,7 @@ dependencies = [
  "axum",
  "chrono",
  "getrandom 0.3.4",
+ "manna-biblia",
  "manna-borde",
  "manna-datos",
  "percent-encoding",
