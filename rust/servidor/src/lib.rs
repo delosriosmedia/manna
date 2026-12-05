@@ -11,6 +11,7 @@ pub mod estado;
 mod estatico;
 pub mod funciones;
 pub mod http;
+pub mod modulos;
 pub mod sesiones;
 pub mod tareas;
 pub mod tiempo_real;
@@ -47,7 +48,7 @@ use tokio::sync::watch;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Para añadir un módulo: su archivo en `src/modulos/` y su función aquí.
-const MODULOS: [fn(&App) -> Router<App>; 0] = [];
+const MODULOS: [fn(&App) -> Router<App>; 2] = [modulos::sistema::registrar, modulos::usuarios::registrar];
 
 type Respuesta = Pin<Box<dyn Future<Output = Result<Value, HttpError>> + Send>>;
 type Manejador = Arc<dyn Fn(App, Ctx, Value) -> Respuesta + Send + Sync>;
