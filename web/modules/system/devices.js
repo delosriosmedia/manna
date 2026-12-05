@@ -67,7 +67,7 @@ export async function devicesBody(isLocal) {
       h('summary', {}, '¿No entra ningún celular?'),
       state.system.portBusy && h('p', {}, `El puerto 80 lo usa otro programa, así que Manna abrió en el ${state.system.port}: las direcciones guardadas sin puerto no abren. Cierra ese programa y reinicia Manna.`),
       h('p', { class: 'muted' }, 'Que el celular esté en la misma wifi que este equipo, no en la de invitados.'),
-      h('p', { class: 'muted' }, 'En Windows: la wifi tiene que estar como red Privada (Configuración → Red e Internet → Wi-Fi → la red → Tipo de perfil de red), y en el Firewall de Windows → «Permitir una aplicación», Node.js con la casilla «Privada» marcada.')));
+      h('p', { class: 'muted' }, 'En Windows: la wifi tiene que estar como red Privada (Configuración → Red e Internet → Wi-Fi → la red → Tipo de perfil de red), y en el Firewall de Windows → «Permitir una aplicación», Manna con la casilla «Privada» marcada.')));
   }
 
   // Desde la fase 35 cada persona entra con su nombre y su PIN (Ajustes → Usuarios).

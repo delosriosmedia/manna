@@ -4,10 +4,8 @@ import { icon } from '../../core/icons.js';
 import { prefs } from '../../core/prefs.js';
 import { chooseContent } from '../../core/contenido.js';
 import { createDisplayToggle, createStylePanel, createTestCardButton, describeDisplay } from '../projection/controls.js';
-import { netText } from '../system/conexion.js';
 import { openDevicesDialog } from '../system/devices.js';
 import { usersBody } from './usuarios.js';
-import { cloudBody } from './nube.js';
 
 // Módulo Ajustes: lo que se prepara antes de la reunión y no hace falta tener a mano durante ella.
 // Arriba, una fila con sus secciones para ir directo a una; los programas del equipo principal (la
@@ -18,15 +16,6 @@ function mount(el, ctx) {
   const screens = h('p', { class: 'muted' });
   const tools = h('div', { class: 'tools' });
   const version = h('p', { class: 'version' });
-  const net = h('p', { class: 'muted' });
-  const netLink = h('a', { target: '_blank', rel: 'noopener' });
-  const netAddress = h('p', { class: 'net-address', hidden: true }, netLink,
-    h('button', { class: 'btn', onclick: guard(async () => {
-      await navigator.clipboard.writeText(netLink.href);
-      toast('Dirección copiada.');
-    }) }, icon('copy', 15), 'Copiar'));
-  const netToggle = h('button', { class: 'btn', onclick: guard(() => action('internet.set', { on: !state.internet?.on })) });
-  const netOwn = h('button', { class: 'btn', onclick: () => openOwnTunnel() });
 
   // Espacio en disco: lo subido o descargado desde Manna, con un botón de borrar en cada categoría.
   const diskList = h('div', { class: 'disk-list' });
@@ -78,10 +67,6 @@ function mount(el, ctx) {
         screens, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: guard(() => openDevicesDialog(ctx.isLocal)) }, icon('qr-code', 16), 'Conectar un dispositivo'))),
       section('Usuarios', 'Usuarios', 'Quién puede entrar en las funciones de control y en cuáles. Cada persona entra con su nombre y su PIN; el equipo principal entra sin PIN, como administrador.',
         ...usersBody(ctx.user)),
-      section('Internet', 'Conexión por internet', 'Para usar Manna desde fuera de la iglesia. Desde internet todo pide entrar con nombre y PIN, también la pantalla de proyección.',
-        net, netAddress, ctx.isLocal && h('div', { class: 'row', style: 'flex-wrap: wrap;' }, netToggle, netOwn)),
-      section('Nube', 'Nube de la iglesia', 'Para preparar el culto desde casa. Este equipo se empareja con la nube de su iglesia con un código que da «Administrar la iglesia»; solo uno puede ser el equipo oficial.',
-        ...cloudBody()),
       section('Programas', 'Programas del equipo principal', 'Lo que Manna usa para convertir videos, descargar de YouTube y abrir presentaciones. Ninguno que falte impide abrir Manna.',
         tools, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/requisitos') }, icon('check-circle', 16), 'Revisar el equipo'))),
       section('Contenido', 'Carpeta de contenido', 'Las biblias, el himnario y los videos y audios de la iglesia. Al cambiarla, Manna usa la nueva al momento, sin reiniciar; la anterior queda como estaba.',
@@ -96,7 +81,7 @@ function mount(el, ctx) {
         h('div', { class: 'label' }, 'Tamaño de la interfaz'),
         h('div', { class: 'ui-size' }, h('span', { class: 'ui-a', 'aria-hidden': 'true' }, 'A'), sizeSlider, h('span', { class: 'ui-a big', 'aria-hidden': 'true' }, 'A')),
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/') }, icon('arrows-left-right', 16), 'Cambiar de función'))),
-      ctx.isLocal && section('Apagar', 'Apagar o reiniciar', 'Manna funciona sin ventana propia. Al apagarlo se cierra la proyección y los demás dispositivos se desconectan. Reiniciarlo sirve para terminar una actualización: vuelve a abrirse solo.',
+      ctx.isLocal && section('Apagar', 'Apagar o reiniciar', 'Al apagarlo se cierra la proyección y los demás dispositivos se desconectan. Reiniciarlo sirve para terminar una actualización: vuelve a abrirse solo.',
         h('div', { class: 'row', style: 'flex-wrap: wrap;' },
           h('button', { class: 'btn', onclick: askRestart }, icon('arrow-clockwise', 16), 'Reiniciar Manna'),
           h('button', { class: 'btn danger', onclick: askShutdown }, icon('power', 16), 'Apagar Manna'))),
@@ -135,35 +120,6 @@ function mount(el, ctx) {
         toast(`Actualizando ${t.name}. El avance está en la cola del culto.`);
       }) }, icon('arrow-clockwise', 15), t.installing ? 'Actualizando…' : 'Actualizar'))));
   });
-  subscribe('internet', (s) => {
-    net.textContent = netText(s);
-    net.classList.toggle('warn', Boolean(s.error));
-    netAddress.hidden = !(s.on && s.url);
-    if (s.url) {
-      netLink.href = s.url;
-      netLink.textContent = s.url;
-    }
-    netToggle.replaceChildren(icon('power', 15), s.on ? 'Apagar' : 'Encender');
-    netOwn.textContent = s.own ? 'Cambiar el dominio propio' : 'Usar un dominio propio';
-  });
-  // Un túnel propio de Cloudflare: su clave (no se vuelve a mostrar) y la dirección que se le dio.
-  function openOwnTunnel() {
-    const token = h('input', { class: 'input', type: 'password', autocomplete: 'off', placeholder: 'Clave del túnel (empieza por eyJ…)', 'aria-label': 'Clave del túnel' });
-    const address = h('input', { class: 'input', placeholder: 'https://manna.tuiglesia.org', 'aria-label': 'Dirección' });
-    const save = (value) => guard(async () => {
-      await action('internet.own', value ? { token: token.value, address: address.value } : { token: '' });
-      box.close();
-      toast(value ? 'Dominio propio guardado.' : 'Se usará el túnel rápido, con una dirección nueva cada vez.');
-    });
-    const box = dialog('Dominio propio',
-      h('p', { class: 'muted' }, `En el panel de Cloudflare (Zero Trust → Networks → Tunnels), crea un túnel, dale la dirección de tu dominio y que lleve a http://localhost:${location.port || '80'}. Copia aquí la clave que te muestra (puedes pegar la orden entera).`),
-      h('div', { class: 'net-own' }, token, address),
-      h('div', { class: 'row', style: 'justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 14px;' },
-        state.internet?.own && h('button', { class: 'btn', onclick: save(false) }, 'Quitar el dominio propio'),
-        h('button', { class: 'btn', onclick: () => box.close() }, 'Cancelar'),
-        h('button', { class: 'btn primary', onclick: save(true) }, 'Guardar')));
-    token.focus();
-  }
 
   subscribe('conexiones', ({ porRol = {} }) => {
     const n = (role) => porRol[role] || 0;
@@ -257,5 +213,4 @@ function mount(el, ctx) {
 export default {
   // full: en el celular se abre siempre completo (no tiene una versión reducida).
   id: 'ajustes', name: 'Ajustes', icon: 'gear-six', place: 'bottom', full: true, mount,
-  needs: [{ tools: ['navegador'], feature: 'abrir sola la proyección en la segunda pantalla de este equipo' }],
 };
