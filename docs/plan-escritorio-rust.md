@@ -370,7 +370,7 @@ Se guardan en un archivo y se miden antes de cada versión que vaya a una iglesi
 - **Buscar en la Biblia** (medido el 2026-12-05 con lo de E4, sin ventanas, en la RVR1960): percentil 95 de 4,3 ms en 100 búsquedas (mediana 2,8 ms). Meta, 30 ms: **se cumple**. La memoria del servidor con dos biblias cargadas, 42 MB; el arranque, 2,1 s la primera vez desde una carpeta nueva.
 - **Con la app de Tauri en el PC de Leidy** (2026-12-05, en su sesión, en ventana y sin segunda pantalla, con permiso del dueño):
   - **Ventana visible:** 0,33 s la primera vez, y 0,28 y 0,36 s después. Meta, 1 s: **se cumple**.
-  - **Control usable** (la página conectada): 4,6 s la primera vez, 3,7 s y 2,8 s después. Meta, 2 s: **no se cumple**; lo decide el dueño (decisión 90, condición 2).
+  - **Control usable** (la página conectada): 4,6 s la primera vez, 3,7 s y 2,8 s después. Meta, 2 s: **no se cumple**. El dueño decidió mantener la meta y buscar cómo bajarlo (2026-12-05): es la parte 1 de E5.
   - **Memoria con el control abierto:** 220 MB privados (36 de la app con el servidor dentro y 184 de sus seis procesos de WebView2); 355 MB de conjunto de trabajo. Meta con control y proyección, 600 MB; la proyección no se midió porque no había segunda pantalla.
   - **«Siguiente» desde un celular por wifi** (el iPhone del dueño, por cable con `safaridriver`): de la orden a ver el cambio en el propio celular, mediana 23 ms y percentil 95 de 25 ms en 20 toques. Meta, 150 ms: **se cumple**. Del toque a la proyección pintada no se pudo medir sin segunda pantalla.
 - **Sin medir:** la proyección en la segunda pantalla, la escala de Windows y la memoria con la proyección abierta.
@@ -693,7 +693,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
 
 - **Medido el 2026-12-05, con las partes 0 a 5, 8 y 9 hechas** (tanda corta del banco en GitHub, contra Manna rust): las 7 metas se cumplen en Windows y en Mac. «Wifi dormido» avisa a los 11,0 s en Windows y a los 11,1 s en Mac (Manna web, 29,6 s); la página congelada vuelve al momento; la orden en pleno corte queda una vez; y tras cambiar de dirección la página se pasa a otra del mismo Manna a los 10,9 s y 10,8 s. Para medirlo bien, en todos los casos salvo «Cambio de dirección» el Chrome del banco solo llega al servidor por el intermediario: en Windows la página se escapaba por `manna.local`. Faltan la parte 6 (el cortafuegos), la 7 («Probar la conexión») y el cierre.
 - **Decidido por el dueño** (decisión 91): E4 aprobada, el PIN otra vez tras cambiar de dirección, Q5 (los usuarios) y Q11. **Espera al PC de Leidy:** la parte 6, la lista de equipos de verdad y el cable y el wifi a la vez.
-- **Cerrada el 2026-12-05, salvo lo que pide hardware que no hubo:** cable y wifi a la vez, una red Pública de verdad y reiniciar el enrutador con un culto andando. Las 11 partes hechas; la tanda corta del banco cumple sus 7 metas en GitHub (Windows y Mac) en cada cambio, y la acelerada, las suyas en el Mac. Queda por decidir el control usable en el equipo mínimo (2,8 s; meta, 2 s; sección 9). La primera tanda de 2 horas en GitHub corre el lunes. **Pendiente:** en el Mac de GitHub, a veces un Manna (web o rust) dice que escucha y no contesta en 60 s; pasó cuatro veces el 2026-12-05 y al relanzar pasa. También se arreglaron dos pruebas de E3 que fallaban a veces en Windows (`rust/datos`, por tiempo, y `rust/borde`, por un puerto demasiado alto).
+- **Cerrada el 2026-12-05, salvo lo que pide hardware que no hubo:** cable y wifi a la vez, una red Pública de verdad y reiniciar el enrutador con un culto andando. Las 11 partes hechas; la tanda corta del banco cumple sus 7 metas en GitHub (Windows y Mac) en cada cambio, y la acelerada, las suyas en el Mac. El control usable (2,8 s; meta, 2 s) se trabaja en E5, parte 1, por decisión del dueño. La primera tanda de 2 horas en GitHub corre el lunes. **Pendiente:** en el Mac de GitHub, a veces un Manna (web o rust) dice que escucha y no contesta en 60 s; pasó cuatro veces el 2026-12-05 y al relanzar pasa. También se arreglaron dos pruebas de E3 que fallaban a veces en Windows (`rust/datos`, por tiempo, y `rust/borde`, por un puerto demasiado alto).
 - **Siguiente paso:** E5.
 
 ### E5 · Lo que suena: himnario, medios y páginas
@@ -709,6 +709,29 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - Una conversión no le quita cuadros a lo que suena.
   - En un equipo sin Node.js ni Deno, la descarga de YouTube de la prueba funciona.
   - Las pruebas del contrato de esos módulos, escritas al empezar la fase, pasan contra Manna rust.
+- **Propuesta de cómo se hace** (2026-12-05, **sin aprobar**). Cada parte en su rama `e5-<parte>`, juntada a `app`, con sus pruebas del contrato escritas antes que su código y vistas fallar contra Manna rust. Son 35 órdenes y rutas del inventario (20 de medios, 5 del himnario, 5 de páginas, 2 de programas, 2 de sistema y 1 del orden) y unas 3.400 líneas de Manna web: medios 1.740, himnario 800, programas 620 y páginas 260.
+  0. **El contrato de E5, antes del código:** C1 de las 35 entradas, contra Manna web, con los programas de mentira que ya hay (`scripts/lib/yt-dlp-falso.mjs`, `himnario-falso.mjs`, el ffmpeg que fabrica videos) y la lista de diferencias al día.
+  1. **El arranque del control en 2 s** (decisión del dueño, 2026-12-05: se mantiene la meta). Medir en el PC de Leidy dónde se van los 2,8 s (crear WebView2, cargar la página, primer estado) y recortar lo que se pueda; va primero porque cada parte siguiente suma a la página.
+  2. **Los programas externos** (`server/core/tools.js` e `install.js`): el catálogo en Rust, detectar, instalar solo de las direcciones fijadas y con su huella, `tools.scan` y `tools.install`, y lanzar siempre con lista de argumentos y atados a la app (en Windows, el job ya los cierra). El «Node.js para YouTube» se baja siempre (sección 3).
+  3. **El himnario:** catálogo (los videos mandan), letras, búsqueda, favoritos, la pista instrumental (copia con la segunda pista de sonido, sin recodificar) y «Letras sin música».
+  4. **Medios, la biblioteca:** imágenes, categorías y su orden, subir, renombrar y quitar.
+  5. **Medios, lo que suena:** videos y audios, la conversión con ffmpeg (una a la vez, con prioridad baja y cediendo el paso a lo que suena), las copias de vista previa, los subtítulos y el original para el equipo principal.
+  6. **YouTube** con yt-dlp: varios enlaces, la cola, reintentos y ponerlo al día.
+  7. **Páginas web:** agregar, encerrar las propias (`/paginas/:id`) y, en una capa, mirar si la página contesta antes de cargarla (el atajo que quedó de E3).
+  8. **Los ajustes por equipo** de la sección 9 (video de fondo del control, cristal, conversiones), cada uno con su medida, su umbral y su aviso.
+  9. **Cierre:** en el PC de Leidy, un himno a 1080p con el control abierto (cuadros perdidos y procesador), en reposo, cerrar yt-dlp con sus hijos, la conversión que se corta al sonar, el codificador de la gráfica, las flechas de una página en su ventana y los nombres con tilde. La tanda acelerada del banco y el contrato entero.
+- **Ruta ODD:** grande (varias sesiones) · riesgo medio (programas externos y archivos grandes) · ramas `e5-*` juntadas a `app` · `git revert` del merge de cada parte · empezar por las partes 0 y 1.
+- **Reparto propuesto** (antes de cada encargo se pregunta el modelo, como pide el enrutador):
+
+  | Parte | Quién | Por qué |
+  | --- | --- | --- |
+  | 0, 3, 4 y 7 | Gemini 4 Neon · medium escribe; Opus corre y revisa | Se traducen de Manna web con la especificación cerrada |
+  | 1 | Opus | Medir en el PC de Leidy y decidir qué recortar |
+  | 2, 5 y 6 | Neon · high; Opus revisa | Programas externos, descargas con huella y procesos que hay que cerrar: riesgo |
+  | 8 | Opus decide; Neon · high escribe | Umbrales y avisos que se ven |
+  | 9 | Opus | El PC de Leidy y leer los resultados |
+
+- **Necesita:** la **segunda pantalla** conectada al PC de Leidy para el himno al aire (la meta de cuadros perdidos se mide en la proyección), y su permiso para leer (sin tocar) el himnario de su carpeta `Contenido`, o copiar unos himnos de prueba.
 - **Siguiente paso:** E6.
 
 ### E6 · Las presentaciones, con DeckCraft
