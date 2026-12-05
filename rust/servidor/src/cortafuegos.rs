@@ -26,13 +26,15 @@ const TOPE_SALIDA: u64 = 1024 * 1024;
 
 // Guion fijo: la ruta del programa llega solo por MANNA_PROGRAMA y los enumerados salen como texto en UTF-8.
 #[cfg(windows)]
+// Las reglas se leen con el objeto COM del cortafuegos: Get-NetFirewallApplicationFilter no devuelve nada sin
+// administrador, y Manna corre como usuario normal (visto en el PC de Leidy, 2026-12-05).
 const GUION: &str = "\
 $ErrorActionPreference = 'Stop'; \
 $ProgressPreference = 'SilentlyContinue'; \
 [Console]::OutputEncoding = [Text.Encoding]::UTF8; \
 $p = @(Get-NetFirewallProfile | ForEach-Object { @{ Name = [string]$_.Name; Enabled = [string]$_.Enabled } }); \
-$f = if ($env:MANNA_PROGRAMA) { @(Get-NetFirewallApplicationFilter -Program $env:MANNA_PROGRAMA -ErrorAction SilentlyContinue) } else { @() }; \
-$r = if ($f.Count -gt 0) { @($f | Get-NetFirewallRule -ErrorAction SilentlyContinue | ForEach-Object { @{ Enabled = [string]$_.Enabled; Direction = [string]$_.Direction; Action = [string]$_.Action; Profile = [string]$_.Profile } }) } else { @() }; \
+$fw = New-Object -ComObject HNetCfg.FwPolicy2; \
+$r = if ($env:MANNA_PROGRAMA) { @($fw.Rules | Where-Object { $_.ApplicationName -and ($_.ApplicationName -ieq $env:MANNA_PROGRAMA) } | ForEach-Object { $pf = [int]$_.Profiles; @{ Enabled = [string]$_.Enabled; Direction = $(if ($_.Direction -eq 1) { 'Inbound' } else { 'Outbound' }); Action = $(if ($_.Action -eq 1) { 'Allow' } else { 'Block' }); Profile = $(if ($pf -eq 2147483647) { 'Any' } else { (@(@('Domain', 1), @('Private', 2), @('Public', 4)) | Where-Object { $pf -band $_[1] } | ForEach-Object { $_[0] }) -join ', ' }) } }) } else { @() }; \
 $n = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { @{ InterfaceAlias = [string]$_.InterfaceAlias; NetworkCategory = [string]$_.NetworkCategory } }); \
 @{ profiles = $p; rules = $r; networks = $n } | ConvertTo-Json -Depth 4 -Compress";
 
@@ -308,6 +310,9 @@ mod pruebas {
         let sin = con.replace(r#""rules":[{"Profile":"Private, Public","Direction":"Inbound","Action":"Allow","Enabled":"True"},{"Profile":"Private, Public","Direction":"Inbound","Action":"Allow","Enabled":"True"}]"#, r#""rules":{}"#);
         assert_eq!(analizar_json(con).unwrap(), serde_json::json!({ "rule": true, "public": [], "enabled": true }));
         assert_eq!(analizar_json(&sin).unwrap(), serde_json::json!({ "rule": false, "public": [], "enabled": true }));
+        // Con el objeto COM, sin administrador y una sola regla: PowerShell la escribe como objeto suelto.
+        let com = r#"{"profiles":[{"Name":"Domain","Enabled":"True"},{"Name":"Private","Enabled":"True"},{"Name":"Public","Enabled":"True"}],"networks":[{"InterfaceAlias":"Tailscale","NetworkCategory":"Private"},{"InterfaceAlias":"Wi-Fi","NetworkCategory":"Private"}],"rules":{"Profile":"Private","Direction":"Inbound","Action":"Allow","Enabled":"True"}}"#;
+        assert_eq!(analizar_json(com).unwrap(), serde_json::json!({ "rule": true, "public": [], "enabled": true }));
     }
 
     #[test]
