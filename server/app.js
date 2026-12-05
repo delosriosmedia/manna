@@ -98,6 +98,28 @@ async function retire(port) {
   return false;
 }
 
+// Un solo arranque a la vez con estos datos. Con varios clics seguidos en el icono, cada copia miraba si ya había
+// un Manna antes de que el primero abriera su puerto, y arrancaban todas (Nueva Vida, 2026-12-05: tres a la vez).
+const STARTING = path.join(DATA, 'arrancando.txt');
+function takeStart(again = true) {
+  try {
+    fs.mkdirSync(DATA, { recursive: true });
+    fs.writeFileSync(STARTING, String(process.pid), { flag: 'wx' });
+    return true;
+  } catch (e) {
+    if (e.code !== 'EEXIST') return true; // sin poder escribir el candado, se arranca como antes
+  }
+  try {
+    process.kill(Number(fs.readFileSync(STARTING, 'utf8')), 0);
+    return false; // otro está arrancando ahora mismo
+  } catch { /* quedó de un arranque que se cortó */ }
+  fs.rmSync(STARTING, { force: true });
+  return again && takeStart(false);
+}
+const freeStart = () => {
+  try { if (fs.readFileSync(STARTING, 'utf8') === String(process.pid)) fs.rmSync(STARTING, { force: true }); } catch { /* no lo tenía */ }
+};
+
 async function run() {
   const options = {
     rootDir: ROOT,
@@ -110,6 +132,11 @@ async function run() {
   let app = createApp(options);
   if (app.cloud) return runInCloud(app);
 
+  process.once('exit', freeStart);
+  if (!takeStart()) {
+    // Se espera a que el otro abra su puerto (el primer arranque tarda: revisa los programas del equipo) y se muestra el suyo.
+    for (let i = 0; i < 240 && !(await findRunning(app)); i += 1) await new Promise((resolve) => { setTimeout(resolve, 250); });
+  }
   const running = await findRunning(app);
   // El que está abierto arrancó con otro código (Manna se actualizó mientras tanto): se cierra y
   // se abre el actual. Si no se deja cerrar, se muestra el que hay, como siempre.
@@ -164,6 +191,7 @@ async function run() {
   // animaciones si esta versión de Manna pide otra (al rato, para no estorbar el arranque; uno tras otro).
   if (BACKGROUND) setTimeout(() => ['yt-dlp', 'node', 'deckcraft-web'].reduce((done, id) => done.then(() => app.tools.freshen(id)).catch(() => {}), Promise.resolve()), 30_000).unref();
   const port = await app.listen();
+  freeStart();
   await app.services.network.refresh();
   const entry = app.tools.entry();
 

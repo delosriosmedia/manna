@@ -101,3 +101,32 @@ test('Manna nota que se actualizó estando abierto, y al pulsar el icono la copi
   assert.ok(third, 'vuelve a abrirse sola');
   assert.deepEqual([third.id, third.build], [id, second.build]);
 });
+
+test('varios clics seguidos en el icono abren un solo Manna (Nueva Vida, 2026-12-05)', async () => {
+  // Sus propios datos y su puerto: tres copias a la vez, como cuando el icono tarda y se pulsa otra vez.
+  const port = PORT + 50;
+  const env = {
+    ...process.env, PORT: String(port), MANNA_NO_OPEN: '1', MANNA_SIN_VENTANA: '1', MANNA_SIN_HTTPS: '1', MANNA_NAME: 'manna-prueba-clics', MANNA_HOST: '127.0.0.1',
+    MANNA_DATA: path.join(tmp, 'datos-clics'), MANNA_BIBLIAS: path.join(tmp, 'biblias'), MANNA_FALTA: 'navegador,ffmpeg,yt-dlp',
+  };
+  // Datos que ya existen, como en una iglesia: con su identificador, que es como una copia reconoce a la otra.
+  fs.mkdirSync(env.MANNA_DATA, { recursive: true });
+  fs.writeFileSync(path.join(env.MANNA_DATA, 'ajustes.json'), JSON.stringify({ id: 'c1c5c1c5c1c5c1c5' }));
+  const three = [0, 1, 2].map(() => {
+    const child = spawn(process.execPath, ['server/index.js'], { cwd: copy, stdio: 'ignore', env });
+    child.exited = new Promise((resolve) => { child.on('exit', resolve); });
+    children.push(child);
+    return child;
+  });
+  const codes = await Promise.all(three.map((c) => within(c.exited, 12_000)));
+  const left = codes.filter((c) => c === 'sin respuesta').length;
+  assert.equal(left, 1, `quedan abiertas ${left} copias (salidas: ${codes.join(', ')})`);
+  assert.deepEqual(codes.filter((c) => c !== 'sin respuesta'), [0, 0], 'las otras dos solo muestran el control y se cierran bien');
+  for (let p = port + 1; p <= port + 3; p += 1) {
+    assert.equal(await fetch(`http://127.0.0.1:${p}/api/ping`, { signal: AbortSignal.timeout(500) }).then(() => true, () => false), false, `nada en el puerto ${p}`);
+  }
+  assert.equal(fs.existsSync(path.join(tmp, 'datos-clics', 'arrancando.txt')), false, 'el candado se suelta al abrir el puerto');
+  const open = three.find((c, i) => codes[i] === 'sin respuesta');
+  open.kill();
+  await open.exited;
+});
