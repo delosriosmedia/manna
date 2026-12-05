@@ -17,6 +17,13 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-05 · Claude Code · Claude Opus 5.5 (1.73.3, varias copias en Nueva Vida)
+
+Rama: `fix-una-copia` (pasada a `main`) · Commit: `4027a29` y este
+
+- Hecho: en el equipo de Nueva Vida (por SSH, alias `iglesia-nv`) corrían tres copias de Manna 1.71.1 sobre los mismos datos, abiertas en 7 s (se pulsó el icono varias veces) en los puertos 80, 8001 y 8002: peleaban la proyección («Encender» no hacía nada y luego «sin pantalla»). Se apagaron con «Apagar» por la API. Arreglo: un candado `arrancando.txt` en la carpeta de datos mientras arranca (`server/app.js`), con su prueba en `test/arranque.test.js`, que falla sin el candado. Publicada la 1.73.3 y desplegada en `pruebas`, `admin` y `nv`.
+- Para el siguiente: el equipo de `nv` se actualiza al abrir Manna. Tiene tres pantallas (la del portátil, una BenQ de 27" y una LG) y el dueño usa ahí otra app, «Himnario»: no cerrarla ni hacer sonar nada. Manna rust debe impedir lo mismo (una sola copia por carpeta de datos).
+
 ## 2026-11-28 · Orca · Claude Opus 5.5 (fase 53)
 
 Rama: `fase-53` (con `fase-53-web` juntada) · Commits: de `2808812` al de los documentos
