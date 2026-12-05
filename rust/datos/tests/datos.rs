@@ -172,6 +172,17 @@ fn respalda_lo_que_va_una_sola_vez() {
 }
 
 #[test]
+fn no_respalda_otra_vez_si_ya_hay_un_respaldo() {
+    let t = Temporal::nueva();
+    let d = &t.0;
+    fs::create_dir_all(d.join("respaldo-2026-01-01-000000")).unwrap();
+    let a = Archivo::abrir(d, "textos", json!({}));
+    a.guardar(json!({ "list": [] })).unwrap();
+    a.vaciar().unwrap();
+    assert_eq!(respaldos(d).len(), 1, "un arranque nuevo no deja otro respaldo");
+}
+
+#[test]
 fn conserva_los_campos_desconocidos_en_su_orden() {
     let t = Temporal::nueva();
     escribir(&t.0.join("ajustes.json"), r#"{"zeta":1,"campoDesconocido":{"origen":"1.73.2","marca":1},"alfa":[3,2,1],"port":80}"#);

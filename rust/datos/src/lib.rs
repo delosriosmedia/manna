@@ -158,7 +158,11 @@ fn respaldar(datos: &Path) -> io::Result<()> {
     if hechas.get_or_insert_with(HashSet::new).contains(&clave) {
         return Ok(());
     }
-    if datos.is_dir() {
+    // Una vez por carpeta, no en cada arranque: un respaldo completo dice que Manna rust ya escribió aquí antes.
+    let ya = fs::read_dir(datos).is_ok_and(|mut it| {
+        it.any(|e| e.is_ok_and(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("respaldo-") && !n.ends_with(".parcial"))))
+    });
+    if datos.is_dir() && !ya {
         let (dia, hora) = ahora();
         let final_ = datos.join(format!("respaldo-{dia}-{hora}"));
         let parcial = datos.join(format!("respaldo-{dia}-{hora}.parcial"));
