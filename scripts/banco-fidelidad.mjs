@@ -95,7 +95,7 @@ async function correr(casos, destino) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'manna-fidelidad-'));
   const datos = path.join(base, 'data');
   fs.mkdirSync(path.join(datos, 'herramientas'), { recursive: true });
-  fs.copyFileSync(DECKCRAFT, path.join(datos, 'herramientas', 'deckcraft-cli'), fs.constants.COPYFILE_FICLONE);
+  fs.copyFileSync(DECKCRAFT, path.join(datos, 'herramientas', path.basename(DECKCRAFT)), fs.constants.COPYFILE_FICLONE); // en Windows, con su .exe
   const env = { MANNA_FALTA: 'navegador,ffmpeg,yt-dlp,node,cloudflared,deckcraft-web,powerpoint' };
   // Las inventadas llevan sus letras en una carpeta propia (la de Manna, no la del equipo); las reales, las del equipo.
   const esReal = Object.values(casos).some((c) => c.real);
