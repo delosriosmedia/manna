@@ -465,7 +465,13 @@ fn relanzar(app: &App) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        orden.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // La copia nueva sale del job de la app, que Windows cierra entero cuando la vieja termina (CREATE_BREAKAWAY_FROM_JOB).
+        // Si quien lanzó a Manna no lo permite, se relanza como antes.
+        orden.creation_flags(0x0800_0000 | 0x0100_0000); // CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB
+        if orden.spawn().is_ok() {
+            return;
+        }
+        orden.creation_flags(0x0800_0000);
     }
     if let Err(e) = orden.spawn() {
         eprintln!("No se pudo volver a abrir Manna: {e}");

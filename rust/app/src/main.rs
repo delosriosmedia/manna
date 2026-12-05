@@ -22,7 +22,9 @@ fn atar_hijos() {
             return eprintln!("No se pudo crear el job de Windows");
         }
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // BREAKAWAY_OK: solo la copia que abre «Reiniciar» sale del job (la pide con CREATE_BREAKAWAY_FROM_JOB); si no, moría
+        // con esta (visto en el PC de Leidy, 2026-12-05). Lo demás que lanza la app sigue atado.
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         let puesto = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const core::ffi::c_void, std::mem::size_of_val(&info) as u32) != 0;
         if !(puesto && AssignProcessToJobObject(job, GetCurrentProcess()) != 0) {
             eprintln!("No se pudo atar la app al job de Windows");
