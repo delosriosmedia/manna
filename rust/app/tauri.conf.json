@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Manna",
+  "version": "0.0.1",
+  "identifier": "es.manna-iglesia.manna",
+  "build": { "frontendDist": "ui" },
+  "app": { "windows": [], "security": { "csp": null } },
+  "bundle": {
+    "active": false,
+    "icon": ["../../web/icono.png", "../../instalacion/icono/manna.icns", "../../instalacion/icono/manna.ico"]
+  }
+}

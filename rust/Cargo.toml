@@ -1,7 +1,7 @@
 # Manna rust (docs/plan-escritorio-rust.md): un programa con su servidor. Cada parte es una biblioteca;
 # `servidor` las junta y es el ejecutable (también sin ventanas, para el contrato de test/contrato/).
 [workspace]
-members = ["servidor", "biblia", "borde", "datos"]
+members = ["servidor", "biblia", "borde", "datos", "app"]
 resolver = "2"
 
 [workspace.package]
@@ -17,9 +17,13 @@ tokio-stream = { version = "=0.1.17", features = ["sync"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 # preserve_order: los campos se escriben en el orden en que se ponen (la huella de usuarios depende de eso).
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+# La ventana: Tauri con las versiones de la prueba E1 (el servidor no depende de él).
+tauri = { version = "=2.13.0" }
+tauri-build = { version = "=2.8.0" }
 manna-biblia = { path = "biblia" }
 manna-borde = { path = "borde" }
 manna-datos = { path = "datos" }
+manna-servidor = { path = "servidor" }
 
 [profile.release]
 codegen-units = 1
