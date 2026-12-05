@@ -285,11 +285,7 @@ Lo que ya está bien y se conserva: el estado completo al reconectar, el QR con 
 5. **Una orden no se aplica dos veces.** Cada orden lleva una clave de un solo uso que pone `web/core/api.js`. Si la respuesta se pierde en un corte, la pantalla pregunta al volver si esa orden se hizo, en vez de dejar a la persona adivinar. Resuelve el pendiente N1-5-1 (`docs/PLAN.md`, sección 11). **Nunca se guardan órdenes para mandarlas después:** un «Siguiente» que llega tarde es peor que uno que no llega.
 6. **Celulares que duermen el wifi.** Al volver a la vista, la pantalla se marca como «sin confirmar» de inmediato y apaga «Siguiente» hasta que llega el primer evento; si el último latido tiene más de 7 s, reconecta ya. Se conserva el video mudo que mantiene la pantalla encendida. Sin comprobar: cuánta batería gasta.
 7. **Varias tarjetas de red.** Los cambios de red llegan como avisos del sistema, en vez de la revisión cada 10 s, y el QR se rehace en un segundo. Con dos redes reales (cable y wifi), «Dispositivos» muestra un QR por red, con el nombre de la tarjeta.
-8. **Si la dirección cambia, la pantalla busca la otra.** La página guarda las direcciones del servidor. Si la suya deja de contestar 10 s, prueba las otras con `GET /api/ping` y, si contesta el mismo Manna, ofrece seguir ahí. Para no repetir el PIN usa un pase:
-   - Lo recibe por el flujo de eventos mientras está conectada, y lo guarda solo en memoria. Se renueva cada 10 minutos y vale 20: así no está vencido cuando la dirección cambia a mitad de un culto.
-   - Es de un solo uso y está atado a esa sesión.
-   - La página lo entrega con un formulario a una sola ruta de la dirección nueva. Esa ruta es la única excepción a «una orden de otro sitio se rechaza» (`server/core/router.js:281`): consume el pase, deja la cookie de sesión y vuelve a la pantalla. El pase no va en la dirección.
-   - Es una credencial más en la página, que hoy no guarda ninguna (`server/core/sessions.js:177`). Si E4 muestra que no compensa, se vuelve a pedir el PIN, como hoy.
+8. **Si la dirección cambia, la pantalla busca la otra.** La página guarda las direcciones del servidor. Si la suya deja de contestar 10 s, prueba las otras con `GET /api/ping` y, si contesta el mismo Manna, ofrece seguir ahí. **En la dirección nueva pide otra vez el nombre y el PIN, como hoy** (decisión 91). Se descartó por ahora un pase de un solo uso para no repetir el PIN: sería una credencial más en la página, que hoy no guarda ninguna (`server/core/sessions.js:177`), y la única excepción a «una orden de otro sitio se rechaza» (`server/core/router.js:281`). Se puede sumar después si en la práctica estorba.
 9. **`manna.local` es un atajo, no un requisito.** Ya es así en Manna web. Lo nuevo es la prueba con el nombre apagado.
 10. **La regla del cortafuegos.** El instalador de Tauri instala para el usuario, sin permiso de administrador, y así las actualizaciones tampoco lo piden. Crear la regla sí lo pide: se hace con una sola orden elevada, al instalar, y Windows muestra su aviso de permiso una vez (decisión Q2). Como la regla va por la ruta del programa, que no cambia al actualizar, no se repite. Al abrirse, Manna rust revisa que la regla exista y que la red esté como privada; si no, lo dice en «Dispositivos» con el paso para arreglarlo. En Mac, el cortafuegos del sistema hay que encenderlo a mano; encendido, deja pasar solas a las apps firmadas por una autoridad reconocida, y a Manna rust, que por ahora no lleva esa firma, le pregunta. Sin comprobar: si vuelve a preguntar tras cada actualización.
 11. **Una prueba de conexión para quien instala.** Desde un celular, «Probar la conexión» mide durante 30 s la ida y vuelta y si el flujo se corta, y dice en una frase si la wifi sirve para el culto.
@@ -654,10 +650,10 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - La lista de equipos de verdad pasa en el PC de Leidy, con dos celulares.
   - Sin la regla del cortafuegos, o con la red como pública, «Dispositivos» lo dice con el paso para arreglarlo.
   - Quitar la clave de un solo uso hace que una orden se aplique dos veces. Se ve fallar.
-  - Un pase usado dos veces, o vencido, no deja entrar.
+  - Tras cambiar de dirección, la pantalla la encuentra sola y pide el PIN (decisión 91).
 - **Punto de partida** (banco de red, tanda corta, contra Manna rust en el Mac, 2026-12-05): da lo mismo que Manna web (sección 8), porque la página es la misma. Con el wifi dormido avisa a los 29,6 s; la orden enviada en pleno corte queda dos veces y la pantalla dice que salió bien; con la red dormida avisa a los 25 s; la página congelada no se marca; no busca la dirección nueva; con la red mala, cada orden tarda unos 0,6 s y la página, 23,7 s en cargar. El servidor reabierto vuelve a los 3,1 s, con lo que estaba al aire.
-- **Propuesta de cómo se hace** (2026-12-05, **sin aprobar**). Cada parte en su rama `e4-<parte>`, juntada a `app` como en E3, y con su caso del banco como juez:
-  0. **La red de seguridad, antes del código.** La tanda corta del banco entra en `.github/workflows/contrato.yml` contra Manna rust, y su resultado dice contra cuál corrió (hoy pone «web» siempre). Las pruebas de E4 se escriben antes que su código: C1 de `system.recheck` y, solo contra Manna rust, las de `test/contrato/diferencias.md` (la clave de cada orden, la revisión y el latido). Se escribe la tanda larga: las 50 pantallas ligeras y el culto con fallos al azar.
+- **Cómo se hace** (propuesta del 2026-12-05, **aprobada**: decisión 91). Cada parte en su rama `e4-<parte>`, juntada a `app` como en E3, y con su caso del banco como juez:
+  0. **La red de seguridad, antes del código.** La tanda corta del banco entra en `.github/workflows/contrato.yml` contra Manna rust, y su resultado dice contra cuál corrió (hoy pone «web» siempre). Se escribe la tanda larga: las 50 pantallas ligeras y el culto con fallos al azar. Las pruebas de cada parte se escriben con esa parte, antes que su código, para verlas fallar justo antes del cambio: C1 de `system.recheck` y, solo contra Manna rust, las de `test/contrato/diferencias.md` (la clave de cada orden, la revisión y el latido).
   1. **El latido, en los dos sentidos** (puntos 3 y 4): cada 5 s, y la página da la conexión por muerta a los 12 s. El servidor suelta la conexión que no avanza en 10 s. La cola de cada conexión ya está acotada en Manna rust (16 mensajes y, si se atrasa, el estado entero: `rust/servidor/src/tiempo_real.rs`). Juez: «Wifi dormido», antes de 12 s.
   2. **Volver sin golpear y sin adivinar** (puntos 1, 2 y 6): la espera creciente con azar, la revisión de cada espacio y «sin confirmar» al volver a la vista. Jueces: «Página congelada» y «Enrutador reiniciado».
   3. **Una orden no se aplica dos veces** (punto 5): la clave de un solo uso en `web/core/api.js` y en el servidor, y la pantalla dice si la orden se hizo. Va sola, y se ve fallar quitándole la clave. Juez: «Orden en pleno corte», una vez.
@@ -665,22 +661,24 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   5. **Varias tarjetas y el nombre** (puntos 7 y 9): los cambios de red como avisos del sistema, un QR por red en «Dispositivos» y la prueba con `manna.local` apagado.
   6. **El cortafuegos y la red privada** (punto 10): Manna rust lo revisa y «Dispositivos» dice cómo arreglarlo; la regla la crea el instalador (E10). Solo se prueba en Windows.
   7. **«Probar la conexión»** desde un celular (punto 11). Es una pantalla: antes se elige con qué se diseña.
-  8. **Cambio de dirección** (punto 8): la pantalla prueba las otras direcciones y sigue en la que contesta el mismo Manna. **Recomiendo hacerlo primero pidiendo el PIN otra vez**, como hoy, y dejar el pase sin PIN como parte aparte, al final y solo si el dueño lo quiere: es una credencial nueva y la única excepción a «una orden de otro sitio se rechaza», y lleva revisión independiente.
-  9. **Cierre:** las dos tandas del banco en GitHub (Windows y Mac); la lista de equipos de verdad en el PC de Leidy, con dos celulares; y el iPhone por cable (Safari con `safaridriver`) contra Manna rust en el Mac, que cierra también el celular de verdad que quedó de E3.
-- **Ruta ODD de la propuesta:** grande (varias sesiones) · riesgo medio; el pase, alto · ramas `e4-*` juntadas a `app` · se revierte con `git revert` del merge de cada parte · se empieza por la parte 0.
-- **Reparto propuesto** (antes de lanzar cada encargo se le pregunta el modelo al dueño, como pide el enrutador):
+  8. **Cambio de dirección** (punto 8): la pantalla prueba las otras direcciones y sigue en la que contesta el mismo Manna, donde pide otra vez el PIN (decisión 91). Juez: «Cambio de dirección», antes de 15 s.
+  9. **Los avisos de seguridad de las dependencias** (Q11, decisión 91): `deny.toml` y `cargo deny check` en el contrato de `app`, y el flujo diario en `main`, que se sube solo con el sí del dueño.
+  10. **Cierre:** las dos tandas del banco en GitHub (Windows y Mac); la lista de equipos de verdad en el PC de Leidy, con dos celulares; y el iPhone por cable (Safari con `safaridriver`) contra Manna rust en el Mac, que cierra también el celular de verdad que quedó de E3.
+- **Ruta ODD:** grande (varias sesiones) · riesgo medio · ramas `e4-*` juntadas a `app` · se revierte con `git revert` del merge de cada parte · se empieza por la parte 0.
+- **Reparto** (antes de lanzar cada encargo se le pregunta el modelo al dueño, como pide el enrutador):
 
   | Parte | Quién | Por qué |
   | --- | --- | --- |
-  | 0 | Sonnet de Claude Code, nivel especialista | Hay que correr el banco y el flujo, y ajustarlos |
+  | 0 | Gemini 4 Neon · high escribe (elegido por el dueño); Opus lo corre y lo ajusta | Ahorra tokens de Claude; Neon no corre comandos |
   | 1, 2 y 4 | Gemini 4 Neon · medium escribe; Opus corre las pruebas y el banco | La sección 8 y Manna web dan la especificación cerrada |
   | 3 | Neon · high escribe; Opus lo revisa | Concurrencia: la misma orden dos veces a la vez |
   | 5 y 6 | Neon · high | Dependen del sistema: avisos de red y el cortafuegos de Windows |
   | 7 | Opus decide el diseño; Sonnet 5.5 de Antigravity · medium escribe la pantalla | Código de interfaz con el diseño ya decidido |
-  | 8 | Opus diseña; Neon · high escribe; revisión a ciegas con Carbon · medium | Seguridad: sesiones y PIN |
-  | 9 | Opus | El PC de Leidy, el iPhone y leer los resultados |
+  | 8 | Neon · medium escribe; Opus lo prueba | Con el PIN otra vez, ya no hay credencial nueva |
+  | 9 | Opus | Pequeño |
+  | 10 | Opus | El PC de Leidy, el iPhone y leer los resultados |
 
-- **Antes de empezar, decide el dueño:** aprobar E4; el cambio de dirección con PIN otra vez o con pase; y Q5 y Q11, que quedaron de E3. **Espera al PC de Leidy:** la parte 6, la lista de equipos de verdad y el cable y el wifi a la vez.
+- **Decidido por el dueño** (decisión 91): E4 aprobada, el PIN otra vez tras cambiar de dirección, Q5 (los usuarios) y Q11. **Espera al PC de Leidy:** la parte 6, la lista de equipos de verdad y el cable y el wifi a la vez.
 - **Siguiente paso:** E5.
 
 ### E5 · Lo que suena: himnario, medios y páginas
@@ -807,13 +805,13 @@ Los números no son seguidos: P5 a P9, P11, P12, Q1 y Q3 ya se decidieron y est�
 | P10 | Las metas | **Decidida (decisión 90):** aprobadas con dos condiciones, dormir las pestañas que no están delante y medir otra vez el arranque con Manna rust (sección 9) | — | Decidida |
 | Q2 | La regla del cortafuegos | Crearla con una sola orden elevada al instalar, con el aviso de permiso de Windows una vez; o depender del aviso del cortafuegos, como Manna web | Crearla al instalar | Antes de E10 |
 | Q4 | `nv`, que está en la 1.71.1 | Subirla a la 1.73.2 antes de su paso a Manna rust; o sumar al contrato datos de la 1.71.1 | Subirla a la 1.73.2 | Antes de E11 |
-| Q5 | Las iglesias emparejadas, mientras no hay nube | Tres cosas. Los usuarios: en Manna web los maneja su nube; en Manna rust se cambian en el equipo, sabiendo que al retomar la nube habrá que juntar las dos listas. Preparar desde casa: avisar de la pausa. Las copias: dónde y cada cuánto se guarda la carpeta de datos | Que se cambien en el equipo, avisar antes de pasar, y una copia semanal a una memoria | Lo de los usuarios, antes de E3; lo demás, antes de E11 |
+| Q5 | Las iglesias emparejadas, mientras no hay nube | **Los usuarios, decididos (decisión 91):** se cambian en el equipo, y al retomar la nube habrá que juntar las dos listas. Falta: avisar de la pausa de «Preparar desde casa», y dónde y cada cuánto se copia la carpeta de datos | Avisar antes de pasar, y una copia semanal a una memoria | Antes de E11 |
 | Q6 | «Compartir una pestaña» | **Decidida (decisión 86):** se comparten las pestañas del propio navegador, por dentro. En Mac funciona con ScreenCaptureKit (58 cuadros/s, sin pedir permiso); en Windows se construye en E7 | — | Decidida |
 | Q7 | Convertir también con la copia de DeckCraft | Usar la copia para todo: trae el mismo programa de órdenes y solo hay que compilarlo en GitHub para Windows y Mac, y cierra S61. O seguir convirtiendo con el original, el aprobado en la decisión 51, y dejar S61 abierto | Usar la copia para todo | Antes de E6 |
 | Q8 | El sonido de los videos dentro de una presentación (S58) | Dárselo a la copia de DeckCraft: es trabajo nuevo en su motor, sin tamaño medido, y puede alargar E6. O dejar el aviso de subir el video aparte a Medios | El aviso en E6, y el sonido después, como mejora aparte | Antes de E6 |
 | Q9 | Cómo se instala una versión aprobada | Con el botón «Actualizar», tras el aviso; o sola al abrirse, con las cuatro guardas de Manna web | Con el botón: una versión no se instala cinco minutos antes de un culto | Antes de E10 |
 | Q10 | Las sesiones del navegador | Se quedan hasta que alguien las cierre, con el aviso siempre a la vista; o se cierran solas al cambiar de día | Que se queden, con el aviso: T8 pide que se guarden | Antes de E7 |
-| Q11 | El flujo diario de avisos de seguridad | Ponerlo en `main`, que es donde GitHub corre los flujos con horario: un archivo en `.github/`, sin tocar el programa. O revisar solo en cada cambio de `app` | Ponerlo en `main` | Antes de E3 |
+| Q11 | El flujo diario de avisos de seguridad | **Decidida (decisión 91): en `main`**, un archivo en `.github/` que no toca el programa. Antes, `app` necesita su `deny.toml` y `cargo deny check` en el contrato, que aún no tiene (E4) | — | Decidida |
 
 ### Lo que tiene que entregar el dueño
 
