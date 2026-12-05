@@ -283,6 +283,13 @@ async function buscarOtraDireccion(estaDetenida) {
   ultimaBusqueda = Date.now();
   const lista = [...candidatas];
   try {
+    // Primero la propia: si contesta el mismo Manna, solo se cortó la red (la wifi que vuelve, la pantalla que se
+    // desbloquea) y se reconecta aquí, sin pedir el PIN otra vez (visto en un iPhone, 2026-12-05).
+    const propia = await api('/api/ping', { timeout: 2000, cache: 'no-store' }).catch(() => null);
+    if (propia?.id === idServidor) {
+      if (!online && !estaDetenida()) reopen();
+      return;
+    }
     await Promise.allSettled(lista.map(async (dir) => {
       const ping = await api(`${dir}/api/ping`, { timeout: 2000, cache: 'no-store' });
       // Otro Manna de la misma red tendría otro id: solo vale si es este mismo servidor.
