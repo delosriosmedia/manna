@@ -1,6 +1,7 @@
 import { api, session } from '../core/api.js';
 import { $, h, dialog, toast } from '../core/dom.js';
 import { icon } from '../core/icons.js';
+import { abrirPruebaConexion } from '../core/prueba-conexion.js';
 import { preferStableAddress } from '../core/upgrade.js';
 import { newer } from '../core/versiones.js';
 
@@ -161,6 +162,9 @@ else $('#roles').append(...info.roles.map((role) => {
     h('span', { class: 'role-text' }, h('strong', {}, role.name), h('span', {}, role.description)),
     h('span', { class: `tag${asks && !current ? ' asks' : ''}` }, current ? 'Función actual' : role.id === 'superadmin' ? 'Contraseña' : asks ? 'Pide PIN' : 'Sin PIN'));
 }));
+
+// Sin PIN y siempre a la vista: quien instala necesita saber si la wifi sirve antes de entrar.
+$('#roles').after(h('p', { class: 'prueba-enlace' }, h('button', { type: 'button', onclick: abrirPruebaConexion }, 'Probar la conexión')));
 
 // Si llegó aquí rebotado desde una página de control, entra directo (o pide el PIN de esa función).
 const wanted = back && info.roles.find((r) => r.path === back);
