@@ -71,3 +71,14 @@ jobs:
             rust/target/release/manna.exe
             rust/target/release/manna-app.exe
             web/
+
+  # Licencias, avisos de seguridad y origen de las dependencias de Rust (regla S17; decisión 91), con rust/deny.toml.
+  # Los avisos nuevos, además, cada día desde main (.github/workflows/dependencias.yml).
+  dependencias:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: rust/Cargo.toml

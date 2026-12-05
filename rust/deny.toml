@@ -1,0 +1,21 @@
+# Las dependencias de Manna rust (regla S17 de docs/piramide-reglas.md; decisión 91): licencias compatibles con la
+# AGPL-3.0, avisos de seguridad y origen. Lo revisa el contrato en cada cambio de `app` y, solo los avisos, el flujo
+# diario de `main` (.github/workflows/dependencias.yml). Aceptar una licencia nueva lo aprueba el dueño.
+# Las prohibiciones por paquete de la pirámide (configuración 5) entran cuando existan los paquetes que nombran.
+
+[advisories]
+version = 2
+ignore = [
+    # Solo lo usa rust/servidor/src/modulos/orden.rs, para las fechas del orden. Pendiente: cambiarlo por jiff o time.
+    { id = "RUSTSEC-2026-0543", reason = "chrono sin mantenimiento y sin fallos conocidos; se cambia en otro paso" },
+]
+
+[licenses]
+version = 2
+# Las de las dependencias de hoy, todas compatibles con la AGPL-3.0. Los paquetes propios no se publican y no cuentan.
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-3-Clause", "ISC", "MPL-2.0", "Unicode-3.0", "Zlib", "BSL-1.0"]
+private = { ignore = true }
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
