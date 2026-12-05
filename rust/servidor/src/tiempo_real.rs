@@ -189,4 +189,23 @@ mod pruebas {
         assert_eq!(parametro(Some("rol=a+b"), "rol").as_deref(), Some("a b"));
         assert_eq!(parametro(None, "rol"), None);
     }
+
+    #[tokio::test]
+    async fn un_espacio_personal_y_la_sesion_que_ya_no_existe() {
+        let dir = std::env::temp_dir().join(format!("manna-tiempo-real-{}", crate::azar_hex(6)));
+        let app = App::nuevo(dir.clone(), dir.join("Contenido"), dir.join("web"), "clave".into()).unwrap();
+        app.estado.registrar_personal("orders", valor!({ "list": [1] }), |v, s| valor!({ "list": v["list"], "de": s.map(|s| s.funcion.id) }));
+        let equipo = Ctx { local: true, internet: false, ip: "127.0.0.1".into(), sesion: None, ventana: false, https: false };
+        let (cookie, _) = app.sesiones.entrar(&equipo, &valor!({ "role": "control" })).await.unwrap();
+        let sid = app.sesiones.de_cookie(&cookie).unwrap().id;
+        let mut cambios = app.estado.suscribir();
+        app.estado.poner("orders", valor!({ "list": [2] }));
+        let c = cambios.try_recv().unwrap();
+        assert_eq!(para(&app, &c, Some(&sid)), evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":"control"}}"#));
+        assert_eq!(para(&app, &c, None), evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":null}}"#));
+        let admin = app.sesiones.usuarios.primer_admin().unwrap();
+        app.sesiones.cerrar_usuario(&admin.id, None);
+        assert_eq!(para(&app, &c, Some(&sid)), evento("expired", "{}"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
