@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
+import { arrancar } from './arnes.mjs';
 import { sleep } from '../../scripts/lib/chrome.mjs';
 import { writeFakeDeckCraft } from '../../scripts/lib/deckcraft-falso.mjs';
 import { writeFakeDeckCraftWeb } from '../../scripts/lib/deckcraft-web-falso.mjs';
@@ -19,11 +19,6 @@ const SIN_DECKCRAFT = 'Esa presentación no se pasa con DeckCraft.';
 const KEYNOTE_ILEGIBLE = 'Manna no pudo leer esa presentación de Keynote. Si tiene contraseña, quítasela; si es muy antigua, ábrela en Keynote y guárdala de nuevo. También puedes exportarla a PDF (en Keynote, Archivo → Exportar a → PDF) y subir el PDF.';
 const FALTA_SIN_DCW = 'navegador,ffmpeg,yt-dlp,node,cloudflared,deckcraft,powerpoint';
 const VERSION_DCW = 'manna-web-0.12.0-3';
-
-const parteConDeckCraft = (n) => ({
-  skip: (BAJO_PRUEBA === 'rust' && `pendiente en Manna rust: E6, parte ${n}`)
-    || (process.platform === 'win32' && 'el DeckCraft de mentira es un guion Unix y no corre en Windows'),
-});
 
 // Cabecera JPEG mínima (16 × 16) para probar la subida de páginas de un PDF sin dependencias.
 const JPG_MINIMO = Buffer.from([
@@ -563,7 +558,9 @@ test('DeckCraft con animaciones: original, estado por POST /api/slides/deckcraft
   }
 });
 
-test('Keynote fabricado: se traduce a PowerPoint con source keynote, salta la oculta y avisa diapositivas de miniatura', parteConDeckCraft(5), async () => {
+test('Keynote fabricado: se traduce a PowerPoint con source keynote, salta la oculta y avisa diapositivas de miniatura', {
+  skip: process.platform === 'win32' && 'el DeckCraft de mentira es un guion Unix y no corre en Windows',
+}, async () => {
   const base = carpetaTemporal('keynote');
   const datos = path.join(base, 'data');
   const letras = path.join(base, 'letras');

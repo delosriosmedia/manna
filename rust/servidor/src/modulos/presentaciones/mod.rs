@@ -1,8 +1,9 @@
 //! Módulo Presentaciones (`server/modules/slides/`): PDF por páginas desde el navegador,
 //! PowerPoint convertido con DeckCraft en segundo plano, letras, DeckCraft con animaciones,
-//! espacio `slides`, tipo `slides` y órdenes de gestión. Keynote llega en parte 5.
+//! espacio `slides`, tipo `slides` y órdenes de gestión, y el traductor de Keynote a PowerPoint (`keynote/`).
 
 pub mod deckcraft;
+pub mod keynote;
 pub mod letras;
 pub mod pptx;
 pub mod rutas;
@@ -58,7 +59,7 @@ const ESPERA_REVISION_INICIO: Duration = Duration::from_secs(5);
 const VIVO_MS: u64 = 25_000;
 const NO_EXISTE: &str = "Esa presentación ya no está en la biblioteca.";
 const CONVERSION_CORTADA: &str = "La conversión se interrumpió. Elimínala y vuelve a subir la presentación.";
-const SIN_KEYNOTE: &str = "Manna rust aún no lee Keynote: expórtalo como PowerPoint o PDF.";
+const KEYNOTE_ILEGIBLE: &str = "Manna no pudo leer esa presentación de Keynote. Si tiene contraseña, quítasela; si es muy antigua, ábrela en Keynote y guárdala de nuevo. También puedes exportarla a PDF (en Keynote, Archivo → Exportar a → PDF) y subir el PDF.";
 const EXT_NO_ADMITIDA: &str = "Manna admite presentaciones de PowerPoint (.pptx, .ppt, .ppsx), de Keynote (.key) y PDF.";
 const SIN_DECKCRAFT: &str = "Este equipo no tiene con qué convertir la presentación: instala DeckCraft desde la revisión del equipo, o guárdala como PDF (en PowerPoint, Archivo → Exportar) y sube el PDF.";
 const SIN_DECKCRAFT_RECONVERTIR: &str = "Este equipo no tiene con qué convertirla: instala DeckCraft desde la revisión del equipo.";
@@ -1292,10 +1293,8 @@ async fn subir_powerpoint(State(app): State<App>, ctx: Ctx, req: Request) -> Res
     ctx.exigir(Some("slides.edit"))?;
     let consulta = req.uri().query();
     let ext = parametro(consulta, "ext").unwrap_or_default().to_ascii_lowercase();
-    if ext == ".key" {
-        return Err(HttpError::new(415, SIN_KEYNOTE));
-    }
-    if !EXTENSIONES_PRESENTACION.contains(&ext.as_str()) {
+    let keynote = ext == ".key";
+    if !keynote && !EXTENSIONES_PRESENTACION.contains(&ext.as_str()) {
         return Err(HttpError::new(415, EXT_NO_ADMITIDA));
     }
     if !app.programas.tiene("deckcraft") {
@@ -1321,26 +1320,54 @@ async fn subir_powerpoint(State(app): State<App>, ctx: Ctx, req: Request) -> Res
     .map_err(HttpError::interno)?;
     if !valida {
         borrar_archivo_en_datos(&app.datos, &entrada);
-        return Err(HttpError::new(415, "Ese archivo no es una presentación de PowerPoint."));
+        return Err(HttpError::new(415, if keynote { KEYNOTE_ILEGIBLE } else { "Ese archivo no es una presentación de PowerPoint." }));
     }
+
+    // Un Keynote se traduce aquí mismo a PowerPoint, fuera de los hilos de tokio y con tiempo límite: desde aquí es un PowerPoint más.
+    let (entrada, ext, soft) = if keynote {
+        let salida = dir_tmp.join(format!("presentacion-{id}.pptx"));
+        let (de, a) = (entrada.clone(), salida.clone());
+        let traducido = tokio::task::spawn_blocking(move || keynote::traducir_a_archivo(&de, &a)).await;
+        borrar_archivo_en_datos(&app.datos, &entrada);
+        match traducido {
+            Ok(Ok(soft)) => (salida, ".pptx".to_string(), soft),
+            otro => {
+                match otro {
+                    Ok(Err(e)) => eprintln!("No se pudo leer una presentación de Keynote: {e}"),
+                    _ => eprintln!("No se pudo leer una presentación de Keynote: la traducción se cortó."),
+                }
+                borrar_archivo_en_datos(&app.datos, &salida);
+                return Err(HttpError::new(415, KEYNOTE_ILEGIBLE));
+            }
+        }
+    } else {
+        (entrada, ext, Vec::new())
+    };
 
     let limpio = limpiar_nombre(&nombre_param.map_or(Value::Null, Value::String), 80);
     let nombre = if limpio.is_empty() { "Presentación".into() } else { limpio };
-    let ficha = valor!({
+    let mut ficha = valor!({
         "id": id,
         "name": nombre,
-        "source": "powerpoint",
-        "pages": 0,
-        "ext": "jpg",
-        "thumbs": false,
-        "width": 0,
-        "height": 0,
-        "added": ahora_ms(),
-        "status": "converting",
-        "error": null,
-        "original": null,
-        "live": false,
+        "source": if keynote { "keynote" } else { "powerpoint" },
     });
+    if !soft.is_empty() {
+        ficha["soft"] = valor!(soft);
+    }
+    for (campo, v) in [
+        ("pages", valor!(0)),
+        ("ext", valor!("jpg")),
+        ("thumbs", valor!(false)),
+        ("width", valor!(0)),
+        ("height", valor!(0)),
+        ("added", valor!(ahora_ms())),
+        ("status", valor!("converting")),
+        ("error", Value::Null),
+        ("original", Value::Null),
+        ("live", valor!(false)),
+    ] {
+        ficha[campo] = v;
+    }
     let pres = servicio(&app)?;
     pres.guardado.cambiar(|g| {
         lista_mut(g).push(ficha.clone());
