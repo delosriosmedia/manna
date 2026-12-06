@@ -205,3 +205,22 @@ test('POST /api/web y GET /paginas/:id: archivo HTML encerrado, puente de flecha
     await m.parar();
   }
 });
+
+test('system.clean de páginas: borra los archivos HTML subidos y deja las direcciones', async () => {
+  const srv = await servidorPaginas();
+  const m = await arrancar();
+  try {
+    const cookie = await m.entrar();
+    const url = (await m.accion(cookie, 'web.add', { url: `${srv.base}/ok`, name: 'Dirección' })).body.result.id;
+    const subida = await m.pedir('/api/web?name=Archivo', { method: 'POST', cookie, body: '<!doctype html><html><body>Hola</body></html>' });
+    const archivo = (await subida.json()).id;
+
+    assert.equal((await m.accion(cookie, 'system.clean', { group: 'pages' })).status, 200);
+    const ids = (await (await m.pedir('/api/state', { cookie })).json()).web.pages.map((p) => p.id);
+    assert.deepEqual(ids, [url]);
+    assert.equal((await m.pedir(`/paginas/${archivo}`)).status, 404);
+  } finally {
+    await m.parar();
+    await srv.cerrar();
+  }
+});
