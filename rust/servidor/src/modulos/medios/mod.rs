@@ -1300,11 +1300,16 @@ async fn subir_imagen(State(app): State<App>, ctx: Ctx, req: Request) -> Result<
             "Ese archivo no es una imagen que Manna pueda mostrar. Usa JPG, PNG, WebP o GIF.",
         ));
     };
+    guardar_imagen(&app, &cuerpo, formato, ancho, alto, nombre_param).await.map(json)
+}
+
+/// Lo que hace una subida de imagen ya reconocida: el archivo en `data/media/imagenes/` y su ficha.
+async fn guardar_imagen(app: &App, cuerpo: &[u8], formato: &str, ancho: u32, alto: u32, nombre: Option<String>) -> Result<Value, HttpError> {
     let id = azar_hex(6);
     let archivo = format!("{CARPETA_IMAGENES}/{id}{}", extension(formato));
     let dir_medios = app.datos.join("media");
-    escribir_en_medios(&dir_medios, &archivo, &cuerpo).await?;
-    let limpio = limpiar_nombre(&nombre_param.map_or(Value::Null, Value::String), 80);
+    escribir_en_medios(&dir_medios, &archivo, cuerpo).await?;
+    let limpio = limpiar_nombre(&nombre.map_or(Value::Null, Value::String), 80);
     let nombre = if limpio.is_empty() { "Imagen".into() } else { limpio };
     let ficha = valor!({
         "id": id,
@@ -1317,13 +1322,13 @@ async fn subir_imagen(State(app): State<App>, ctx: Ctx, req: Request) -> Result<
         "fit": "contain",
         "added": ahora_ms(),
     });
-    let medios = servicio(&app)?;
+    let medios = servicio(app)?;
     medios.guardado.cambiar(|d| {
         lista_mut(d, "images").push(ficha.clone());
         Ok::<_, HttpError>(())
     })?;
-    medios.confirmar(&app);
-    Ok(json(vista_imagen(&ficha)))
+    medios.confirmar(app);
+    Ok(vista_imagen(&ficha))
 }
 
 async fn subir_miniatura(
@@ -1386,7 +1391,13 @@ async fn subir_clip(State(app): State<App>, ctx: Ctx, req: Request) -> Result<Re
     let limite = if kind == "audio" { LIMITE_AUDIO } else { LIMITE_VIDEO };
     let dir_medios = app.datos.join("media");
     let bytes = guardar_cuerpo_en_medios(req, &dir_medios, &archivo, limite).await?;
+    guardar_clip(&app, id, archivo, kind, bytes, nombre_param, duracion_param).await.map(json)
+}
 
+/// Lo que hace una subida de video o audio ya escrita en `data/media/`: mirarlo por dentro, su ficha y, si hace falta,
+/// su conversión. Si no es lo que dice ser, se borra.
+async fn guardar_clip(app: &App, id: String, archivo: String, kind: &str, bytes: u64, nombre_param: Option<String>, duracion_param: Option<f64>) -> Result<Value, HttpError> {
+    let dir_medios = app.datos.join("media");
     let limpio = limpiar_nombre(&nombre_param.map_or(Value::Null, Value::String), 80);
     let nombre = if limpio.is_empty() { etiqueta_clip(kind).into() } else { limpio };
     let mut clip = valor!({
@@ -1408,8 +1419,8 @@ async fn subir_clip(State(app): State<App>, ctx: Ctx, req: Request) -> Result<Re
         "error": null,
     });
 
-    let medios = servicio(&app)?;
-    let pendiente = match analizar_clip(&app, &medios, &mut clip).await {
+    let medios = servicio(app)?;
+    let pendiente = match analizar_clip(app, &medios, &mut clip).await {
         ResultadoAnalisis::Invalido => {
             borrar_en_medios(&dir_medios, &archivo);
             let msg = if kind == "video" {
@@ -1426,12 +1437,60 @@ async fn subir_clip(State(app): State<App>, ctx: Ctx, req: Request) -> Result<Re
         lista_mut(d, "clips").push(clip.clone());
         Ok::<_, HttpError>(())
     })?;
-    medios.confirmar(&app);
+    medios.confirmar(app);
     // Se encola después de guardar la ficha para que `al_terminar` siempre la encuentre.
     if let Some(p) = pendiente {
-        encolar_conversion(&app, &medios, p);
+        encolar_conversion(app, &medios, p);
     }
-    Ok(json(vista_clip(&clip)))
+    Ok(vista_clip(&clip))
+}
+
+/// Lleva a Medios un archivo de este equipo (una descarga del navegador) por el mismo camino que una subida: se reconoce
+/// por su contenido, nunca por su nombre, y se copia; el original no se toca.
+pub async fn importar(app: &App, ruta: &Ruta, nombre: &str) -> Result<Value, HttpError> {
+    let tamano = tokio::fs::metadata(ruta).await.map_err(|_| HttpError::new(404, "Ese archivo ya no está."))?.len();
+    let mut cabecera = vec![0u8; 1 << 16];
+    let leidos = {
+        use tokio::io::AsyncReadExt;
+        let mut f = tokio::fs::File::open(ruta).await.map_err(HttpError::interno)?;
+        let mut n = 0;
+        while n < cabecera.len() {
+            match f.read(&mut cabecera[n..]).await.map_err(HttpError::interno)? {
+                0 => break,
+                m => n += m,
+            }
+        }
+        n
+    };
+    cabecera.truncate(leidos);
+    let nombre = Some(quitar_extension(nombre).to_string());
+    if let Some((formato, ancho, alto)) = info_imagen(&cabecera) {
+        if tamano > LIMITE_IMAGEN as u64 {
+            return Err(HttpError::new(413, "El archivo o la petición es demasiado grande."));
+        }
+        let cuerpo = tokio::fs::read(ruta).await.map_err(HttpError::interno)?;
+        return guardar_imagen(app, &cuerpo, formato, ancho, alto, nombre).await;
+    }
+    let Some((ext, kind)) = clips::reconocer(&cabecera) else {
+        return Err(HttpError::new(415, "Ese archivo no es una imagen, un video ni un audio que Manna conozca."));
+    };
+    if tamano > if kind == "audio" { LIMITE_AUDIO } else { LIMITE_VIDEO } {
+        return Err(HttpError::new(413, "El archivo o la petición es demasiado grande."));
+    }
+    let id = azar_hex(6);
+    let archivo = format!("{}/{id}{ext}", carpeta_clip(kind));
+    let destino = ruta_relativa_segura(&app.datos.join("media"), &archivo).ok_or_else(|| HttpError::new(400, "Ruta de archivo no válida."))?;
+    let parcial = destino.with_extension("parcial");
+    tokio::fs::create_dir_all(destino.parent().ok_or_else(|| HttpError::interno("sin carpeta padre"))?).await.map_err(HttpError::interno)?;
+    let copiado = match tokio::fs::copy(ruta, &parcial).await {
+        Ok(_) => tokio::fs::rename(&parcial, &destino).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = copiado {
+        let _ = tokio::fs::remove_file(&parcial).await;
+        return Err(HttpError::interno(e));
+    }
+    guardar_clip(app, id, archivo, kind, tamano, nombre, None).await
 }
 
 async fn subir_miniatura_clip(
@@ -2154,5 +2213,30 @@ impl Tipo for TipoClip {
         let reloj = Reloj::de(&estado["clock"])?;
         let duracion = reloj.duration?;
         reloj.playing.then_some(reloj.at as f64 + (duracion - reloj.position) * 1000.0)
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[tokio::test]
+    async fn importar_reconoce_por_el_contenido_y_rechaza_lo_que_no_es_medio() {
+        let dir = std::env::temp_dir().join(format!("manna-importar-{}", azar_hex(6)));
+        let app = App::nuevo(dir.clone(), dir.join("Contenido"), dir.join("web"), "clave".into()).unwrap();
+        let _ = registrar(&app);
+        let png = [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &3u32.to_be_bytes(), &2u32.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+        // El nombre no cuenta: una imagen que dice ser «.exe» entra como imagen, y un ejecutable que dice ser «.png», no.
+        let (imagen, ejecutable) = (dir.join("foto.exe"), dir.join("programa.png"));
+        fs::write(&imagen, &png).unwrap();
+        fs::write(&ejecutable, b"MZ\x90\0\x03\0\0\0\x04\0\0\0\xff\xff\0\0").unwrap();
+        let ficha = importar(&app, &imagen, "Foto del culto.exe").await.unwrap();
+        assert_eq!((ficha["name"].as_str(), ficha["width"].as_u64(), ficha["height"].as_u64()), (Some("Foto del culto"), Some(3), Some(2)));
+        assert!(servicio(&app).unwrap().buscar_imagen(ficha["id"].as_str().unwrap()).is_some());
+        assert!(imagen.exists(), "el original no se toca");
+        let e = importar(&app, &ejecutable, "programa.png").await.unwrap_err();
+        assert_eq!((e.0.as_u16(), e.1.as_str()), (415, "Ese archivo no es una imagen, un video ni un audio que Manna conozca."));
+        assert_eq!(importar(&app, &dir.join("no-esta"), "x").await.unwrap_err().0.as_u16(), 404);
+        let _ = fs::remove_dir_all(dir);
     }
 }

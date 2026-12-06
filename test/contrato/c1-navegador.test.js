@@ -169,7 +169,7 @@ test('el estado navegador solo le llega a la ventana principal', SOLO_RUST, asyn
     const cookie = await m.entrar();
     const ventana = `${cookie}; manna-arranque=${m.clave}`;
     const estado = async (c) => (await m.pedir('/api/state', { cookie: c })).json();
-    assert.deepEqual((await estado(ventana)).navegador, { disponible: false, visible: false, activa: null, pestanas: [] });
+    assert.deepEqual((await estado(ventana)).navegador, { disponible: false, visible: false, activa: null, pestanas: [], descargas: [] });
     assert.equal('navegador' in (await estado(cookie)), false);
     assert.equal('navegador' in (await estado()), false);
     const deLaVentana = m.eventos(ventana);
@@ -184,6 +184,40 @@ test('el estado navegador solo le llega a la ventana principal', SOLO_RUST, asyn
     } finally {
       deLaVentana.cerrar();
       deOtro.cerrar();
+    }
+  } finally {
+    await m.parar();
+  }
+});
+
+// E7, parte 3: el historial y las descargas no necesitan la app (son datos de Manna), pero sí la ventana principal.
+test('historial y descargas: solo la ventana principal y revisan lo que llega', SOLO_RUST, async () => {
+  const m = await arrancar();
+  try {
+    const cookie = await m.entrar();
+    const ventana = `${cookie}; manna-arranque=${m.clave}`;
+    const historial = async (c, consulta = '') => {
+      const r = await m.pedir(`/api/navegador/historial${consulta}`, { cookie: c });
+      return { status: r.status, body: await r.json() };
+    };
+    assert.equal((await historial(undefined)).status, 401);
+    assert.deepEqual(await historial(cookie), { status: 403, body: { error: SOLO_VENTANA } });
+    assert.deepEqual(await historial(ventana, '?desde=0&max=20'), { status: 200, body: { entradas: [], total: 0, siguiente: null } });
+    const PAGINA_MALA = 'La página del historial no es válida: «desde» desde 0 y «max» de 1 a 200.';
+    for (const consulta of ['?max=0', '?max=201', '?desde=-1', '?desde=uno']) {
+      assert.deepEqual(await historial(ventana, consulta), { status: 400, body: { error: PAGINA_MALA } }, consulta);
+    }
+    for (const [tipo, datos] of [['navegador.borrarHistorial', {}], ['navegador.quitarDescarga', { id: 1 }], ['navegador.importar', { id: 1 }]]) {
+      assert.equal((await m.accion(null, tipo, datos)).status, 401, `${tipo} sin sesión`);
+      const otro = await m.accion(cookie, tipo, datos);
+      assert.deepEqual([otro.status, otro.body.error], [403, SOLO_VENTANA], `${tipo} sin la ventana`);
+    }
+    assert.equal((await m.accion(ventana, 'navegador.borrarHistorial', {})).status, 200);
+    for (const tipo of ['navegador.quitarDescarga', 'navegador.importar']) {
+      const falta = await m.accion(ventana, tipo, { id: 1 });
+      assert.deepEqual([falta.status, falta.body.error], [404, 'Esa descarga ya no está.'], tipo);
+      const mala = await m.accion(ventana, tipo, { id: 'uno' });
+      assert.deepEqual([mala.status, mala.body.error], [400, 'Falta la descarga: su número.'], tipo);
     }
   } finally {
     await m.parar();
