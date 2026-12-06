@@ -329,8 +329,11 @@ describe(`contrato C2: datos en disco (${BAJO_PRUEBA})`, () => {
 
     // usuarios.json: nunca guarda el PIN en claro, solo el sello scrypt con sal.
     const textoUsuarios = fs.readFileSync(path.join(ids.datos, 'usuarios.json'), 'utf8');
-    assert.ok(!textoUsuarios.includes('4821'), 'El PIN de Ana apareció en claro en usuarios.json');
-    assert.ok(!textoUsuarios.includes('7395'), 'El PIN de Mateo apareció en claro en usuarios.json');
+    // Se comparan valores enteros: las cuatro cifras pueden salir por azar dentro de una huella, una sal o una fecha.
+    const valores = [];
+    JSON.parse(textoUsuarios, (_, v) => { valores.push(String(v)); return v; });
+    assert.ok(!valores.includes('4821'), 'El PIN de Ana apareció en claro en usuarios.json');
+    assert.ok(!valores.includes('7395'), 'El PIN de Mateo apareció en claro en usuarios.json');
     const usuarios = JSON.parse(textoUsuarios);
     assert.ok(Array.isArray(usuarios.list));
     assert.equal(usuarios.list.length, 3);
