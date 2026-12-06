@@ -5,6 +5,7 @@ import { preferStableAddress } from '../core/upgrade.js';
 import { ensureRole } from '../core/session.js';
 import { watchBlocked } from '../core/blocked.js';
 import { keepAwake } from '../core/despierto.js';
+import { vigilarProyeccion } from '/core/ajustes-equipo.js';
 
 // Pantalla de proyección: solo muestra. La usan la ventana de la segunda pantalla
 // y cualquier dispositivo que elija esta función.
@@ -14,6 +15,7 @@ if (me?.internet) await ensureRole('proyeccion');
 // Una sola salida de sonido: el servidor elige qué pantalla suena (la primera de proyección
 // abierta en el equipo principal). Las demás reproducen en silencio, sin eco ni desfases.
 const stage = createStage($('#stage'));
+vigilarProyeccion($('#stage'));
 subscribe('projection', (p) => { stage.render(p); stage.setLayers(withOver(state.layers?.slots, p)); });
 subscribe('live', (live) => stage.setLive(live));
 subscribe('pointer', (p) => stage.setPointer(p));

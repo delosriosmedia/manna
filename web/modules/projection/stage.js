@@ -28,6 +28,7 @@ export const withOver = (slots = [], { over, mode } = {}) => (over ? [...slots, 
 // moving: la proyección de fondo de un dispositivo remoto: un video se mueve, con su copia de vista previa (decisión 69).
 export function createStage(container, { sound: initialSound = false, thumbnail = false, moving = false } = {}) {
   let sound = initialSound;
+  let lite = moving; // solo la copia de vista previa; setLite lo cambia sin rehacer el escenario
   const bg = h('div', { class: 'stage-bg' });
   const overlay = h('div', { class: 'stage-overlay' });
   const content = h('div', { class: 'stage-content' });
@@ -135,7 +136,8 @@ export function createStage(container, { sound: initialSound = false, thumbnail 
   function applyLive() {
     if (!drawn?.view.live || !current) return;
     const mine = live && live.uid === current.uid ? live.state : null;
-    drawn.view.live(mine, { volume: live?.volume ?? 1, sound, still: thumbnail && !moving, lite: moving });
+    // La pantalla que suena no pasa a lo ligero: sin la copia se quedaría sin sonido.
+    drawn.view.live(mine, { volume: live?.volume ?? 1, sound, still: thumbnail && !moving, lite: lite && !sound });
   }
 
   function render({ mode, item, styles: next }) {
@@ -206,6 +208,11 @@ export function createStage(container, { sound: initialSound = false, thumbnail 
       live = next;
       applyLive();
       liveLayers();
+    },
+    setLite(value) {
+      if (lite === Boolean(value)) return;
+      lite = Boolean(value);
+      applyLive();
     },
     setSound(value) {
       if (sound === Boolean(value)) return;

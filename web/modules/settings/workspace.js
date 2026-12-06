@@ -2,6 +2,8 @@ import { action, api, disconnect, state, subscribe } from '../../core/api.js';
 import { h, allowLeaving, dialog, go, guard, toast } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { prefs } from '../../core/prefs.js';
+import { alCambiar, estadoDe, forzar, modoDe } from '/core/ajustes-equipo.js';
+import { whenLabel } from '/core/time.js';
 import { chooseContent } from '../../core/contenido.js';
 import { createDisplayToggle, createStylePanel, createTestCardButton, describeDisplay } from '../projection/controls.js';
 import { openDevicesDialog } from '../system/devices.js';
@@ -56,6 +58,41 @@ function mount(el, ctx) {
     return box;
   };
 
+  // Este equipo (solo el principal): lo que Manna ajusta solo si no alcanza, y cómo forzarlo.
+  const OPCIONES = [['auto', 'Automático'], ['completo', 'Completo'], ['ligero', 'Ligero']];
+  const FILAS = [
+    { id: 'fondo', titulo: 'Video de fondo del control', frase: (e) => ({
+      sin: 'Completo: el fondo del control muestra el video tal cual.',
+      solo: `Ligero desde ${whenLabel(e.desde)}: ${e.porque}.`,
+      completo: 'Completo, elegido aquí.',
+      ligero: 'Ligero, elegido aquí: el fondo usa la copia de vista previa.',
+    }) },
+    { id: 'cristal', titulo: 'Cristal de la interfaz', frase: (e) => ({
+      sin: 'Completo: con el cristal desenfocado.',
+      solo: `Fondo sólido desde ${whenLabel(e.desde)}: ${e.porque}.`,
+      completo: 'Completo, elegido aquí.',
+      ligero: 'Fondo sólido, elegido aquí.',
+    }) },
+  ];
+  const equipoFilas = ctx.isLocal ? FILAS.map((fila) => {
+    const texto = h('p', { class: 'muted' });
+    const botones = OPCIONES.map(([opcion, nombre]) => h('button', { class: 'seg-op', onclick: () => forzar(fila.id, opcion) }, nombre));
+    const pintar = () => {
+      const elegido = modoDe(fila.id);
+      const estado = estadoDe(fila.id);
+      const frases = fila.frase(estado);
+      texto.textContent = elegido === 'auto' ? (estado.activo ? frases.solo : frases.sin) : frases[elegido];
+      botones.forEach((boton, i) => {
+        const activo = OPCIONES[i][0] === elegido;
+        boton.classList.toggle('on', activo);
+        boton.setAttribute('aria-pressed', String(activo));
+      });
+    };
+    pintar();
+    alCambiar(pintar);
+    return h('div', { class: 'equipo-fila' }, h('div', { class: 'label' }, fila.titulo), texto, h('div', { class: 'seg', role: 'group', 'aria-label': fila.titulo }, ...botones));
+  }) : [];
+
   el.replaceChildren(
     h('div', { class: 'ws-head' }, h('h1', {}, 'Ajustes')),
     nav,
@@ -63,6 +100,7 @@ function mount(el, ctx) {
       section('Apariencia', 'Apariencia de la proyección', 'Los cambios se ven al instante en el monitor "Al aire" y en todas las pantallas.', styles),
       section('Proyector', 'Proyector de este equipo', 'La ventana a pantalla completa en la segunda pantalla del equipo principal.',
         displayText, h('div', { class: 'row', style: 'flex-wrap: wrap;' }, createDisplayToggle(), createTestCardButton())),
+      ctx.isLocal && section('Este equipo', 'Este equipo', 'Manna ajusta solo lo que este equipo no alcanza. En un equipo que va bien no se apaga nada.', ...equipoFilas),
       section('Dispositivos', 'Dispositivos', 'Celulares, tabletas y otros equipos de la misma red.',
         screens, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: guard(() => openDevicesDialog(ctx.isLocal)) }, icon('qr-code', 16), 'Conectar un dispositivo'))),
       section('Usuarios', 'Usuarios', 'Quién puede entrar en las funciones de control y en cuáles. Cada persona entra con su nombre y su PIN; el equipo principal entra sin PIN, como administrador.',
