@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e8e8ec">
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
+  <link rel="alternate icon" type="image/png" href="/icono.png">
+  <title>Manna</title>
+  <script>
+    // Antes de pintar: el tema (#tema= o el elegido en este equipo; si no, el del sistema) y, en la app de Mac con su
+    // ventana sin pantalla completa, el margen de la barra de título, que es transparente y va encima de la página.
+    (() => {
+      let t = new URLSearchParams(location.hash.slice(1)).get('tema');
+      try { t ||= JSON.parse(localStorage.getItem('manna.ventana.tema')); } catch { /* sin preferencias */ }
+      const dark = t === 'oscuro' || (t !== 'claro' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      // La app de Mac usa WKWebView: se presenta como Macintosh sin decir Safari ni Chrome.
+      const appMac = /Macintosh/.test(navigator.userAgent) && !/Safari|Chrome|Firefox/.test(navigator.userAgent);
+      const barra = () => document.documentElement.style.setProperty('--barra', appMac && innerHeight < screen.height - 1 ? '28px' : '0px');
+      barra();
+      addEventListener('resize', barra);
+    })();
+  </script>
+  <link rel="preload" href="/vendor/geist-sans/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/modules/projection/stage.css">
+  <link rel="stylesheet" href="/ventana/ventana.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="x-broadcast" viewBox="0 0 256 256"><g fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"><circle cx="128" cy="128" r="20"/><path d="M90 90a54 54 0 0 0 0 76M166 90a54 54 0 0 1 0 76M62 62a93 93 0 0 0 0 132M194 62a93 93 0 0 1 0 132"/></g></symbol>
+    <symbol id="x-browser" viewBox="0 0 256 256"><g fill="none" stroke="currentColor" stroke-width="16" stroke-linejoin="round"><rect x="32" y="48" width="192" height="160" rx="16"/><path d="M32 96h192"/></g><circle cx="64" cy="72" r="10" fill="currentColor"/><circle cx="96" cy="72" r="10" fill="currentColor"/></symbol>
+  </svg>
+  <script type="module" src="/ventana/ventana.js"></script>
+</body>
+</html>

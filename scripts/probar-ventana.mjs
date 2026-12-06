@@ -97,15 +97,68 @@ try {
   limpiar();
   if (!abre) throw new Error('Sin /ventana no se puede seguir.');
 
+  // Ayudas de uso: el estado de Manna, una tecla de verdad y esperar a que el servidor diga algo.
+  const MOD = { shift: 8, ctrl: 2, meta: 4 };
+  const tecla = async (key, { shift = false, ctrl = false } = {}) => {
+    const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+    const vk = { ArrowRight: 39, ArrowLeft: 37, Enter: 13, Escape: 27, PageDown: 34, PageUp: 33 }[key] || key.toUpperCase().charCodeAt(0);
+    const modifiers = (shift ? MOD.shift : 0) | (ctrl ? MOD.ctrl : 0);
+    const text = key === 'Enter' ? '\r' : key.length === 1 ? (shift ? key.toUpperCase() : key) : undefined;
+    await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: shift && key.length === 1 ? key.toUpperCase() : key, code, windowsVirtualKeyCode: vk, modifiers, text });
+    await chrome.send('Input.dispatchKeyEvent', { type: 'keyUp', key: shift && key.length === 1 ? key.toUpperCase() : key, code, windowsVirtualKeyCode: vk, modifiers });
+    await sleep(150);
+  };
+  const aire = async () => (await estado()).projection;
+  const hastaQue = async (fn, ms = 5000) => { for (const fin = Date.now() + ms; Date.now() < fin; await sleep(100)) { const s = await estado(); if (fn(s)) return true; } return false; };
+  const pulsar = (sel) => run(`const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('no está ${sel.replace(/'/g, '')}'); el.click(); return true;`);
+  const enAire = (id, step) => (s) => s.projection.item?.source?.orderId === id && (step === undefined || s.projection.item.source.step === step);
+
+  // ---- T1: el armazón y lo que está al aire, dibujado con el código de la proyección ----
+  paso = 'T1';
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  // Una pantalla de proyección de verdad, dentro de la página: lo que dibuja tiene que ser lo mismo que la vista.
+  await run("const f = document.createElement('iframe'); f.id = 'pp'; f.src = '/proyeccion'; f.style = 'position:fixed;left:0;top:0;width:640px;height:360px;opacity:0;pointer-events:none'; document.body.append(f); return true;");
+  const texto = (doc) => `${doc}.querySelector('.stage-content')?.innerText.trim()`;
+  await hasta(`document.getElementById('pp').contentDocument?.querySelector('#stage .stage-content')?.innerText.includes('Porque de tal manera')`);
+  const igual = await run(`const p = document.getElementById('pp').contentDocument.querySelector('#stage'); const v = document.querySelector('.air-view .stage');
+    return { p: ${texto('p')}, v: ${texto('v')}, modo: [p.dataset.mode, v.dataset.mode], fondo: [p.querySelector('.stage-bg').style.background, v.querySelector('.stage-bg').style.background] };`);
+  check('lo que está al aire se ve igual que en /proyeccion (texto, modo y fondo)', igual && igual.v && igual.p === igual.v && igual.modo[0] === igual.modo[1] && igual.fondo[0] === igual.fondo[1], JSON.stringify(igual));
+  check('con una pantalla de proyección conectada, «AL AIRE» en rojo y el título de lo que sale', await hasta("document.querySelector('.air-h .st-aire') && document.getElementById('air-t').textContent.includes('Juan 3:16')"));
+  await pulsar('#tab-explorador');
+  check('la pestaña Explorador ocupa la ventana y dice que llega en la próxima entrega', await hasta("document.getElementById('app').dataset.tab === 'explorador' && document.querySelector('#r-panel .lempty')?.textContent.includes('próxima entrega') && document.getElementById('r-air').classList.contains('compact')"));
+  await tecla('3', { ctrl: true });
+  check('Ctrl+3 abre el Navegador', await hasta("document.getElementById('app').dataset.tab === 'navegador'"));
+  await tecla('1', { ctrl: true });
+  check('Ctrl+1 vuelve a Control', await hasta("document.getElementById('app').dataset.tab === 'control'"));
+  await pulsar('[data-modulo="himnario"]');
+  check('un módulo de la próxima entrega lo dice y lleva a la interfaz anterior', await hasta("document.querySelector('#r-panel a[href=\"/control#himnario\"]') && document.querySelector('#r-panel .ps').textContent.includes('próxima entrega')"));
+  await pulsar('[data-act="settings"]');
+  await hasta("document.getElementById('ajustes').matches(':popover-open')");
+  await pulsar('#ajustes [data-opcion="oscuro"]');
+  check('Ajustes cambia el tema (oscuro)', await hasta("document.documentElement.dataset.theme === 'dark'"));
+  await pulsar('#ajustes [data-opcion="claro"]');
+  check('… y claro, y se recuerda en la dirección', await hasta("document.documentElement.dataset.theme === 'light' && location.hash.includes('tema=claro')"));
+  await tecla('Escape');
+
+  await sleep(300);
+  check('las pruebas de uso, sin errores de JavaScript', !errores().length, errores());
+  limpiar();
+
   // ---- Capturas ----
   if (CAPTURAS) {
     paso = 'capturas';
+    // Como en un culto: Juan 3:16 al aire desde el orden, el reloj en la capa 1 y una pantalla de proyección conectada.
+    await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+    await m.accion(cookie, 'layers.visible', { n: 1, visible: true });
+    await m.accion(cookie, 'projection.volume', { volume: 0.8 });
+    await chrome.send('Target.createTarget', { url: `${m.url}/proyeccion`, background: true });
+    await sleep(1500);
     const dir = path.join(ROOT, 'capturas-ui-ventana');
     fs.mkdirSync(dir, { recursive: true });
     for (const [w, hgt] of [[1024, 700], [1366, 768], [1920, 1080]]) {
       for (const tema of ['claro', 'oscuro']) {
         await tamano(w, hgt);
-        await ir(`/ventana#pestana=control&tema=${tema}`);
+        await ir(`/ventana?captura=${w}${tema}#pestana=control&modulo=orden&tema=${tema}`);
         await hasta("document.documentElement.dataset.listo === '1'");
         await sleep(700);
         const { data } = (await chrome.send('Page.captureScreenshot', { format: 'png' })).result;
