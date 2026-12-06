@@ -48,6 +48,9 @@ function mount(el, ctx) {
   };
   for (const ns of ['system', 'bible', 'hymns', 'media']) subscribe(ns, showContent);
 
+  // En la ventana principal de Manna rust (la única que recibe el estado «navegador»): volver a la interfaz nueva (/ventana).
+  const nueva = !ctx.enVentana && h('div', { class: 'row', hidden: true, style: 'margin-top: 10px;' }, h('a', { class: 'btn', href: '/ventana' }, icon('arrow-square-out', 16), 'Abrir la interfaz nueva'));
+  if (nueva) subscribe('navegador', () => { nueva.hidden = false; });
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Secciones de Ajustes' });
   // short: el nombre corto en la fila de secciones.
   const section = (short, title, hint, ...content) => {
@@ -124,7 +127,8 @@ function mount(el, ctx) {
       section('Este dispositivo', 'Este dispositivo', 'Solo cambia aquí: cada celular, tableta o equipo tiene lo suyo.',
         h('div', { class: 'label' }, 'Tamaño de la interfaz'),
         h('div', { class: 'ui-size' }, h('span', { class: 'ui-a', 'aria-hidden': 'true' }, 'A'), sizeSlider, h('span', { class: 'ui-a big', 'aria-hidden': 'true' }, 'A')),
-        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/') }, icon('arrows-left-right', 16), 'Cambiar de función'))),
+        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/') }, icon('arrows-left-right', 16), 'Cambiar de función')),
+        nueva),
       ctx.isLocal && section('Apagar', 'Apagar o reiniciar', 'Al apagarlo se cierra la proyección y los demás dispositivos se desconectan. Reiniciarlo sirve para terminar una actualización: vuelve a abrirse solo.',
         h('div', { class: 'row', style: 'flex-wrap: wrap;' },
           h('button', { class: 'btn', onclick: askRestart }, icon('arrow-clockwise', 16), 'Reiniciar Manna'),
