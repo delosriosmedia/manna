@@ -5,7 +5,6 @@ import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
 import { makePng } from '../../scripts/lib/png.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
-const SKIP_P4 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 4' };
 const SKIP_P5 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 5' };
 const SKIP_P6 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 6' };
 
@@ -14,7 +13,7 @@ const JPG_MINIMO = Buffer.from([
   0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9,
 ]);
 
-test('imágenes: subir, miniatura, renombrar, ajuste, permisos y quitar', SKIP_P4, async () => {
+test('imágenes: subir, miniatura, renombrar, ajuste, permisos y quitar', async () => {
   const m = await arrancar();
   try {
     const sinSesion = await m.pedir('/api/media/images?name=Sin+sesion', {
@@ -129,7 +128,7 @@ test('imágenes: subir, miniatura, renombrar, ajuste, permisos y quitar', SKIP_P
   }
 });
 
-test('categorías y orden de medios: crear, renombrar, mover, ordenar y quitar', SKIP_P4, async () => {
+test('categorías y orden de medios: crear, renombrar, mover, ordenar y quitar', async () => {
   const m = await arrancar();
   try {
     const cookie = await m.entrar();

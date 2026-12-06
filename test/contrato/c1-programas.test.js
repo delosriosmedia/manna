@@ -3,11 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
+import { arrancar } from './arnes.mjs';
 import { makePng } from '../../scripts/lib/png.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
-const SKIP_P4 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 4' };
 
 test('tools.scan y tools.install: estado inicial, permisos, reescaneo y programa no instalable', async () => {
   const m = await arrancar();
@@ -104,7 +103,7 @@ test('GET /api/system/disk y system.clean: permisos, grupos y validaciones', asy
   }
 });
 
-test('system.clean borra imágenes subidas y libera espacio medido en GET /api/system/disk', SKIP_P4, async () => {
+test('system.clean borra imágenes subidas y libera espacio medido en GET /api/system/disk', async () => {
   const m = await arrancar();
   try {
     const cookie = await m.entrar();
