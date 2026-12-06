@@ -190,6 +190,7 @@ const conReales = Boolean(process.env.MANNA_PRESENTACIONES_REALES);
 const t0 = Date.now();
 if (!comparando && BAJO_PRUEBA !== 'web') { console.error('La referencia la escribe Manna web. Con MANNA_CONTRATO solo se puede --comparar.'); process.exit(2); }
 if (!fs.existsSync(DECKCRAFT)) { console.error(`No está deckcraft-cli en ${DECKCRAFT} (MANNA_DECKCRAFT_CLI).`); process.exit(2); }
+const VERSION_DC = execFileSync(DECKCRAFT, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop(); // la referencia dice con cuál se dibujó
 
 // Dos tandas con su propia carpeta de referencia: las inventadas (JSON en git) y las reales (todo en data/).
 const tandas = [{ casos: inventadas(), json: REFERENCIA, imagenes: IMAGENES }];
@@ -202,7 +203,7 @@ for (const { casos, json, imagenes } of tandas) {
   if (!comparando) {
     const r = await correr(casos, imagenes);
     fs.mkdirSync(path.dirname(json), { recursive: true });
-    fs.writeFileSync(json, `${JSON.stringify({ origen: `Manna ${BAJO_PRUEBA}`, plataforma: PLATAFORMA, deckcraft: '0.10.0', presentaciones: limpio(r) }, null, 2)}\n`);
+    fs.writeFileSync(json, `${JSON.stringify({ origen: `Manna ${BAJO_PRUEBA}`, plataforma: PLATAFORMA, deckcraft: VERSION_DC, presentaciones: limpio(r) }, null, 2)}\n`);
     console.log(`${etiqueta}: ${Object.keys(r).length} presentaciones guardadas`);
     for (const [n, p] of Object.entries(r)) console.log(`  ${n}: ${p.error || `${p.diapositivas.length} diapositivas, ${p.diapositivas.filter((d) => d.saltada).length} saltadas, faltan [${p.letrasFaltantes}], ${p.ms} ms`}`);
     continue;
