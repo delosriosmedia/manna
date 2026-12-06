@@ -41,8 +41,10 @@ const TIMEOUT_DETECTAR: Duration = Duration::from_secs(30);
 const TIMEOUT_PROBAR: Duration = Duration::from_secs(60);
 const TIMEOUT_DESCOMPRIMIR: Duration = Duration::from_secs(120);
 const TOPE_SALIDA: u64 = 1024 * 1024;
+const SEGUNDOS_CONSULTA: u64 = 8;
 const SEGUNDOS_HUELLA: u64 = 30;
 const SEGUNDOS_DESCARGA: u64 = 600;
+const ESPERA_ACTUALIZAR: Duration = Duration::from_secs(30);
 
 const SIN_INTERNET: &str = "No se pudo descargar. Comprueba que el equipo principal tiene internet y vuelve a intentarlo.";
 const NO_ARRANCA: &str = "se descargó, pero este equipo no lo dejó abrir (a veces el antivirus lo revisa la primera vez). El que había sigue igual. Vuelve a intentarlo en un minuto; si se repite, en Ajustes pulsa «Revisar el equipo» y sigue «Prefiero instalarlo a mano».";
@@ -50,6 +52,7 @@ const TRAS_ORDEN: &str = "Cuando termine, vuelve aquí y pulsa \"Volver a compro
 const TERMINAL_WIN: &str = "Abre el menú Inicio, escribe \"PowerShell\" y ábrelo.";
 const TERMINAL_MAC: &str = "Abre la app Terminal (está en Aplicaciones, dentro de Utilidades).";
 const YT_BASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
+const YT_LATEST: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 const NODE_BASE: &str = "https://nodejs.org/dist/latest-v24.x";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +203,7 @@ pub struct Descarga {
     pub url: Option<String>,
     pub sums: Option<String>,
     pub sha256: Option<String>,
+    pub latest: Option<String>,
     pub pick: Option<String>,
     pub archivo: Option<String>,
     pub extraer: Vec<String>,
@@ -217,6 +221,7 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     url: Some("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip".into()),
                     sums: None,
                     sha256: Some("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256".into()),
+                    latest: None,
                     pick: None,
                     archivo: None,
                     extraer: vec!["ffmpeg.exe".into(), "ffprobe.exe".into()],
@@ -230,6 +235,7 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     url: Some(format!("{YT_BASE}/yt-dlp.exe")),
                     sums: Some(format!("{YT_BASE}/SHA2-256SUMS")),
                     sha256: None,
+                    latest: Some(YT_LATEST.into()),
                     pick: None,
                     archivo: Some("yt-dlp.exe".into()),
                     extraer: Vec::new(),
@@ -243,6 +249,7 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     url: None,
                     sums: Some(format!("{NODE_BASE}/SHASUMS256.txt")),
                     sha256: None,
+                    latest: None,
                     pick: Some(format!("node-v[0-9.]+-win-{arq}\\.zip")),
                     archivo: None,
                     extraer: vec!["node.exe".into()],
@@ -258,6 +265,7 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     url: Some(format!("{YT_BASE}/yt-dlp_macos")),
                     sums: Some(format!("{YT_BASE}/SHA2-256SUMS")),
                     sha256: None,
+                    latest: Some(YT_LATEST.into()),
                     pick: None,
                     archivo: Some("yt-dlp".into()),
                     extraer: Vec::new(),
@@ -272,6 +280,7 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     url: None,
                     sums: Some(format!("{NODE_BASE}/SHASUMS256.txt")),
                     sha256: None,
+                    latest: None,
                     pick: Some(format!("node-v[0-9.]+-darwin-{arq}\\.tar\\.gz")),
                     archivo: None,
                     extraer: vec!["node".into()],
@@ -308,6 +317,7 @@ fn descargas_para(plataforma: Plataforma, arq: &str, sustitucion: Option<&str>) 
                 url: val["url"].as_str().map(String::from),
                 sums: val["sums"].as_str().map(String::from),
                 sha256: val["sha256"].as_str().map(String::from),
+                latest: val["latest"].as_str().map(String::from),
                 pick: val["pick"].as_str().map(String::from),
                 archivo: val["file"].as_str().map(String::from),
                 extraer,
@@ -348,6 +358,7 @@ struct Interior {
     estado: Estado,
     escaneo_lanzado: AtomicBool,
     comprobado: watch::Sender<bool>,
+    cerrado: watch::Sender<bool>,
 }
 
 impl Programas {
@@ -358,6 +369,7 @@ impl Programas {
         let ocultos = parsear_falta(&std::env::var("MANNA_FALTA").unwrap_or_default());
         let descargas = descargas_para(plataforma, arq, std::env::var("MANNA_DESCARGAS").ok().as_deref());
         let (comprobado, _) = watch::channel(false);
+        let (cerrado, _) = watch::channel(false);
         Programas(Arc::new(Interior {
             carpeta: datos.join("herramientas"),
             ocultos,
@@ -368,6 +380,7 @@ impl Programas {
             estado,
             escaneo_lanzado: AtomicBool::new(false),
             comprobado,
+            cerrado,
         }))
     }
 
@@ -503,6 +516,14 @@ impl Programas {
     }
 
     fn instalar(&self, app: &App, prog: &'static Programa) {
+        let programas = self.clone();
+        let app = app.clone();
+        tokio::spawn(async move {
+            programas.instalar_esperando(&app, prog).await;
+        });
+    }
+
+    async fn instalar_esperando(&self, app: &App, prog: &'static Programa) {
         let Some(spec) = self.0.descargas.get(prog.id).cloned() else {
             return;
         };
@@ -526,32 +547,112 @@ impl Programas {
             Some(prog.id),
             false,
         );
-        let programas = self.clone();
         let carpeta = self.0.carpeta.clone();
-        tokio::spawn(async move {
-            let resultado = tokio::task::spawn_blocking(move || instalar_en_disco(&spec, &carpeta, prog)).await;
-            bloquear(&programas.0.instalando).remove(prog.id);
-            match resultado {
-                Ok(Ok(())) => {
-                    programas.escanear().await;
-                    if programas.tiene(prog.id) {
-                        tarea.terminar(Some("Instalado"));
-                    } else {
-                        let msg = format!("{} {NO_ARRANCA}", prog.nombre);
-                        eprintln!("{}: no se pudo instalar: {msg}", prog.id);
-                        tarea.fallar(&msg);
-                    }
-                }
-                Ok(Err(msg)) => {
-                    programas.publicar();
+        let resultado = tokio::task::spawn_blocking(move || instalar_en_disco(&spec, &carpeta, prog)).await;
+        bloquear(&self.0.instalando).remove(prog.id);
+        match resultado {
+            Ok(Ok(())) => {
+                self.escanear().await;
+                if self.tiene(prog.id) {
+                    tarea.terminar(Some("Instalado"));
+                } else {
+                    let msg = format!("{} {NO_ARRANCA}", prog.nombre);
                     eprintln!("{}: no se pudo instalar: {msg}", prog.id);
                     tarea.fallar(&msg);
                 }
-                Err(e) => {
-                    programas.publicar();
-                    eprintln!("{}: no se pudo instalar: {e}", prog.id);
-                    tarea.fallar("No se pudo completar.");
+            }
+            Ok(Err(msg)) => {
+                self.publicar();
+                eprintln!("{}: no se pudo instalar: {msg}", prog.id);
+                tarea.fallar(&msg);
+            }
+            Err(e) => {
+                self.publicar();
+                eprintln!("{}: no se pudo instalar: {e}", prog.id);
+                tarea.fallar("No se pudo completar.");
+            }
+        }
+    }
+
+    fn esta_cerrado(&self) -> bool {
+        *self.0.cerrado.borrow()
+    }
+
+    fn cerrar(&self) {
+        let _ = self.0.cerrado.send_replace(true);
+    }
+
+    /// Pone al día un programa instalado por Manna en `<datos>/herramientas/` (`freshen` de Manna web).
+    pub async fn poner_al_dia(&self, app: &App, id: &str) -> bool {
+        if self.esta_cerrado() {
+            return false;
+        }
+        let Some(prog) = buscar_catalogo(id) else {
+            return false;
+        };
+        let Some(spec) = self.0.descargas.get(id).cloned() else {
+            return false;
+        };
+        if spec.latest.is_none() && spec.pick.is_none() {
+            return false;
+        }
+        // En pruebas con MANNA_FALTA no se sale a internet, salvo si MANNA_DESCARGAS sustituye la fuente.
+        if !spec.prueba && self.0.ocultos.contains(id) {
+            return false;
+        }
+        if bloquear(&self.0.instalando).contains(id) {
+            return false;
+        }
+        let actual = {
+            let encontrados = bloquear(&self.0.encontrados);
+            let Some(hallado) = encontrados.get(id) else {
+                return false;
+            };
+            // Solo se actualizan los programas propios de Manna, nunca los instalados en el sistema.
+            if !hallado.propia {
+                return false;
+            }
+            match hallado.version.clone().filter(|v| !v.is_empty()) {
+                Some(v) => v,
+                None => return false,
+            }
+        };
+        let publicada = tokio::task::spawn_blocking(move || consultar_version_publicada(&spec))
+            .await
+            .ok()
+            .flatten();
+        let Some(publicada) = publicada else {
+            return false;
+        };
+        if self.esta_cerrado() || !necesita_actualizar(&actual, &publicada) {
+            return false;
+        }
+        println!("{id}: hay una versión nueva ({actual} → {publicada}); se pone al día.");
+        self.instalar_esperando(app, prog).await;
+        bloquear(&self.0.encontrados)
+            .get(id)
+            .and_then(|h| h.version.as_deref())
+            != Some(actual.as_str())
+    }
+
+    fn programar_actualizacion(&self, app: &App) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let programas = self.clone();
+        let app = app.clone();
+        let mut cerrar_rx = self.0.cerrado.subscribe();
+        rt.spawn(async move {
+            tokio::select! {
+                _ = tokio::time::sleep(ESPERA_ACTUALIZAR) => {}
+                _ = cerrar_rx.wait_for(|&c| c) => return,
+            }
+            programas.esperar_escaneo_inicial().await;
+            for id in ["yt-dlp", "node"] {
+                if programas.esta_cerrado() {
+                    return;
                 }
+                programas.poner_al_dia(&app, id).await;
             }
         });
     }
@@ -583,7 +684,12 @@ pub fn registrar(app: &App) {
         app.programas.instalar(&app, prog);
         Ok(Value::Null)
     });
+    let prog_cierre = app.programas.clone();
+    app.al_cerrar(move |_| {
+        prog_cierre.cerrar();
+    });
     app.programas.iniciar_escaneo_inicial();
+    app.programas.programar_actualizacion(app);
 }
 
 fn construir_estado(
@@ -868,6 +974,7 @@ fn cumple_minimo(minimo: Option<u32>, version: Option<&str>) -> bool {
 struct SalidaProceso {
     exito: bool,
     codigo: Option<i32>,
+    salida: String,
     texto: String,
 }
 
@@ -903,11 +1010,12 @@ fn ejecutar_proceso(mut orden: Command, timeout: Duration) -> io::Result<SalidaP
         }
     };
 
-    let salida = leer_salida.join().unwrap_or_default();
+    let salida_bytes = leer_salida.join().unwrap_or_default();
     let error = leer_error.join().unwrap_or_default();
-    let mut texto = String::from_utf8_lossy(&salida).into_owned();
+    let salida = String::from_utf8_lossy(&salida_bytes).into_owned();
+    let mut texto = salida.clone();
     texto.push_str(&String::from_utf8_lossy(&error));
-    Ok(SalidaProceso { exito: estado.success(), codigo: estado.code(), texto })
+    Ok(SalidaProceso { exito: estado.success(), codigo: estado.code(), salida, texto })
 }
 
 fn ejecutar_salida(ruta: &Path, args: &[&str], timeout: Duration) -> Option<String> {
@@ -1047,6 +1155,113 @@ fn descargar_archivo(url: &str, destino: &Path, max_segundos: u64, permitir_http
         }
         _ => Err(SIN_INTERNET.into()),
     }
+}
+
+fn consultar_texto(url: &str, cabeceras: &[&str], max_segundos: u64, permitir_http_local: bool) -> Option<String> {
+    let proto = if url.starts_with("https://") {
+        "=https"
+    } else if permitir_http_local && es_http_local(url) {
+        "=http,https"
+    } else {
+        return None;
+    };
+    let mut orden = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    orden.args(["-fsSL", "--proto", proto, "--max-time", &max_segundos.to_string()]);
+    for cabecera in cabeceras {
+        orden.arg("-H").arg(cabecera);
+    }
+    orden.arg(url);
+    let salida = ejecutar_proceso(orden, Duration::from_secs(max_segundos + 5)).ok()?;
+    salida.exito.then_some(salida.salida)
+}
+
+/// Extrae una versión `X.Y.Z` del nombre de archivo elegido en una lista de huellas (Node.js).
+pub fn extraer_semver(texto: &str) -> Option<String> {
+    let bytes = texto.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let inicio = i;
+            let mut puntos = 0usize;
+            while i < bytes.len() {
+                let d0 = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i == d0 {
+                    break;
+                }
+                if puntos == 2 {
+                    return Some(texto[inicio..i].to_string());
+                }
+                if i < bytes.len() && bytes[i] == b'.' {
+                    puntos += 1;
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Lee `tag_name` de la respuesta de GitHub Releases para `yt-dlp`.
+pub fn extraer_tag_github(json_texto: &str) -> Option<String> {
+    let valor: Value = serde_json::from_str(json_texto).ok()?;
+    let tag = valor["tag_name"].as_str()?.trim();
+    (!tag.is_empty()).then(|| tag.to_string())
+}
+
+fn partes_version(texto: &str) -> Option<Vec<u64>> {
+    let mut partes = Vec::new();
+    for parte in texto.split('.') {
+        if parte.is_empty() || !parte.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        partes.push(parte.parse::<u64>().ok()?);
+    }
+    (!partes.is_empty()).then_some(partes)
+}
+
+/// Dice si `publicada` debe reemplazar a `actual`: evita bajar a una versión anterior en números de versión.
+pub fn necesita_actualizar(actual: &str, publicada: &str) -> bool {
+    let a = actual.trim().trim_start_matches(['v', 'V']);
+    let b = publicada.trim().trim_start_matches(['v', 'V']);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    match (partes_version(a), partes_version(b)) {
+        (Some(pa), Some(pb)) => {
+            let largo = pa.len().max(pb.len());
+            for i in 0..largo {
+                let va = pa.get(i).copied().unwrap_or(0);
+                let vb = pb.get(i).copied().unwrap_or(0);
+                if vb != va {
+                    return vb > va;
+                }
+            }
+            false
+        }
+        _ => a != b,
+    }
+}
+
+fn consultar_version_publicada(spec: &Descarga) -> Option<String> {
+    if let Some(patron) = spec.pick.as_deref() {
+        let sums_url = spec.sums.as_deref()?;
+        let lista = consultar_texto(sums_url, &[], SEGUNDOS_CONSULTA, spec.prueba)?;
+        let elegido = elegir_nombre(&lista, patron)?;
+        return extraer_semver(&elegido);
+    }
+    if let Some(latest_url) = spec.latest.as_deref() {
+        let cabeceras = ["User-Agent: Manna", "Accept: application/vnd.github+json"];
+        let cuerpo = consultar_texto(latest_url, &cabeceras, SEGUNDOS_CONSULTA, spec.prueba)?;
+        return extraer_tag_github(&cuerpo);
+    }
+    None
 }
 
 fn descomprimir(archivo: &Path, destino: &Path) -> Result<(), String> {
@@ -1408,11 +1623,39 @@ mod pruebas {
         let con_prueba = descargas_para(
             Plataforma::Otro,
             "x64",
-            Some(r#"{"yt-dlp":{"url":"http://127.0.0.1:9000/yt-dlp","file":"yt-dlp"}}"#),
+            Some(r#"{"yt-dlp":{"url":"http://127.0.0.1:9000/yt-dlp","latest":"http://127.0.0.1:9000/latest","file":"yt-dlp"}}"#),
         );
         let yt = con_prueba.get("yt-dlp").unwrap();
         assert!(yt.prueba);
         assert_eq!(yt.url.as_deref(), Some("http://127.0.0.1:9000/yt-dlp"));
+        assert_eq!(yt.latest.as_deref(), Some("http://127.0.0.1:9000/latest"));
         assert_eq!(yt.archivo.as_deref(), Some("yt-dlp"));
+    }
+
+    #[test]
+    fn compara_versiones_para_poner_al_dia() {
+        assert!(necesita_actualizar("2025.02.19", "2025.03.01"));
+        assert!(necesita_actualizar("2025.02.19", "2025.02.19.1"));
+        assert!(!necesita_actualizar("2025.02.19", "2025.02.19"));
+        assert!(!necesita_actualizar("2025.02.19", "2025.2.19"));
+        assert!(!necesita_actualizar("2099.01.01", "2026.12.01"));
+
+        assert!(necesita_actualizar("24.2.0", "24.10.0"));
+        assert!(necesita_actualizar("v24.1.0", "24.1.1"));
+        assert!(!necesita_actualizar("24.10.0", "24.2.0"));
+        assert!(!necesita_actualizar("24.1.0", "v24.1.0"));
+        assert!(!necesita_actualizar("", "24.1.0"));
+        assert!(!necesita_actualizar("24.1.0", ""));
+
+        assert!(necesita_actualizar("2025.02.19-rc1", "2025.02.19"));
+        assert!(!necesita_actualizar("dev", "dev"));
+
+        assert_eq!(extraer_semver("node-v24.10.2-darwin-arm64.tar.gz"), Some("24.10.2".into()));
+        assert_eq!(extraer_semver("node-v24.1.0-win-x64.zip"), Some("24.1.0".into()));
+        assert_eq!(extraer_semver("24.1."), None);
+        assert_eq!(extraer_semver("sin-version.zip"), None);
+        assert_eq!(extraer_tag_github(r#"{"tag_name":"2026.12.05"}"#), Some("2026.12.05".into()));
+        assert_eq!(extraer_tag_github(r#"{"tag_name":""}"#), None);
+        assert_eq!(extraer_tag_github("no json"), None);
     }
 }
