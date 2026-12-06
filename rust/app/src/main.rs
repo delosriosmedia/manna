@@ -90,7 +90,7 @@ fn main() {
                     Ok(arranque) => {
                         let entrada = Url::parse(&arranque.entrada).expect("el servidor da una dirección válida");
                         if let Err(e) = ventana.navigate(entrada) {
-                            eprintln!("No se pudo abrir el control: {e}");
+                            eprintln!("No se pudo abrir la ventana principal: {e}");
                         }
                         pantallas::vigilar(h.clone(), arranque.app(), arranque.puerto);
                         navegador::iniciar(&h, &arranque.app(), !en_ventana);
@@ -116,7 +116,7 @@ fn main() {
 }
 
 /// Abre con la página propia de la app (vacía, con el fondo de Manna); cuando el servidor está listo, navega a la dirección
-/// de un solo uso, que deja la cookie de la clave y lleva a /control (sección 4).
+/// de un solo uso, que deja la cookie de la clave y lleva a /ventana (sección 4).
 fn principal(app: &AppHandle, en_ventana: bool) -> tauri::Result<WebviewWindow> {
     let mut ventana = WebviewWindowBuilder::new(app, "principal", WebviewUrl::App("index.html".into())).title("Manna");
     // En macOS 27, con la barra de título normal la interfaz empieza 32 px más abajo que las pestañas del navegador (E1).

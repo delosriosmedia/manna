@@ -17,6 +17,14 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-06 · Claude Code · Claude Opus 5.5 (ventana principal de Manna rust, encargo 2)
+
+Rama: `ui-ventana` · Commits: 8dfb45e (junta `app`, E7 partes 2 y 3) y de 7639141 a f190dc2
+
+- Hecho: Himnario, Medios con presentaciones, Textos, Sitios, Atajos, Ajustes (monta el de `/control`), el Navegador de E7 y el Explorador «llega con E8» en `/ventana`; «Abrir la interfaz nueva» en Ajustes de `/control`, solo en la ventana principal. `probar-ventana.mjs`: 115 comprobaciones contra Manna rust. Probado en la app de Mac (pestañas reales en el hueco 16:9, que sigue al cambiar el tamaño de la ventana); se quitó el margen de la barra de título (la barra es opaca). Detalle en `odd/tasks/ui-ventana.md`, L3.
+- A medias: el PC de Leidy (guion listo en `scripts/ventana-windows/probar.sh`, esperando turno; la app saca el aviso del cortafuegos porque anuncia `manna.local`). E7 parte 4 (`navegador.cerrarSesiones`, `navegador.cerrarEmergente`) quedó preparada en la barra.
+- Para el siguiente: los atajos viven en el localStorage de la ventana (atado al puerto); en Mac, con la ventana detrás de otra, WKWebView suspende la página y al volver dice «Sin conexión» unos segundos.
+
 ## 2026-12-06 · Claude Code · Claude Opus 5.5 (fase E5 de Manna rust, de la parte 0 al cierre)
 
 Rama: `app` · Commits: de `e474218` a este (merges `9827ddf`, `eed1caf`, `3bd78ef`, `4ca816e`, `a06df2a`, `1791c7c` y `64e009b`)

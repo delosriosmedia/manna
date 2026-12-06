@@ -49,3 +49,4 @@ CLAUDE.local.md
 /Bosquejos temporales/
 # Copias de trabajo de los asistentes (ensayos en otra rama, docs/odd.md).
 .claude/worktrees/
+capturas-ui-ventana/

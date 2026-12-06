@@ -18,6 +18,8 @@ const FONTS = [
   { name: 'lexend', pkg: '@fontsource-variable/lexend', version: '5.3.0', files: ['lexend-latin-wght-normal.woff2'] },
   // Con remates, para ocasiones formales; hecha para leerse en pantalla.
   { name: 'merriweather', pkg: '@fontsource-variable/merriweather', version: '5.3.0', files: ['merriweather-latin-wght-normal.woff2'] },
+  // La de la ventana principal de Manna rust (web/ventana): se ve igual en Windows y en Mac. Su Geist Mono ya está en geist/.
+  { name: 'geist-sans', pkg: '@fontsource-variable/geist', version: '5.3.0', files: ['geist-latin-wght-normal.woff2', 'geist-latin-ext-wght-normal.woff2'] },
 ];
 const vendor = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'vendor');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'manna-fuentes-'));

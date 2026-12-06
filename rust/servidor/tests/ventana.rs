@@ -42,7 +42,11 @@ fn la_clave_solo_llega_por_la_direccion_de_un_solo_uso() {
 
     let (estado, cab, _) = pedir(puerto, "GET", &ruta, "", "");
     assert_eq!(estado, 303);
-    assert!(cab.contains("location: /control"));
+    assert!(cab.contains("location: /ventana"));
+    // La ventana principal nueva se sirve, y la de antes sigue en /control.
+    let (estado, _, cuerpo) = pedir(puerto, "GET", "/ventana", "", "");
+    assert!(estado == 200 && cuerpo.contains("/ventana/ventana.js"));
+    assert_eq!(pedir(puerto, "GET", "/control", "", "").0, 200);
     let cookie = cab.lines().find_map(|l| l.strip_prefix("set-cookie: ")).unwrap();
     assert!(cookie.starts_with("manna-arranque=") && cookie.contains("httponly") && cookie.contains("samesite=strict"));
     // Una segunda vez ya no sirve.

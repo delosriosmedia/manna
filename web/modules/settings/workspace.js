@@ -48,6 +48,9 @@ function mount(el, ctx) {
   };
   for (const ns of ['system', 'bible', 'hymns', 'media']) subscribe(ns, showContent);
 
+  // En la ventana principal de Manna rust (la única que recibe el estado «navegador»): volver a la interfaz nueva (/ventana).
+  const nueva = !ctx.enVentana && h('div', { class: 'row', hidden: true, style: 'margin-top: 10px;' }, h('a', { class: 'btn', href: '/ventana' }, icon('arrow-square-out', 16), 'Abrir la interfaz nueva'));
+  if (nueva) subscribe('navegador', () => { nueva.hidden = false; });
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Secciones de Ajustes' });
   // short: el nombre corto en la fila de secciones.
   const section = (short, title, hint, ...content) => {
@@ -124,7 +127,8 @@ function mount(el, ctx) {
       section('Este dispositivo', 'Este dispositivo', 'Solo cambia aquí: cada celular, tableta o equipo tiene lo suyo.',
         h('div', { class: 'label' }, 'Tamaño de la interfaz'),
         h('div', { class: 'ui-size' }, h('span', { class: 'ui-a', 'aria-hidden': 'true' }, 'A'), sizeSlider, h('span', { class: 'ui-a big', 'aria-hidden': 'true' }, 'A')),
-        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/') }, icon('arrows-left-right', 16), 'Cambiar de función'))),
+        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/') }, icon('arrows-left-right', 16), 'Cambiar de función')),
+        nueva),
       ctx.isLocal && section('Apagar', 'Apagar o reiniciar', 'Al apagarlo se cierra la proyección y los demás dispositivos se desconectan. Reiniciarlo sirve para terminar una actualización: vuelve a abrirse solo.',
         h('div', { class: 'row', style: 'flex-wrap: wrap;' },
           h('button', { class: 'btn', onclick: askRestart }, icon('arrow-clockwise', 16), 'Reiniciar Manna'),
@@ -234,21 +238,29 @@ function mount(el, ctx) {
   });
 
   function askShutdown() {
+    // Con sesiones abiertas en el navegador de la app (solo lo sabe la ventana principal), se elige qué pasa con ellas
+    // (decisión Q10 del dueño: se quedan hasta que alguien las cierre). Sin sesiones, como siempre.
+    const sesiones = state.navegador?.sesiones === true;
+    const apagar = (eleccion) => guard(async () => {
+      // Cerrar las sesiones vacía el perfil del navegador antes de apagar: puede tardar más que una orden corriente.
+      if (eleccion) await action('system.shutdown', { sesiones: eleccion }, { timeout: 0 });
+      else await action('system.shutdown');
+      disconnect();
+      allowLeaving();
+      document.title = 'Manna · Apagado';
+      document.body.className = '';
+      document.body.replaceChildren(h('main', { class: 'goodbye' },
+        h('img', { src: '/marca.svg', alt: '', width: 96 }),
+        h('h1', {}, 'Manna está apagado'),
+        h('p', { class: 'muted' }, 'Ya puedes cerrar esta pestaña. Para volver a abrirlo, usa el icono Manna.')));
+    });
     const box = dialog('Apagar Manna',
       h('p', {}, 'Se cerrará la proyección y los demás dispositivos se desconectarán.'),
-      h('div', { class: 'row', style: 'justify-content: flex-end;' },
+      sesiones && h('p', { dataset: { sesiones: '1' } }, '¿Cerrar las sesiones de los sitios o dejarlas? En el navegador de Manna hay cuentas abiertas: si se dejan, siguen abiertas la próxima vez.'),
+      h('div', { class: 'row', style: 'justify-content: flex-end; flex-wrap: wrap;' },
         h('button', { class: 'btn', onclick: () => box.close() }, 'Cancelar'),
-        h('button', { class: 'btn danger', onclick: guard(async () => {
-          await action('system.shutdown');
-          disconnect();
-          allowLeaving();
-          document.title = 'Manna · Apagado';
-          document.body.className = '';
-          document.body.replaceChildren(h('main', { class: 'goodbye' },
-            h('img', { src: '/marca.svg', alt: '', width: 96 }),
-            h('h1', {}, 'Manna está apagado'),
-            h('p', { class: 'muted' }, 'Ya puedes cerrar esta pestaña. Para volver a abrirlo, usa el icono Manna.')));
-        }) }, 'Apagar Manna')));
+        sesiones && h('button', { class: 'btn', dataset: { apagar: 'dejar' }, onclick: apagar('dejar') }, 'Dejarlas y apagar'),
+        h('button', { class: 'btn danger', dataset: { apagar: sesiones ? 'cerrar' : '' }, onclick: apagar(sesiones ? 'cerrar' : null) }, sesiones ? 'Cerrarlas y apagar' : 'Apagar Manna')));
   }
 
   return { onShow: guard(loadDisk) };
