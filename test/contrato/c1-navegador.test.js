@@ -133,6 +133,7 @@ test('las órdenes del navegador: solo la ventana principal, revisan lo que lleg
       'navegador.recargar': { id: 1 },
       'navegador.hueco': { x: 0, y: 48, ancho: 1280, alto: 720 },
       'navegador.mostrar': { visible: true },
+      'navegador.compartir': { id: 1 },
     };
     for (const [tipo, datos] of Object.entries(ordenes)) {
       assert.equal((await m.accion(null, tipo, datos)).status, 401, `${tipo} sin sesión`);
@@ -142,6 +143,10 @@ test('las órdenes del navegador: solo la ventana principal, revisan lo que lleg
       const r = await m.accion(ventana, tipo, datos);
       assert.deepEqual([r.status, r.body.error], [409, SIN_APP], `${tipo} sin app`);
     }
+    assert.equal((await m.accion(null, 'navegador.dejarDeCompartir', {})).status, 401, 'navegador.dejarDeCompartir sin sesión');
+    const dejarOtro = await m.accion(cookie, 'navegador.dejarDeCompartir', {});
+    assert.deepEqual([dejarOtro.status, dejarOtro.body.error], [403, SOLO_VENTANA], 'navegador.dejarDeCompartir sin la ventana');
+    assert.equal((await m.accion(ventana, 'navegador.dejarDeCompartir', {})).status, 200, 'navegador.dejarDeCompartir sin app');
     // Lo que llega se revisa antes de mirar si hay app.
     const malas = [
       ['navegador.abrir', {}, 'Esa dirección no es válida: escribe una como «ejemplo.org» o «https://ejemplo.org».'],
@@ -150,6 +155,7 @@ test('las órdenes del navegador: solo la ventana principal, revisan lo que lleg
       ['navegador.ir', { id: 1, url: `localhost:${m.port}` }, 'Las direcciones de Manna no se abren en el navegador.'],
       ['navegador.ir', { url: 'https://example.org' }, 'Falta la pestaña: su número.'],
       ['navegador.cerrar', { id: 'uno' }, 'Falta la pestaña: su número.'],
+      ['navegador.compartir', { id: 'uno' }, 'Falta la pestaña: su número.'],
       ['navegador.hueco', { x: -1, y: 0, ancho: 10, alto: 10 }, 'El hueco del navegador no es válido: x, y, ancho y alto en píxeles, sin negativos.'],
       ['navegador.hueco', { x: 0, y: 0, ancho: '10', alto: 10 }, 'El hueco del navegador no es válido: x, y, ancho y alto en píxeles, sin negativos.'],
       ['navegador.mostrar', { visible: 'sí' }, 'Falta si el navegador se ve: verdadero o falso.'],
@@ -170,7 +176,7 @@ test('el estado navegador solo le llega a la ventana principal', SOLO_RUST, asyn
     const ventana = `${cookie}; manna-arranque=${m.clave}`;
     const estado = async (c) => (await m.pedir('/api/state', { cookie: c })).json();
     assert.deepEqual((await estado(ventana)).navegador, {
-      disponible: false, visible: false, activa: null, pestanas: [], descargas: [], emergentes: [], sesiones: false, recordarSesiones: false,
+      disponible: false, visible: false, activa: null, compartida: null, pestanas: [], descargas: [], emergentes: [], sesiones: false, recordarSesiones: false,
     });
     assert.equal('navegador' in (await estado(cookie)), false);
     assert.equal('navegador' in (await estado()), false);

@@ -5,7 +5,9 @@
 //! Parte 2: una ventana emergente con tamaño (la de ingreso de Google) va en una ventana sin bordes del mismo perfil, que
 //! se ve solo con su pestaña delante; lo demás (`target=_blank`) es una pestaña nueva. Parte 3: las descargas, a la
 //! carpeta que da el servidor. Parte 4: vaciar el perfil entero («Cerrar todas las sesiones»), sin autorrelleno, sin
-//! guardar contraseñas y sin notificaciones de los sitios.
+//! guardar contraseñas y sin notificaciones de los sitios. Parte 5: compartir una pestaña en vivo en la proyección
+//! (captura mientras está delante; movida a la ventana de proyección con `reparent` cuando se deja de ver).
+use crate::compartir::{self, Recorte};
 use manna_app::PREFIJO_NAVEGADOR;
 use manna_servidor::{
     bloquear,
@@ -23,12 +25,13 @@ use std::{
 use tauri::{
     webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, PlatformWebview, WebviewBuilder},
     AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Rect, Url, Webview, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
 };
 
 // Siempre el mismo (las sesiones quedan) y aparte del de la interfaz (regla 2).
 const PERFIL: [u8; 16] = *b"manna-navegador1";
 const VENTANA: &str = "principal";
+const PROYECCION: &str = "proyeccion";
 
 /// Un hueco en píxeles físicos, como lo pide Windows (E1: wry convierte los lógicos con la escala de la vista hija).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,12 +47,16 @@ fn fisico(h: Hueco, escala: f64) -> Fisico {
     Fisico { x: n(h.x) as i32, y: n(h.y) as i32, ancho: n(h.ancho).max(1.0) as u32, alto: n(h.alto).max(1.0) as u32 }
 }
 
-/// El motor de Tauri. Todo lo hace en el hilo principal; lo único que guarda es la pestaña que dejó a la vista.
+/// El motor de Tauri. Todo lo hace en el hilo principal; guarda la pestaña que dejó a la vista y el estado de compartir.
 #[derive(Clone)]
 pub struct Vistas {
     app: AppHandle,
     nav: Arc<Navegador>,
     puesta: Arc<Mutex<Option<(u64, Fisico)>>>,
+    /// La pestaña movida ahora a la ventana de proyección (compartida pero no delante).
+    en_proyeccion: Arc<Mutex<Option<u64>>>,
+    /// Último recorte capturado, para no repetir `compartir::empezar` si no cambió.
+    ultimo_recorte: Arc<Mutex<Option<Recorte>>>,
     pendiente: Arc<AtomicBool>,
     serie: Arc<AtomicU64>,
     /// Lo que se está bajando: dirección → número de la descarga (en Mac, al terminar no llega la ruta).
@@ -69,7 +76,17 @@ pub fn iniciar(app: &AppHandle, servidor: &App, foco: bool) {
         // unsafe: `inner()` es el WKWebView de la ventana principal, vivo durante `with_webview`.
         let _ = wv.with_webview(|w| unsafe { objc::atender_cierre(w.inner()) });
     }
-    let vistas = Vistas { app: app.clone(), nav: nav.clone(), puesta: Arc::default(), pendiente: Arc::default(), serie: Arc::default(), bajando: Arc::default(), foco };
+    let vistas = Vistas {
+        app: app.clone(),
+        nav: nav.clone(),
+        puesta: Arc::default(),
+        en_proyeccion: Arc::default(),
+        ultimo_recorte: Arc::default(),
+        pendiente: Arc::default(),
+        serie: Arc::default(),
+        bajando: Arc::default(),
+        foco,
+    };
     app.manage(vistas.clone());
     nav.conectar(Arc::new(vistas));
 }
@@ -80,7 +97,34 @@ pub fn recolocar(app: &AppHandle) {
         if let Some(p) = bloquear(&v.puesta).as_mut() {
             p.1 = Fisico::default();
         }
+        *bloquear(&v.ultimo_recorte) = None;
         v.colocar();
+    }
+}
+
+/// Antes de destruir la ventana de proyección: para la captura y devuelve a `principal` la pestaña que estuviera allí,
+/// escondida, para que no muera con la ventana. `Abierta::cerrar` corre en tokio y `reparent` pide el hilo principal, así
+/// que se despacha allí y se espera con un canal (tope de 2 s).
+pub fn soltar_proyeccion(app: &AppHandle) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h = app.clone();
+    if app
+        .run_on_main_thread(move || {
+            compartir::parar();
+            if let Some(v) = h.try_state::<Vistas>() {
+                *bloquear(&v.ultimo_recorte) = None;
+                if let Some(id) = bloquear(&v.en_proyeccion).take() {
+                    if let (Some(wv), Some(principal)) = (v.vista(id), h.get_window(VENTANA)) {
+                        let _ = wv.hide();
+                        let _ = wv.reparent(&principal);
+                    }
+                }
+            }
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = rx.recv_timeout(Duration::from_secs(2));
     }
 }
 
@@ -127,6 +171,11 @@ impl Vistas {
             Paso::Cerrar => {
                 // Sus emergentes se van con ella.
                 self.cerrar_emergentes(|d| d == id);
+                let mut en_proy = bloquear(&self.en_proyeccion);
+                if *en_proy == Some(id) {
+                    *en_proy = None;
+                }
+                drop(en_proy);
                 wv.close()
             }
             Paso::CerrarEmergentes => {
@@ -188,39 +237,119 @@ impl Vistas {
         }
     }
 
-    /// Deja a la vista la pestaña que dice el servidor, en su hueco, y oculta la de antes. Solo toca lo que cambió:
-    /// primero se muestra la nueva y después se oculta la vieja, para que no parpadee el fondo.
+    /// Deja a la vista la pestaña que dice el servidor, en su hueco, y oculta la de antes. Después sincroniza la pestaña
+    /// compartida: si es la de delante, captura su hueco; si no, la mueve a la ventana de proyección sin dormirla.
     fn aplicar(&self) {
-        let Some(escala) = self.app.get_window(VENTANA).and_then(|w| w.scale_factor().ok()) else { return };
+        let Some(principal) = self.app.get_window(VENTANA) else { return };
+        let Ok(escala) = principal.scale_factor() else { return };
         let nueva = self.nav.delante().map(|(id, h)| (id, fisico(h, escala))).filter(|(id, _)| self.vista(*id).is_some());
         let antes = std::mem::replace(&mut *bloquear(&self.puesta), nueva);
-        if nueva == antes {
-            return;
-        }
-        if let Some((id, f)) = nueva {
-            if let Some(wv) = self.vista(id) {
-                let _ = wv.set_bounds(Rect { position: PhysicalPosition::new(f.x, f.y).into(), size: PhysicalSize::new(f.ancho, f.alto).into() });
-                if antes.map(|a| a.0) != Some(id) {
-                    let _ = wv.show();
-                }
-            }
-        }
-        if let Some((id, _)) = antes.filter(|a| Some(a.0) != nueva.map(|n| n.0)) {
-            if let Some(wv) = self.vista(id) {
-                let _ = wv.hide();
-                dormir(&wv);
-            }
-        }
-        // Las emergentes: con el navegador cerrado, se cierran; si no, se ven solo las de la pestaña de delante.
         let delante = nueva.map(|n| n.0);
-        if !self.nav.visible() {
-            self.cerrar_emergentes(|_| true);
-        } else if delante != antes.map(|a| a.0) {
-            for (dueña, etiqueta) in self.nav.emergentes() {
-                if let Some(w) = self.app.get_webview_window(&etiqueta) {
-                    let _ = if Some(dueña) == delante { w.show() } else { w.hide() };
+        let compartida = self.nav.compartida();
+        let compartida_id = compartida.map(|c| c.0);
+
+        // Si la pestaña que pasa delante estaba en la proyección, vuelve antes a `principal` para no tocar sus límites allí.
+        if let Some(id) = delante {
+            if *bloquear(&self.en_proyeccion) == Some(id) {
+                if let Some(wv) = self.vista(id) {
+                    let _ = wv.reparent(&principal);
+                }
+                *bloquear(&self.en_proyeccion) = None;
+            }
+        }
+
+        if nueva != antes {
+            if let Some((id, f)) = nueva {
+                if let Some(wv) = self.vista(id) {
+                    let _ = wv.set_bounds(Rect { position: PhysicalPosition::new(f.x, f.y).into(), size: PhysicalSize::new(f.ancho, f.alto).into() });
+                    if antes.map(|a| a.0) != Some(id) {
+                        let _ = wv.show();
+                    }
                 }
             }
+            if let Some((id, _)) = antes.filter(|a| Some(a.0) != delante) {
+                if let Some(wv) = self.vista(id) {
+                    let _ = wv.hide();
+                    if compartida_id != Some(id) {
+                        dormir(&wv);
+                    }
+                }
+            }
+            // Las emergentes: con el navegador cerrado, se cierran; si no, se ven solo las de la pestaña de delante.
+            if !self.nav.visible() {
+                self.cerrar_emergentes(|_| true);
+            } else if delante != antes.map(|a| a.0) {
+                for (dueña, etiqueta) in self.nav.emergentes() {
+                    if let Some(w) = self.app.get_webview_window(&etiqueta) {
+                        let _ = if Some(dueña) == delante { w.show() } else { w.hide() };
+                    }
+                }
+            }
+        }
+
+        self.aplicar_compartir(&principal, nueva, compartida);
+    }
+
+    fn aplicar_compartir(&self, principal: &Window, nueva: Option<(u64, Fisico)>, compartida: Option<(u64, bool)>) {
+        let Some(proyeccion) = self.app.get_window(PROYECCION) else {
+            self.parar_captura();
+            *bloquear(&self.en_proyeccion) = None;
+            return;
+        };
+        let Some((id, mostrando)) = compartida else {
+            self.parar_captura();
+            self.devolver_de_proyeccion(principal, nueva);
+            return;
+        };
+        if let Some((_, f)) = nueva.filter(|(d, _)| *d == id) {
+            self.devolver_de_proyeccion(principal, nueva);
+            let recorte = Recorte { x: f.x, y: f.y, ancho: f.ancho, alto: f.alto };
+            if *bloquear(&self.ultimo_recorte) != Some(recorte) {
+                match compartir::empezar(principal, &proyeccion, recorte) {
+                    Ok(()) => *bloquear(&self.ultimo_recorte) = Some(recorte),
+                    Err(e) => eprintln!("No se pudo compartir la pestaña {id}: {e}"),
+                }
+            }
+            compartir::mostrar(mostrando);
+        } else {
+            self.parar_captura();
+            if bloquear(&self.en_proyeccion).is_some_and(|otra| otra != id) {
+                self.devolver_de_proyeccion(principal, nueva);
+            }
+            let Some(wv) = self.vista(id) else { return };
+            let mut en_proy = bloquear(&self.en_proyeccion);
+            if *en_proy != Some(id) {
+                if let Err(e) = wv.reparent(&proyeccion) {
+                    eprintln!("No se pudo mover la pestaña {id} a la proyección: {e}");
+                    return;
+                }
+                *en_proy = Some(id);
+            }
+            drop(en_proy);
+            if let Ok(tam) = proyeccion.inner_size() {
+                let _ = wv.set_bounds(Rect { position: PhysicalPosition::new(0, 0).into(), size: tam.into() });
+            }
+            let _ = if mostrando { wv.show() } else { wv.hide() };
+        }
+    }
+
+    fn parar_captura(&self) {
+        compartir::parar();
+        *bloquear(&self.ultimo_recorte) = None;
+    }
+
+    /// Devuelve a `principal` la pestaña que estuviera en la proyección: escondida y dormida, o en su hueco si está delante.
+    fn devolver_de_proyeccion(&self, principal: &Window, nueva: Option<(u64, Fisico)>) {
+        let Some(id) = bloquear(&self.en_proyeccion).take() else { return };
+        let Some(wv) = self.vista(id) else { return };
+        if let Some((_, f)) = nueva.filter(|(d, _)| *d == id) {
+            let _ = wv.reparent(principal);
+            let _ = wv.set_bounds(Rect { position: PhysicalPosition::new(f.x, f.y).into(), size: PhysicalSize::new(f.ancho, f.alto).into() });
+            let _ = wv.show();
+        } else {
+            let _ = wv.hide();
+            let _ = wv.reparent(principal);
+            dormir(&wv);
         }
     }
 
@@ -399,6 +528,8 @@ impl Vistas {
 
     /// Cierra todas las vistas del navegador: las pestañas y las emergentes, que son ventanas.
     fn cerrar_todas(&self) {
+        self.parar_captura();
+        *bloquear(&self.en_proyeccion) = None;
         *bloquear(&self.puesta) = None;
         bloquear(&self.bajando).clear();
         for (etiqueta, wv) in self.app.webviews() {

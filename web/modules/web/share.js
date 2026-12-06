@@ -122,14 +122,26 @@ registerKind('share', {
       host.replaceChildren(h('div', { class: 'web-card' }, icon('screencast', 48), h('strong', {}, 'Pestaña compartida'), h('small', {}, 'Se ve en el proyector')));
       return { update() {} };
     }
-    const video = h('video', { class: 'share-video', autoplay: true, muted: true, playsInline: true });
-    host.replaceChildren(video);
+    let video = null;
     let id = null;
     let stop = null;
     return {
       update(item) {
+        // Manna rust pinta la pestaña encima desde la app, sin WebRTC.
+        if (item.nativa) {
+          stop?.();
+          stop = null;
+          video = null;
+          id = null;
+          host.replaceChildren();
+          return;
+        }
         if (item.id === id) return;
         stop?.();
+        if (!video) {
+          video = h('video', { class: 'share-video', autoplay: true, muted: true, playsInline: true });
+          host.replaceChildren(video);
+        }
         id = item.id;
         stop = receive(id, video);
       },
