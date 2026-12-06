@@ -138,7 +138,12 @@ try {
   };
   const aire = async () => (await estado()).projection;
   const hastaQue = async (fn, ms = 5000) => { for (const fin = Date.now() + ms; Date.now() < fin; await sleep(100)) { const s = await estado(); if (fn(s)) return true; } return false; };
-  const pulsar = (sel) => run(`const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('no está ${sel.replace(/'/g, '')}'); el.click(); return true;`);
+  // Un elemento que falta al tocarlo cuesta un ✖ con su selector (si no, la comprobación siguiente fallaría sin decir por qué).
+  const pulsar = async (sel) => {
+    const ok = await run(`const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true;`);
+    if (!ok) check(`se puede pulsar ${sel}`, false, chrome.lastError);
+    return ok;
+  };
   const enAire = (id, step) => (s) => s.projection.item?.source?.orderId === id && (step === undefined || s.projection.item.source.step === step);
 
   // ---- T1: el armazón y lo que está al aire, dibujado con el código de la proyección ----
@@ -262,7 +267,12 @@ try {
     if (!input.result?.nodeId) throw new Error(`no está ${sel}`);
     await chrome.send('DOM.setFileInputFiles', { nodeId: input.result.nodeId, files });
   };
-  const menuItem = (texto) => run(`const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.includes(${JSON.stringify(texto)})); if (!b) throw new Error('no está en el menú: ${texto.replace(/'/g, '')}'); b.click(); return true;`);
+  // Espera a que el menú tenga esa entrada (puede abrirse tras una orden al servidor) y la pulsa; si no llega, falla.
+  const menuItem = async (texto) => {
+    const sel = `[...document.querySelectorAll('.menu button')].find((x) => x.textContent.includes(${JSON.stringify(texto)}))`;
+    if (!await hasta(sel)) throw new Error(`no está en el menú: ${texto} (menú: ${await run("return document.querySelector('.menu')?.textContent || 'ninguno'")})`);
+    await run(`${sel}.click(); return true;`);
+  };
   const escribir = (sel, valor) => run(`const i = document.querySelector(${JSON.stringify(sel)}); if (!i) throw new Error('no está ${sel.replace(/'/g, '')}'); i.focus(); i.value = ${JSON.stringify(valor)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
   const enAireTipo = (kind) => (s) => s.projection.item?.kind === kind;
 
@@ -341,7 +351,7 @@ try {
     await menuItem('Quitar');
     await hasta("document.querySelector('.modal .btn.danger')");
     await pulsar('.modal .btn.danger');
-    check('… «Quitar» lo saca de Medios (media.remove)', await hastaQue((s) => s.media.videos.length === 0));
+    check('… «Quitar» lo saca de Medios (media.remove)', await hastaQue((s) => s.media.videos.length === 0), JSON.stringify({ videos: (await estado()).media.videos.length, aviso: await run("return document.getElementById('toast')?.textContent"), modal: await run("return document.querySelector('.modal')?.textContent") }));
   } else console.log('… (sin ffmpeg en este equipo: se salta el video)');
   await pulsar('[data-filtro="presentaciones"]');
   await elegirArchivos('#m-subir', [ARCH.pdf]);
@@ -410,6 +420,8 @@ try {
   await ir('/ventana#pestana=control&modulo=atajos');
   await hasta("document.documentElement.dataset.listo === '1'");
   check('… sigue ahí al volver a abrir la ventana', await hasta("document.querySelector('.ata[data-id]')?.textContent.includes('Bienvenida')"));
+  await m.accion(cookie, 'projection.show', verso(19, 23, 1));
+  await hasta("!document.querySelector('[data-act=\"agregar-aire\"]')?.disabled");
   await pulsar('[data-act="agregar-aire"]');
   check('… «+ Agregar lo que está al aire»', await hasta("document.querySelectorAll('.ata[data-id]').length === 2"));
   await pulsar('.ata-w [data-act="quitar"]');
@@ -465,14 +477,32 @@ try {
     await sleep(1500);
     const dir = path.join(ROOT, 'capturas-ui-ventana');
     fs.mkdirSync(dir, { recursive: true });
-    for (const [w, hgt] of [[1024, 700], [1366, 768], [1920, 1080]]) {
+    // Cada vista con algo elegido, como la vería el voluntario. CAPTURAS_SOLO=himnario,medios y
+    // CAPTURAS_TAMANOS=1366x768 acotan la tanda (para corregir, una pasada rápida; las seis, al cerrar).
+    const VISTAS = [
+      ['orden', 'pestana=control&modulo=orden', ''],
+      ['biblia', 'pestana=control&modulo=biblia', ''],
+      ['himnario', 'pestana=control&modulo=himnario', "document.querySelector('.hrow[data-n=\"2\"]')?.click()"],
+      ['medios', 'pestana=control&modulo=medios', "document.querySelector('.mcard')?.click()"],
+      ['textos', 'pestana=control&modulo=textos', "document.querySelector('#r-panel .prow')?.click()"],
+      ['sitios', 'pestana=control&modulo=web', "document.querySelector('#r-panel .prow')?.click()"],
+      ['atajos', 'pestana=control&modulo=atajos', ''],
+      ['ajustes', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click()"],
+      ['explorador', 'pestana=explorador', ''],
+      ['navegador', 'pestana=navegador', ''],
+    ].filter(([n]) => !process.env.CAPTURAS_SOLO || process.env.CAPTURAS_SOLO.split(',').includes(n));
+    const TAMANOS = [[1024, 700], [1366, 768], [1920, 1080]].filter(([w, hh]) => !process.env.CAPTURAS_TAMANOS || process.env.CAPTURAS_TAMANOS.split(',').includes(`${w}x${hh}`));
+    for (const [w, hgt] of TAMANOS) {
       for (const tema of ['claro', 'oscuro']) {
         await tamano(w, hgt);
-        await ir(`/ventana?captura=${w}${tema}#pestana=control&modulo=orden&tema=${tema}`);
-        await hasta("document.documentElement.dataset.listo === '1'");
-        await sleep(700);
-        const { data } = (await chrome.send('Page.captureScreenshot', { format: 'png' })).result;
-        fs.writeFileSync(path.join(dir, `control-${w}x${hgt}-${tema}.png`), Buffer.from(data, 'base64'));
+        for (const [nombre, hash, preparar] of VISTAS) {
+          await ir(`/ventana?captura=${w}${tema}${nombre}#${hash}&tema=${tema}`);
+          await hasta("document.documentElement.dataset.listo === '1'");
+          if (preparar) await run(`${preparar}; return true;`);
+          await sleep(700);
+          const { data } = (await chrome.send('Page.captureScreenshot', { format: 'png' })).result;
+          fs.writeFileSync(path.join(dir, `${nombre}-${w}x${hgt}-${tema}.png`), Buffer.from(data, 'base64'));
+        }
       }
     }
     console.log(`Capturas en ${dir}`);

@@ -11,10 +11,10 @@ import { ic, kindIco } from './piezas.js';
 
 const PAUSA_MS = 150;
 const fold = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-// En qué módulo de la ventana se abre cada tipo (los que llegan en la próxima entrega muestran su aviso).
+// En qué módulo de la ventana se abre cada tipo; un himno o un medio queda elegido allí.
 const MODULO = { verses: 'biblia', compare: 'biblia', song: 'himnario', lyrics: 'himnario', image: 'medios', video: 'medios', audio: 'medios', youtube: 'medios', slides: 'medios', text: 'textos', web: 'web', clock: 'atajos' };
 
-export function createBuscar({ abrir, preparar, irBiblia }) {
+export function createBuscar({ abrir, preparar, irBiblia, irHimno, irMedio }) {
   const q = h('input', {
     id: 'q', name: 'buscar', placeholder: 'Busca una cita, un himno, un medio o algo del orden…', autocomplete: 'off',
     role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'res', 'aria-autocomplete': 'list', 'aria-label': 'Buscar en todo',
@@ -97,6 +97,8 @@ export function createBuscar({ abrir, preparar, irBiblia }) {
     if (ahora) { guard(() => action('projection.show', { kind: r.kind, data: r.data, step: r.step ?? null }))(); return; }
     if (r.kind === 'verses') { abrir('biblia'); irBiblia(r.data.ref, r.data.versionId); return; }
     abrir(MODULO[r.kind] || 'orden');
+    if ((r.kind === 'song' || r.kind === 'lyrics') && r.data?.number) irHimno(r.data.number);
+    else if (MODULO[r.kind] === 'medios' && r.data?.id) irMedio(r.data.id);
   }
   q.addEventListener('keydown', async (e) => {
     if (e.isComposing) return;

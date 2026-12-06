@@ -1,18 +1,25 @@
 // La ventana principal de Manna rust (/ventana): el riel con las tres pestañas (Control, Explorador y Navegador) y los
 // módulos, el panel del módulo abierto, lo que está al aire y su zona de mandos. Diseño: la fusión de la rama
 // ui-prototipos (prototipos/ui-rust/fusion.html, auditada en la ronda 3); tarea: odd/tasks/ui-ventana.md.
-// Encargo 1: Orden, Biblia y Buscar. Lo demás (Himnario, Medios, Textos, Sitios, Atajos, Explorador y Navegador) dice
-// que llega en la próxima entrega y lleva a la interfaz anterior (/control), que sigue igual.
+// Encargo 1: Orden, Biblia y Buscar. Encargo 2: Himnario, Medios, Textos, Sitios, Atajos, Ajustes, el Navegador (E7) y
+// el Explorador (dice que llega con E8). La interfaz anterior (/control) sigue igual, a un enlace en Ajustes.
 import { action, connect, onConnection, state, subscribe } from '/core/api.js';
 import { watchBlocked } from '/core/blocked.js';
 import { guard, h } from '/core/dom.js';
 import { prefs } from '/core/prefs.js';
-import { ensureRole } from '/core/session.js';
-import { createDisplayToggle, toggleMode } from '/modules/projection/controls.js';
+import { can, ensureRole } from '/core/session.js';
+import { toggleMode } from '/modules/projection/controls.js';
 import { aviso, createAire, modo, pasar, volver, volverQueda } from './aire.js';
+import { createAjustes } from './ajustes.js';
+import { createAtajos } from './atajos.js';
 import { createBiblia } from './biblia.js';
 import { createBuscar } from './buscar.js';
+import { createExplorador } from './explorador.js';
 import { createHimnario } from './himnario.js';
+import { createMedios } from './medios.js';
+import { createNavegador } from './navegador.js';
+import { createSitios } from './sitios.js';
+import { createTextos } from './textos.js';
 import { createOrden } from './orden.js';
 import { cortados, ic, repintar, rove } from './piezas.js';
 
@@ -23,14 +30,13 @@ const TABS = [
   { id: 'explorador', name: 'Explorador', icon: 'folder-simple', key: '2' },
   { id: 'navegador', name: 'Navegador', icon: 'x-browser', key: '3' },
 ];
-// antes: el módulo de /control donde está hoy (para «Abrir en la interfaz anterior»).
 const MODULES = [
   { id: 'orden', name: 'Orden', full: 'Orden del culto', icon: 'list-numbers' },
   { id: 'biblia', name: 'Biblia', full: 'Biblia', icon: 'book-open-text' },
-  { id: 'himnario', name: 'Himnario', full: 'Himnario', icon: 'music-notes', antes: 'himnario' },
-  { id: 'medios', name: 'Medios', full: 'Medios', icon: 'images', antes: 'medios' },
-  { id: 'textos', name: 'Textos', full: 'Textos', icon: 'quotes', antes: 'textos' },
-  { id: 'web', name: 'Sitios', full: 'Sitios web guardados', icon: 'globe', antes: 'paginas' },
+  { id: 'himnario', name: 'Himnario', full: 'Himnario', icon: 'music-notes' },
+  { id: 'medios', name: 'Medios', full: 'Medios', icon: 'images' },
+  { id: 'textos', name: 'Textos', full: 'Textos', icon: 'quotes' },
+  { id: 'web', name: 'Sitios', full: 'Sitios web guardados', icon: 'globe' },
   { id: 'atajos', name: 'Atajos', full: 'Atajos', icon: 'star' },
 ];
 const S = { tab: 'control', module: prefs.get('ventana.modulo', 'orden'), tema: prefs.get('ventana.tema', 'sistema') };
@@ -42,10 +48,18 @@ const aire = createAire({ isLocal: me.isLocal });
 const orden = createOrden({ abrir });
 const biblia = createBiblia({ abrir });
 const himnario = createHimnario({ abrir });
-const LISTOS = { orden, biblia, himnario };
-const buscar = createBuscar({ abrir, preparar: (id) => orden.preparar(id), irBiblia: (ref, versionId) => biblia.ir(ref, versionId) });
-// Una capa a la vez (D-13): Buscar cierra Ajustes.
-const abrirBuscar = () => { if (ajustes.matches(':popover-open')) ajustes.hidePopover(); buscar.abrir(); };
+const medios = createMedios({ abrir, can });
+const textos = createTextos({ abrir, can });
+const navegador = createNavegador({ activa: () => S.tab === 'navegador', abrirMedios: (id) => { openModule('medios'); if (id) medios.ir(id); } });
+const web = createSitios({ abrir, can, abrirEnNavegador: (url) => { setTab('navegador'); navegador.abrirUrl(url); } });
+const atajos = createAtajos();
+const explorador = createExplorador({ abrir });
+const LISTOS = { orden, biblia, himnario, medios, textos, web, atajos };
+const buscar = createBuscar({ abrir, preparar: (id) => orden.preparar(id), irBiblia: (ref, versionId) => biblia.ir(ref, versionId),
+  irHimno: (n) => himnario.ir(n), irMedio: (id) => medios.ir(id) });
+// Una capa a la vez (D-13): Buscar cierra Ajustes, y Ajustes cierra Buscar.
+const ajustes = createAjustes({ me, puede: can, tema: () => S.tema, setTema: (k) => { S.tema = k; prefs.set('ventana.tema', k); aplicarTema(); escribirHash(); }, alAbrir: () => buscar.cerrar() });
+const abrirBuscar = () => { ajustes.cerrar(); buscar.abrir(); };
 
 const rail = h('nav', { class: 'rail', id: 'r-rail', dataset: { reg: 'rail' }, 'aria-label': 'Manna' });
 const panel = h('section', { class: 'panel mod', id: 'r-panel', dataset: { reg: 'panel', region: '1' } });
@@ -54,29 +68,8 @@ const app = h('div', { class: 'app', id: 'app' }, rail, h('main', { class: 'tabm
 document.body.prepend(h('div', { id: 'ventana' }, app));
 document.body.append(h('div', { id: 'aviso', class: 'sr', 'aria-live': 'polite' }));
 
-// ---- Ajustes: un panel no modal (popover) junto al riel ----
-const ajustes = h('div', { id: 'ajustes', popover: 'auto', role: 'dialog', 'aria-labelledby': 'aj-t' });
-document.body.append(ajustes);
-const proyectorB = createDisplayToggle();
-proyectorB.classList.add('btn-soft');
-function pintarAjustes() {
-  const seg = (lbl, cur, opts, fn) => h('div', { class: 'row' }, h('span', {}, lbl), h('div', { class: 'seg full', role: 'group', 'aria-label': lbl },
-    ...opts.map(([k, l]) => h('button', { type: 'button', dataset: { opcion: k }, 'aria-pressed': String(cur === k), onclick: () => fn(k) }, l))));
-  repintar(ajustes,
-    h('div', { class: 'hd' }, h('h2', { id: 'aj-t' }, 'Ajustes'), h('button', { type: 'button', class: 'rb sm ghost', 'aria-label': 'Cerrar Ajustes', onclick: () => ajustes.hidePopover() }, ic('x'))),
-    seg('Tema', S.tema, [['sistema', 'Del sistema'], ['claro', 'Claro'], ['oscuro', 'Oscuro']], (k) => { S.tema = k; prefs.set('ventana.tema', k); aplicarTema(); escribirHash(); pintarAjustes(); }),
-    h('div', { class: 'row' }, h('span', {}, 'Proyector'), proyectorB),
-    h('div', { class: 'row' }, h('span', {}, 'Interfaz anterior'),
-      h('a', { class: 'btn btn-line', href: '/control', dataset: { act: 'anterior' } }, ic('arrow-square-out'), 'Abrir la interfaz anterior'),
-      h('p', {}, 'Si algo falla aquí, la interfaz de siempre sigue en /control, con todo lo de esta entrega y lo que aún no llega.')));
-}
-ajustes.addEventListener('toggle', (e) => { rail.querySelector('[data-act="settings"]')?.setAttribute('aria-expanded', String(e.newState === 'open')); });
-function abrirAjustes() {
-  buscar.cerrar();
-  pintarAjustes();
-  ajustes.showPopover();
-  ajustes.querySelector('[aria-pressed="true"]')?.focus();
-}
+ajustes.caja.addEventListener('toggle', (e) => { rail.querySelector('[data-act="settings"]')?.setAttribute('aria-expanded', String(e.newState === 'open')); });
+const abrirAjustes = () => ajustes.abrir();
 
 // ---- El riel ----
 function pintarRiel() {
@@ -90,36 +83,25 @@ function pintarRiel() {
     h('div', { class: 'rail-sep' }),
     h('span', { class: 'rail-cap', 'aria-hidden': 'true' }, 'Módulos'),
     h('div', { class: 'mods', role: 'group', 'aria-label': 'Módulos de Control', dataset: { roving: 'y' } },
-      ...MODULES.map((m) => h('button', { type: 'button', class: 'mb', dataset: { modulo: m.id }, 'aria-pressed': String(S.tab === 'control' && S.module === m.id), title: `${m.full}${LISTOS[m.id] ? '' : ' · llega en la próxima entrega'}${S.tab === 'control' ? '' : ' (abre Control)'}`, onclick: () => openModule(m.id) },
+      ...MODULES.map((m) => h('button', { type: 'button', class: 'mb', dataset: { modulo: m.id }, 'aria-pressed': String(S.tab === 'control' && S.module === m.id), title: `${m.full}${S.tab === 'control' ? '' : ' (abre Control)'}`, onclick: () => openModule(m.id) },
         h('span', { class: 'disc' }, ic(m.icon)), h('span', { class: 'lbl' }, m.name),
         m.id === 'orden' && sigueEnOrden ? [h('span', { class: 'dot', 'aria-hidden': 'true' }), h('span', { class: 'sr' }, ', lo que sigue está aquí')] : null))),
     h('div', { class: 'grow' }),
     h('div', { class: 'tools' },
       h('button', { type: 'button', class: 'mb plain', dataset: { act: 'search' }, 'aria-keyshortcuts': 'Control+K', title: 'Buscar en todo · Ctrl+K', onclick: () => abrirBuscar() }, h('span', { class: 'disc' }, ic('magnifying-glass')), h('span', { class: 'lbl' }, 'Buscar')),
-      h('button', { type: 'button', class: 'mb plain', dataset: { act: 'settings' }, 'aria-expanded': String(ajustes.matches(':popover-open')), 'aria-controls': 'ajustes', title: 'Ajustes', onclick: () => (ajustes.matches(':popover-open') ? ajustes.hidePopover() : abrirAjustes()) },
+      h('button', { type: 'button', class: 'mb plain', dataset: { act: 'settings' }, 'aria-expanded': String(ajustes.abierto()), 'aria-controls': 'ajustes', title: 'Ajustes', onclick: () => (ajustes.abierto() ? ajustes.cerrar() : abrirAjustes()) },
         h('span', { class: 'disc' }, ic('gear-six')), h('span', { class: 'lbl' }, 'Ajustes'))));
 }
 
 // ---- El panel: el módulo abierto en Control, o la pestaña ----
-function proximaEntrega(titulo, que, antes) {
-  return h('div', { class: 'modroot' },
-    h('header', { class: 'ph' }, h('div', { class: 'ph-t' }, h('h2', { class: 'pt', id: 'mod-t', tabIndex: -1, dataset: { home: '1' } }, titulo), h('p', { class: 'ps' }, 'Llega en la próxima entrega'))),
-    h('div', { class: 'scroll', style: 'flex: 1' }, h('div', { class: 'lempty fill' }, ic('clock-counter-clockwise'),
-      h('b', {}, `${que} llega en la próxima entrega`),
-      h('span', {}, antes ? 'Mientras tanto, está en la interfaz anterior, que sigue igual.' : 'Mientras tanto, lo que está al aire se sigue manejando desde aquí.'),
-      antes && h('a', { class: 'btn btn-line', href: `/control#${antes}`, dataset: { act: 'anterior' } }, ic('arrow-square-out'), 'Abrir en la interfaz anterior'))));
-}
 function pintarPanel() {
   const tab = S.tab;
   panel.className = `panel ${tab === 'control' ? 'mod' : tab === 'explorador' ? 'exp' : 'brw'}`;
   panel.setAttribute('aria-labelledby', 'mod-t');
-  let nodo;
-  if (tab === 'explorador') nodo = proximaEntrega('Explorador', 'El Explorador', null);
-  else if (tab === 'navegador') nodo = proximaEntrega('Navegador', 'El Navegador', null);
-  else if (LISTOS[S.module]) nodo = LISTOS[S.module].el;
-  else { const m = MODULES.find((x) => x.id === S.module); nodo = proximaEntrega(m.full, m.name, m.antes); }
-  if (panel.firstChild !== nodo) panel.replaceChildren(nodo);
-  if (tab === 'control') LISTOS[S.module]?.mostrar();
+  const pieza = tab === 'explorador' ? explorador : tab === 'navegador' ? navegador : LISTOS[S.module];
+  if (panel.firstChild !== pieza.el) panel.replaceChildren(pieza.el);
+  pieza.mostrar();
+  navegador.colocar(); // fuera de su pestaña, sus vistas se esconden
   cortados(panel);
 }
 function pintarTodo() {
@@ -182,7 +164,7 @@ document.addEventListener('keydown', (ev) => {
   if (mod && !ev.altKey && !ev.shiftKey && ['1', '2', '3'].includes(ev.key)) {
     ev.preventDefault();
     buscar.cerrar();
-    if (ajustes.matches(':popover-open')) ajustes.hidePopover();
+    ajustes.cerrar();
     setTab(TABS[Number(ev.key) - 1].id);
     panel.querySelector('[data-home]')?.focus();
     return;
@@ -210,7 +192,7 @@ document.addEventListener('keydown', (ev) => {
     (cand || sig.querySelector('[data-home]'))?.focus();
     return;
   }
-  if (ajustes.contains(t)) return;
+  if (ajustes.caja.contains(t)) return;
   const lista = t.closest?.('[data-roving]');
   if (lista) {
     const to = rove(ev, lista);
