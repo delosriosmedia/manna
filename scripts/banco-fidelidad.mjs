@@ -146,7 +146,8 @@ async function correr(casos, destino) {
     }
   } finally {
     await manna.parar();
-    fs.rmSync(base, { recursive: true, force: true });
+    // En Windows, el programa recién cerrado tarda un momento en soltar sus archivos (EPERM).
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
   return salida;
 }
