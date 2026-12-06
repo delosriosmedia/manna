@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
+import { arrancar } from './arnes.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
 
@@ -36,11 +36,7 @@ async function servidorPaginas() {
   };
 }
 
-// Pendiente en Manna rust: curl baja la página entera; `--max-filesize` no sirve, porque corta también las redirecciones
-// con cuerpo (2026-12-06). Falta leer la salida de curl mientras llega y cortarlo con el primer byte de la página.
-const SKIP_CABECERAS = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: cortar tras las cabeceras' };
-
-test('web.add decide con las cabeceras, sin esperar a que termine la página', SKIP_CABECERAS, async () => {
+test('web.add decide con las cabeceras, sin esperar a que termine la página', async () => {
   const srv = await servidorPaginas();
   const m = await arrancar();
   try {

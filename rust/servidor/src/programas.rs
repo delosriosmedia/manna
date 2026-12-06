@@ -1018,6 +1018,84 @@ pub(crate) fn ejecutar_proceso(mut orden: Command, timeout: Duration) -> io::Res
     Ok(SalidaProceso { exito: estado.success(), codigo: estado.code(), salida, texto })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FinLectura {
+    Cortado,
+    Termino { exito: bool },
+    Tiempo,
+}
+
+/// Lanza `orden` como las demás (preparar_comando: sin ventana en Windows, su propio grupo en Mac), lee su salida
+/// estándar mientras llega y la corta en cuanto `basta(&leido)` dice que ya hay suficiente. Devuelve lo leído y cómo acabó.
+pub(crate) fn ejecutar_hasta(
+    mut orden: Command,
+    timeout: Duration,
+    mut basta: impl FnMut(&[u8]) -> bool + Send + 'static,
+) -> io::Result<(Vec<u8>, FinLectura)> {
+    const TOPE_LECTURA: usize = 256 * 1024;
+    preparar_comando(&mut orden);
+    orden.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut hijo = orden.spawn()?;
+    let stdout = hijo.stdout.take();
+
+    let leido = Arc::new(Mutex::new(Vec::new()));
+    let cortar = Arc::new(AtomicBool::new(false));
+    let leido_hilo = Arc::clone(&leido);
+    let cortar_hilo = Arc::clone(&cortar);
+    let lector = std::thread::spawn(move || {
+        let Some(mut tuberia) = stdout else { return };
+        let mut trozo = [0u8; 4096];
+        loop {
+            match tuberia.read(&mut trozo) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let listo = {
+                        let mut buf = bloquear(&leido_hilo);
+                        let espacio = TOPE_LECTURA.saturating_sub(buf.len());
+                        let tomar = n.min(espacio);
+                        buf.extend_from_slice(&trozo[..tomar]);
+                        buf.len() >= TOPE_LECTURA || basta(buf.as_slice())
+                    };
+                    if listo {
+                        cortar_hilo.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    });
+
+    let limite = Instant::now() + timeout;
+    let fin = loop {
+        // Comprobar el aviso antes que try_wait: cerrar la tubería al parar puede terminar el hijo por SIGPIPE.
+        if cortar.load(Ordering::Acquire) {
+            cerrar_arbol(&mut hijo);
+            break FinLectura::Cortado;
+        }
+        match hijo.try_wait() {
+            Ok(Some(estado)) => break FinLectura::Termino { exito: estado.success() },
+            Ok(None) => {
+                if Instant::now() >= limite {
+                    cerrar_arbol(&mut hijo);
+                    break FinLectura::Tiempo;
+                }
+                std::thread::sleep(ESPERA_SONDEO);
+            }
+            Err(e) => {
+                cerrar_arbol(&mut hijo);
+                let _ = lector.join();
+                return Err(e);
+            }
+        }
+    };
+
+    let _ = lector.join();
+    let bytes = std::mem::take(&mut *bloquear(&leido));
+    Ok((bytes, fin))
+}
+
 fn ejecutar_salida(ruta: &Path, args: &[&str], timeout: Duration) -> Option<String> {
     let mut orden = Command::new(ruta);
     orden.args(args);
@@ -1657,5 +1735,23 @@ mod pruebas {
         assert_eq!(extraer_tag_github(r#"{"tag_name":"2026.12.05"}"#), Some("2026.12.05".into()));
         assert_eq!(extraer_tag_github(r#"{"tag_name":""}"#), None);
         assert_eq!(extraer_tag_github("no json"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ejecutar_hasta_corta_al_bastar_y_lee_cuando_termina() {
+        let mut lenta = Command::new("sh");
+        lenta.args(["-c", "printf x; sleep 5"]);
+        let inicio = Instant::now();
+        let (leido, fin) = ejecutar_hasta(lenta, Duration::from_secs(10), |b| !b.is_empty()).unwrap();
+        assert_eq!(fin, FinLectura::Cortado);
+        assert_eq!(leido, b"x");
+        assert!(inicio.elapsed() < Duration::from_secs(2));
+
+        let mut corta = Command::new("sh");
+        corta.args(["-c", "printf hola"]);
+        let (leido, fin) = ejecutar_hasta(corta, Duration::from_secs(5), |_| false).unwrap();
+        assert_eq!(fin, FinLectura::Termino { exito: true });
+        assert_eq!(leido, b"hola");
     }
 }
