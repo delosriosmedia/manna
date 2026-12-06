@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { arrancar } from './arnes.mjs';
+import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
 
@@ -12,6 +12,13 @@ async function servidorPaginas() {
     if (req.url === '/bloqueada') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' });
       res.end('<html><body>Solo en su ventana</body></html>');
+      return;
+    }
+    if (req.url === '/pesada') {
+      // Contesta enseguida y manda la página sin terminar nunca: lo que decide va en las cabeceras.
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      const goteo = setInterval(() => res.write('<p>relleno</p>'.repeat(500)), 100);
+      res.on('close', () => clearInterval(goteo));
       return;
     }
     if (req.url === '/csp') {
@@ -25,9 +32,30 @@ async function servidorPaginas() {
   await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
   return {
     base: `http://127.0.0.1:${srv.address().port}`,
-    cerrar: () => new Promise((ok) => srv.close(ok)),
+    cerrar: () => new Promise((ok) => { srv.close(ok); srv.closeAllConnections(); }),
   };
 }
+
+// Pendiente en Manna rust: curl baja la página entera; `--max-filesize` no sirve, porque corta también las redirecciones
+// con cuerpo (2026-12-06). Falta leer la salida de curl mientras llega y cortarlo con el primer byte de la página.
+const SKIP_CABECERAS = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: cortar tras las cabeceras' };
+
+test('web.add decide con las cabeceras, sin esperar a que termine la página', SKIP_CABECERAS, async () => {
+  const srv = await servidorPaginas();
+  const m = await arrancar();
+  try {
+    const cookie = await m.entrar();
+    const t0 = Date.now();
+    const r = await m.accion(cookie, 'web.add', { url: `${srv.base}/pesada`, name: 'Pesada' });
+    const ms = Date.now() - t0;
+    assert.equal(r.status, 200);
+    assert.equal(r.body.result.framable, true);
+    assert.ok(ms < 4000, `tardó ${ms} ms: bajó la página entera en vez de cortar tras las cabeceras`);
+  } finally {
+    await m.parar();
+    await srv.cerrar();
+  }
+});
 
 test('web.add, web.rename y web.remove: direcciones permitidas, en su propia ventana, errores y permisos', async () => {
   const srv = await servidorPaginas();
