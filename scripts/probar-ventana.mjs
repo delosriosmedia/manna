@@ -433,9 +433,11 @@ try {
   paso = 'Navegador';
   const nav = async () => (await (await m.pedir('/api/state', { cookie: `${cookie}; manna-arranque=${m.clave}` })).json()).navegador;
   check('con sesiones que quedaron abiertas, la ventana lo avisa (recordarSesiones)', await hasta("document.querySelector('.air-h, .air-tip')?.textContent.includes('Quedaron sesiones abiertas')"));
+  check('… y el aviso no aprieta el título de lo que está al aire (se recorta el aviso)', await hasta("(() => { const t = document.querySelector('.air-h #air-t'); return !!document.querySelector('.air-h .toast') && !!t && t.scrollWidth <= t.clientWidth + 1; })()"));
   await run("window.__ordenes = []; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/api/action')) { try { window.__ordenes.push(JSON.parse(o.body).type); } catch {} } return f(u, o); }; return true;");
   await tecla('3', { ctrl: true });
   check('Navegador: sin la app, lo dice con calma', await hasta("document.getElementById('r-panel').textContent.includes('El navegador solo funciona en la app de Manna')"));
+  check('… el aviso de sesiones no sale repetido arriba (ya está en la página)', await hasta("![...document.querySelectorAll('.air-h, .air-tip')].some((e) => e.textContent.includes('Quedaron sesiones abiertas'))"));
   check('… «Cerrar todas las sesiones» siempre a la vista', await hasta("document.querySelector('[data-act=\"sesiones\"]')?.offsetParent"));
   check('… y el área de la página en 16:9', await run("const r = document.querySelector('.br-frame')?.getBoundingClientRect(); return r && r.width > 200 && Math.abs(r.width / r.height - 16 / 9) < 0.02"));
   await pulsar('[data-act="sesiones"]');

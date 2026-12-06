@@ -357,6 +357,9 @@ kbd { font-family: var(--mono); font-size: var(--t-xs); font-weight: 500; letter
 .air-t span { font-size: var(--t-xs); color: var(--ink2); }
 /* El hueco del estado de los equipos: proyector y celulares; ahí mismo, los avisos (memoria, copia) */
 .status { display: flex; gap: 6px; flex: none; min-width: 0; }
+/* Un aviso largo se recorta él (elipsis) y deja al título al menos la mitad de la fila */
+.status:has(> .toast) { flex: 0 4 auto; }
+.air-h:has(> .status > .toast) .air-t { min-width: min(50%, 24ch); }
 .dev { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 8px; border-radius: 999px; background: var(--well); color: var(--ink2); font-size: var(--t-xs); font-weight: 500; white-space: nowrap; }
 .dev .ic { width: 16px; height: 16px; color: var(--ink2); }
 .dev b { color: var(--ink); font-weight: 600; }

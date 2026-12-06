@@ -110,6 +110,7 @@ function pintarTodo() {
   aire.setCompact(S.tab !== 'control');
   pintarPanel();
   pintarRiel();
+  pintarAvisos(); // en la pestaña Navegador el aviso de sesiones ya está en su página
 }
 function setTab(t) {
   if (!TABS.some((x) => x.id === t) || t === S.tab) return;
@@ -209,7 +210,7 @@ function pintarAvisos() {
   if (!conectada) aviso.poner({ texto: 'Sin conexión con Manna: reconectando…', icono: 'wifi-slash' });
   else if (state.system?.stale) aviso.poner({ texto: 'Manna se actualizó', boton: { t: 'Reiniciar', fn: guard(() => action('system.restart')) } });
   // E7 parte 4: Manna se cerró de golpe con sesiones abiertas en el navegador; se decide en su pestaña.
-  else if (state.navegador?.recordarSesiones) aviso.poner({ texto: 'Quedaron sesiones abiertas en el navegador', icono: 'key', boton: { t: 'Revisar', fn: () => setTab('navegador') } });
+  else if (state.navegador?.recordarSesiones && S.tab !== 'navegador') aviso.poner({ texto: 'Quedaron sesiones abiertas en el navegador', icono: 'key', boton: { t: 'Revisar', fn: () => setTab('navegador') } });
   else aviso.poner(null);
 }
 onConnection((on) => { conectada = on; if (state.projection) pintarAvisos(); });
