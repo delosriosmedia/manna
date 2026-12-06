@@ -95,8 +95,13 @@ impl Tareas {
 
     fn publicar(&self) {
         if !self.0.pendiente.swap(true, SeqCst) {
+            // Desde un hilo que no es de tokio (el que lee la salida de un programa) se publica al momento.
+            let Ok(rt) = tokio::runtime::Handle::try_current() else {
+                self.publicar_ya();
+                return;
+            };
             let t = self.clone();
-            tokio::spawn(async move {
+            rt.spawn(async move {
                 tokio::time::sleep(Duration::from_millis(PUBLICAR_MS)).await;
                 if t.0.pendiente.load(SeqCst) {
                     t.publicar_ya();

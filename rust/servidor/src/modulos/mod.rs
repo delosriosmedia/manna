@@ -7,6 +7,7 @@ pub mod imagenes;
 pub mod medios;
 pub mod orden;
 pub mod paginas;
+pub mod presentaciones;
 pub mod proyeccion;
 pub mod sistema;
 pub mod textos;

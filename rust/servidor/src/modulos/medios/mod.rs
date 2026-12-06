@@ -552,8 +552,12 @@ pub fn registrar(app: &App) -> Router<App> {
     accion(app, &m, "media.categoryMove", |m, app, d| {
         let destino = verdadero(&d["to"]).then(|| d["to"].as_str().unwrap_or(""));
         let item = d["item"].as_str();
+        let es_presentacion = item.is_some_and(|id| {
+            app.servicio::<crate::modulos::presentaciones::Presentaciones>()
+                .is_some_and(|p| p.tiene(id))
+        });
         m.guardado.cambiar(|g| {
-            let existe_item = item.is_some_and(|id| existe_en_datos(g, id));
+            let existe_item = item.is_some_and(|id| existe_en_datos(g, id) || es_presentacion);
             mover_a_categoria(lista_mut(g, "categories"), item, destino, |_| existe_item)
         })?;
         m.confirmar(app);
@@ -562,6 +566,10 @@ pub fn registrar(app: &App) -> Router<App> {
 
     accion(app, &m, "media.order", |m, app, d| {
         let categoria = verdadero(&d["category"]).then(|| d["category"].as_str().unwrap_or(""));
+        let ids_pres = app
+            .servicio::<crate::modulos::presentaciones::Presentaciones>()
+            .map(|p| p.ids())
+            .unwrap_or_default();
         m.guardado.cambiar(|g| {
             let existentes: HashSet<String> = g["images"]
                 .as_array()
@@ -573,7 +581,7 @@ pub fn registrar(app: &App) -> Router<App> {
             let mut categorias = g["categories"].as_array().cloned().unwrap_or_default();
             let mut principal = g["mainOrder"].as_array().cloned().unwrap_or_default();
             ordenar_elementos(&mut categorias, &mut principal, categoria, &d["items"], |id| {
-                existentes.contains(id)
+                existentes.contains(id) || ids_pres.contains(id)
             })?;
             g["categories"] = valor!(categorias);
             g["mainOrder"] = valor!(principal);
