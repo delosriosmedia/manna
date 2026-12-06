@@ -1,7 +1,7 @@
 //! Las pestañas del navegador integrado (E7, parte 1; sección 5 de `docs/plan-escritorio-rust.md`): cada una es una vista
 //! web hija de la ventana principal (`nav-<id>`), con un perfil propio y fijo, sin depuración ni extensiones. Obedece al
 //! servidor (`manna_servidor::modulos::navegador`) y le avisa de lo que pasa en cada vista. La que no está delante se
-//! oculta; en Mac, WebKit la suspende oculta. En Windows, `TrySuspend` de WebView2 no lo da Tauri 2.13: solo se oculta.
+//! oculta y se duerme: en Mac la suspende WebKit; en Windows, `TrySuspend` de WebView2, que Tauri 2.13 no da.
 use manna_app::PREFIJO_NAVEGADOR;
 use manna_servidor::{
     bloquear,
@@ -171,10 +171,30 @@ impl Vistas {
         if let Some((id, _)) = antes.filter(|a| Some(a.0) != nueva.map(|n| n.0)) {
             if let Some(wv) = self.vista(id) {
                 let _ = wv.hide();
+                dormir(&wv);
             }
         }
     }
 }
+
+/// Duerme una pestaña ya oculta (decisión 90): deja de gastar procesador y suelta memoria; WebView2 la despierta solo al
+/// volver a mostrarla.
+#[cfg(windows)]
+fn dormir(wv: &Webview) {
+    let _ = wv.with_webview(|w| {
+        use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
+        use windows_core::Interface;
+        // unsafe: COM de WebView2 en el hilo principal, donde corre `with_webview`.
+        unsafe {
+            let Ok(core) = w.controller().CoreWebView2() else { return };
+            let Ok(core3) = core.cast::<ICoreWebView2_3>() else { return };
+            let _ = core3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn dormir(_: &Webview) {}
 
 /// Si la pestaña puede ir atrás o adelante, preguntado al motor: la página no puede mentir sobre eso.
 fn historial(wv: &Webview, id: u64, nav: &Arc<Navegador>) {
