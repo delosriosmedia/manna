@@ -56,6 +56,15 @@ html.touch .disk-gap { width: var(--tap); }
 .ui-a { width: 18px; text-align: center; color: var(--ink-2); font-size: 12px; font-weight: 600; line-height: 1; }
 .ui-a.big { font-size: 20px; }
 
+/* Este equipo: por ajuste, su nombre, su estado en una frase y los tres botones de una sola elección. */
+.equipo-fila { display: grid; gap: 6px; justify-items: start; margin-bottom: 16px; }
+.equipo-fila:last-child { margin-bottom: 0; }
+.equipo-fila p { margin: 0; }
+.seg-op { min-height: calc(var(--control) - 6px); padding: 0 14px; border-radius: var(--r-pill); color: var(--ink-2); }
+.seg-op:hover { color: var(--ink); }
+.seg-op.on { background: var(--s3); color: var(--accent); }
+html.touch .seg-op { min-height: var(--tap); }
+
 /* Carpeta de contenido: la ruta entera, aunque sea larga. */
 .content-path { font-family: var(--mono); font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
 

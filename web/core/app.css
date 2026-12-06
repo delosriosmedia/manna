@@ -261,6 +261,7 @@ html:not([data-disposicion='computador']) .cut-name > :last-child { flex: none; 
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 #toast[data-kind='error'] { border-color: var(--live); color: var(--live-ink); }
+#toast[data-kind='warn'] { border-color: var(--warn); color: var(--warn); }
 @media (max-width: 859px) { #toast { bottom: 132px; } }
 
 /* ---- Ventana modal y menú ---- */

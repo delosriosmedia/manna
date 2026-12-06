@@ -4,6 +4,7 @@ import { icon } from '../../core/icons.js';
 import { createJobsList } from '../../core/jobs.js';
 import { kindBadge, kindOf } from '../../core/kinds.js';
 import { prefs } from '../../core/prefs.js';
+import { alCambiar, efectivo, vigilarInterfaz } from '/core/ajustes-equipo.js';
 import { createStage, lightLayer, withOver } from './stage.js';
 import { createLiveControls } from './live.js';
 import { createDisplayToggle, describeLive, toggleMode } from './controls.js';
@@ -44,6 +45,16 @@ export function createEscenario(ctx) {
   // En un dispositivo remoto, lo que suena va sin apuro: si alguien lo escucha aquí, no se oye a saltos.
   const stage = createStage(screen, { thumbnail: !ctx.isLocal, moving: !ctx.isLocal });
   bg.prepend(screen);
+  // Solo el equipo principal ajusta su fondo y su cristal si no alcanza; en un celular nada cambia.
+  if (ctx.isLocal) {
+    const aplicarAjustes = () => {
+      stage.setLite(efectivo('fondo'));
+      document.body.classList.toggle('ajuste-cristal', efectivo('cristal'));
+    };
+    vigilarInterfaz();
+    aplicarAjustes();
+    alCambiar(aplicarAjustes);
+  }
 
   // ---- Estado al aire ----
   const pills = [];
