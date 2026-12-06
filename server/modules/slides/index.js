@@ -263,9 +263,15 @@ export default function setup(app) {
   });
   app.route('POST', '/api/slides/deckcraft', async (ctx) => {
     projector(ctx);
-    const { id, page, step, ended } = await ctx.json();
+    const { id, page, step, ended, off } = await ctx.json();
     const deck = ready(String(id ?? ''));
     if (!deck || !inDeckCraft(deck)) return { ok: false };
+    // La ventana dejó de pasarla con DeckCraft (equipo justo): se olvida lo dicho y desde ahí los pasos van por imágenes.
+    if (off === true) {
+      shown = { id: null, page: null, step: 0, at: 0, ended: false };
+      app.services.projection?.next?.();
+      return { ok: true };
+    }
     shown = { id: deck.id, page: Number.isInteger(page) && page >= 1 && page <= deck.pages ? page : null, step: Number(step) || 0, at: Date.now(), ended: ended === true };
     app.services.projection?.next?.(); // terminada, «Siguiente» ya no lo decide DeckCraft (S4-3)
     const { item } = store.get('projection');

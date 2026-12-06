@@ -11,6 +11,7 @@ Según las secciones 4, 5, 6 y 8 de `docs/plan-escritorio-rust.md`:
 3. **Clave del arranque** (sección 4 · fase E3): en Manna rust, apagar (`system.shutdown`), reiniciar (`system.restart`) y el explorador de archivos (E8) piden además una cookie de sesión de arranque (`HttpOnly` y `SameSite=Strict`) que solo recibe la ventana principal (o el arnés en pruebas sin ventana). En Manna web 1.73.2 basta `isLocal` y el permiso `system.admin`.
 4. **Cabecera `Host` para contar como equipo principal** (sección 5, regla 3 · fase E7): en Manna rust, una petición desde `127.0.0.1` con un `Host` ajeno se trata como dispositivo de la red y pide PIN (defensa contra DNS rebinding). Manna web 1.73.2 no revisa `Host`.
 5. **Latido más corto y espacios privados por conexión** (secciones 4 y 8): en Manna rust el `ping` pasa de 10 s a 5 s (E4) y los espacios del navegador integrado (E7) y del explorador/dispositivos (E8) se envían solo a conexiones locales. C1 no fija el intervalo entre `ping` ni exige una lista cerrada de espacios en `state`.
+6. **`off` en `POST /api/slides/deckcraft`** (E6, parte 6): la ventana del proyector avisa que dejó de pasar la presentación con DeckCraft porque el equipo no alcanza, y desde ahí los pasos van por imágenes. Lo tienen Manna rust y Manna web desde su próxima versión; C1 lo prueba solo contra Manna rust mientras la referencia sea la 1.73.2 (en Manna web, `test/diapositivas.test.js`).
 
 ## Órdenes y rutas de Manna web que E3 no lleva
 

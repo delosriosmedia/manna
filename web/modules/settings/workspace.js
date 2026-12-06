@@ -73,6 +73,12 @@ function mount(el, ctx) {
       completo: 'Completo, elegido aquí.',
       ligero: 'Fondo sólido, elegido aquí.',
     }) },
+    { id: 'animadas', titulo: 'Presentaciones con animaciones', frase: (e) => ({
+      sin: 'Completo: con animaciones.',
+      solo: `Como imágenes desde ${whenLabel(e.desde)}: ${e.porque}.`,
+      completo: 'Completo, elegido aquí.',
+      ligero: 'Como imágenes, elegido aquí.',
+    }) },
   ];
   const equipoFilas = ctx.isLocal ? FILAS.map((fila) => {
     const texto = h('p', { class: 'muted' });

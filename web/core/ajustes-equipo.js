@@ -1,17 +1,20 @@
 // Ajustes por equipo: «nada se recorta para todos». Solo si ESTE equipo no alcanza, Manna pasa a lo ligero el fondo del
-// control y el cristal de la interfaz; lo dice en Ajustes y deja forzarlo. Cada ajuste, encendido solo, dura hasta cerrar Manna.
+// control, el cristal de la interfaz y las presentaciones animadas; lo dice en Ajustes y deja forzarlo. Cada ajuste, encendido solo, dura hasta cerrar Manna.
 
 import { prefs } from './prefs.js';
 
-const AJUSTES = ['fondo', 'cristal'];
+const AJUSTES = ['fondo', 'cristal', 'animadas'];
 // Al abrir, los primeros cuadros siempre tardan (cargar y dibujar todo): no cuentan.
 const GRACIA_MS = 10_000;
 // Un video que empieza o sigue pierde cuadros mientras se pone en marcha (12 en 4 s en el PC de Leidy): no cuentan.
 const ARRANQUE_MS = 5000;
+// Lo que dura la medida de una animación de DeckCraft: la primera tecla ya la pone en marcha.
+const ANIMACION_MS = 1000;
 const MODOS = ['auto', 'completo', 'ligero'];
 const AVISOS = {
   fondo: 'Este equipo va justo: el fondo del control pasó a la copia ligera. Ajustes › Este equipo.',
   cristal: 'Este equipo va justo: la interfaz pasó a fondo sólido. Ajustes › Este equipo.',
+  animadas: 'Este equipo va justo: las presentaciones animadas pasan como imágenes. Ajustes › Este equipo.',
 };
 
 // ---- Lógica pura ----
@@ -51,9 +54,31 @@ export function rachaLenta({ limiteMs = 33, seguidos = 10 } = {}) {
   };
 }
 
+// Los instantes (ms) de los requestAnimationFrame de una animación. Dan los cuadros por segundo; con menos de 0,5 s
+// medido (o un solo cuadro) no hay medida y devuelve null.
+export function fluidez(instantes, { minimoMs = 500 } = {}) {
+  const ms = instantes.length > 1 ? instantes.at(-1) - instantes[0] : 0;
+  return ms < minimoMs ? null : ((instantes.length - 1) * 1000) / ms;
+}
+
+// Los cuadros por segundo de cada animación. Dice si hubo 2 seguidas por debajo de 30; una fluida reinicia la cuenta y
+// una sin medida (null) ni suma ni reinicia.
+export function rachaAnimaciones({ limiteFps = 30, seguidas = 2 } = {}) {
+  let racha = 0;
+  return {
+    reiniciar() { racha = 0; },
+    animacion(fps) {
+      if (!Number.isFinite(fps)) return racha >= seguidas;
+      racha = fps < limiteFps ? racha + 1 : 0;
+      return racha >= seguidas;
+    },
+  };
+}
+
 // ---- Estado de la sesión ----
 const sinEstado = () => ({ activo: false, desde: null, porque: '' });
-const sesion = { fondo: sinEstado(), cristal: sinEstado() };
+const sesion = { fondo: sinEstado(), cristal: sinEstado(), animadas: sinEstado() };
+const animaciones = rachaAnimaciones();
 const avisados = new Set();
 const oyentes = new Set();
 let controla = false; // solo el control decide; la proyección únicamente mide y avisa
@@ -82,6 +107,8 @@ function canal() {
   enlace.onmessage = ({ data }) => {
     if (data?.tipo === 'fondo') {
       if (controla && Number.isFinite(data.porcentaje)) encender('fondo', `la proyección perdía cuadros (${data.porcentaje.toFixed(1).replace('.', ',')} %)`);
+    } else if (data?.tipo === 'animadas') {
+      if (controla && animaciones.animacion(data.fps)) encender('animadas', 'dos animaciones seguidas iban a menos de 30 cuadros por segundo');
     } else if (AJUSTES.includes(data?.id)) {
       sesion[data.id] = data.tipo === 'estado' ? { activo: true, desde: data.desde, porque: data.porque } : sinEstado();
       avisarCambio();
@@ -107,6 +134,7 @@ export function forzar(id, modo) {
   if (!AJUSTES.includes(id) || !MODOS.includes(modo) || modo === modoDe(id)) return;
   prefs.set(`equipo.${id}`, modo);
   sesion[id] = sinEstado();
+  animaciones.reiniciar();
   difundir({ tipo: 'modo', id });
   avisarCambio();
 }
@@ -142,6 +170,25 @@ export function vigilarProyeccion(stageEl) {
     const { ajusta, porcentaje } = ventana.muestra(suma);
     if (ajusta) difundir({ tipo: 'fondo', porcentaje });
   }, 1000);
+}
+
+// En la ventana de proyección, tras cada tecla que se le manda a DeckCraft: mide 1 s los cuadros por segundo y se lo cuenta
+// al control. Un solo bucle de requestAnimationFrame, solo durante la animación y solo si el ajuste puede encenderse.
+let midiendo = false;
+export function medirAnimacion() {
+  if (midiendo || !necesitaMedir('animadas') || document.visibilityState !== 'visible') return;
+  midiendo = true;
+  const instantes = [];
+  const cuadro = (t) => {
+    // Un salto de más de 1 s es la página que estuvo oculta: esa medida no vale.
+    if (instantes.length && t - instantes.at(-1) > 1000) { midiendo = false; return; }
+    instantes.push(t);
+    if (t - instantes[0] < ANIMACION_MS) { requestAnimationFrame(cuadro); return; }
+    midiendo = false;
+    const fps = fluidez(instantes);
+    if (fps != null) difundir({ tipo: 'animadas', fps });
+  };
+  requestAnimationFrame(cuadro);
 }
 
 // En el control: mide cuánto tarda cada cuadro, solo con la página visible y mientras el ajuste pueda encenderse.

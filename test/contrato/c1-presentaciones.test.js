@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { arrancar } from './arnes.mjs';
+import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
 import { sleep } from '../../scripts/lib/chrome.mjs';
 import { writeFakeDeckCraft } from '../../scripts/lib/deckcraft-falso.mjs';
 import { writeFakeDeckCraftWeb } from '../../scripts/lib/deckcraft-web-falso.mjs';
@@ -543,6 +543,21 @@ test('DeckCraft con animaciones: original, estado por POST /api/slides/deckcraft
     const cuentaPrincipio = (await verEstado()).deckcraft.count;
     await m.accion(cookie, 'projection.step', { delta: -1 });
     assert.equal((await verEstado()).deckcraft.count, cuentaPrincipio);
+
+    // Equipo justo (E6, parte 6): la ventana deja de pasarla con DeckCraft (`off`); «Siguiente» ya no es una animación y avanza
+    // la diapositiva. Manna web 1.73.2, la referencia, no lo tiene: llega en su próxima versión (diferencias.md).
+    if (BAJO_PRUEBA === 'rust') {
+      assert.deepEqual((await verEstado()).projection.next, { animation: true });
+      const rApagar = await avisar({ id: deck.id, off: true });
+      assert.equal(rApagar.status, 200);
+      assert.equal((await rApagar.json()).ok, true);
+      est = await verEstado();
+      assert.notDeepEqual(est.projection.next, { animation: true });
+      await m.accion(cookie, 'projection.step', { delta: 1 });
+      est = await verEstado();
+      assert.equal(est.projection.item.number, 2);
+      assert.equal(est.deckcraft.count, cuentaPrincipio);
+    }
 
     await avisar({ id: deck.id, page: 2, step: 0, ended: true });
     assert.equal((await verEstado()).projection.item.kind, 'testcard');
