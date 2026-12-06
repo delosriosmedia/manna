@@ -16,6 +16,7 @@ mod estatico;
 pub mod funciones;
 pub mod http;
 pub mod modulos;
+pub mod programas;
 pub mod recordadas;
 pub mod red;
 pub mod sesiones;
@@ -36,6 +37,7 @@ use axum::{
 use estado::Estado;
 use http::{json, json_con, Ctx, Cuerpo, HttpError};
 use modulos::tipos::Tipo;
+use programas::Programas;
 use recordadas::{Guardada, Recordadas};
 use serde_json::{json as valor, Value};
 use sesiones::Sesiones;
@@ -119,6 +121,7 @@ pub struct Nucleo {
     pub tiempo_real: TiempoReal,
     pub sesiones: Sesiones,
     pub tareas: Tareas,
+    pub programas: Programas,
     pub recordadas: Recordadas,
     pub contenido: watch::Sender<Contenido>,
     acciones: Mutex<HashMap<String, Accion>>,
@@ -157,6 +160,7 @@ impl App {
         let app = App(Arc::new(Nucleo {
             tiempo_real: TiempoReal::nuevo(&estado),
             tareas: Tareas::nuevo(estado.clone()),
+            programas: Programas::nuevo(&datos, estado.clone()),
             recordadas: Recordadas::default(),
             sesiones: Sesiones::abrir(&datos),
             estado,
@@ -280,6 +284,7 @@ pub fn rutas(app: &App) -> Router {
         app.tareas.descartar(&texto_js(&datos["id"]));
         Ok(Value::Null)
     });
+    programas::registrar(app);
     let mut r = Router::new()
         .route("/api/action", post(orden))
         .route("/api/action/{clave}", get(estado_orden))
@@ -357,7 +362,10 @@ pub async fn arrancar() -> io::Result<()> {
     let app = App::nuevo(carpetas.datos, carpetas.contenido, web, clave)?;
     let puerto = red::puerto_fijo(&app);
     let router = rutas(&app);
-    red::comprobar_al_arrancar(&app, puerto).await;
+    tokio::join!(
+        red::comprobar_al_arrancar(&app, puerto),
+        app.programas.esperar_escaneo_inicial(),
+    );
     let host = std::env::var("MANNA_HOST").ok().and_then(|h| h.parse().ok());
     let opciones = manna_borde::Opciones {
         puerto,

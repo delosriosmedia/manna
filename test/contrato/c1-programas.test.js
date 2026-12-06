@@ -7,10 +7,9 @@ import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
 import { makePng } from '../../scripts/lib/png.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
-const SKIP_P2 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 2' };
 const SKIP_P4 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 4' };
 
-test('tools.scan y tools.install: estado inicial, permisos, reescaneo y programa no instalable', SKIP_P2, async () => {
+test('tools.scan y tools.install: estado inicial, permisos, reescaneo y programa no instalable', async () => {
   const m = await arrancar();
   try {
     const cookie = await m.entrar();
@@ -63,7 +62,7 @@ test('tools.scan y tools.install: estado inicial, permisos, reescaneo y programa
   }
 });
 
-test('GET /api/system/disk y system.clean: permisos, grupos y validaciones', SKIP_P2, async () => {
+test('GET /api/system/disk y system.clean: permisos, grupos y validaciones', async () => {
   const m = await arrancar();
   try {
     const sinSesion = await m.pedir('/api/system/disk');
