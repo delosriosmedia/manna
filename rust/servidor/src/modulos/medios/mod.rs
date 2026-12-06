@@ -1,8 +1,11 @@
-//! Módulo Medios (`server/modules/media/`): biblioteca de imágenes subidas,
-//! categorías, orden a mano y tipo proyectable `image`. Los videos, audios y YouTube se sumarán aquí en las partes 5 y 6.
+//! Módulo Medios (`server/modules/media/`): imágenes, videos y audios (subidos y de `Contenido/Medios`),
+//! categorías, orden a mano, cola de conversiones, vistas previas y tipos `image`, `video` y `audio`.
 
 pub mod categorias;
+pub mod clips;
+pub mod conversion;
 pub mod imagenes;
+pub mod vista_previa;
 
 use crate::{
     ahora_ms,
@@ -12,8 +15,9 @@ use crate::{
     modulos::{
         imagenes::{extension, info_imagen},
         orden, proyeccion,
-        tipos::{aplicar_vista, vista_inicial, Tipo},
+        tipos::{aplicar_vista, vista_inicial, Reloj, Tipo},
     },
+    texto_js,
     tiempo_real::parametro,
     usuarios::limpiar_nombre,
     verdadero, App,
@@ -29,6 +33,17 @@ use categorias::{
     agregar_categoria, mover_a_categoria, normalizar_categorias, ordenar_categorias,
     ordenar_elementos, quitar_categoria, quitar_item_de_categorias, renombrar_categoria,
 };
+use clips::{
+    a_vtt, archivos_a_borrar_clip, archivos_derivados_clip, carpeta_clip, duracion_de,
+    elegir_subtitulos, es_usable, es_visual, etiqueta_clip, extension_de, forma_de,
+    id_archivo_carpeta, nombre_desde_archivo, plan_para, puede_original, quitar_extension,
+    reloj_texto, reproduce_tal_cual, ruta_archivo_carpeta, sellado, subtitulos_de, tipo_clip,
+    url_de_clip, url_local_clip, validar_extension_subida, vista_clip, AccionPlan, Plan,
+    ERROR_EXT_NO_RECONOCIDA, ERROR_NECESITA_FFMPEG, ERROR_ORIGINAL_LOCAL,
+    ERROR_SUBTITULOS_FORMATO, ERROR_SUBTITULOS_SOLO_VIDEO, LIMITE_AUDIO, LIMITE_SUBTITULO,
+    LIMITE_VIDEO, MAX_DURACION, NO_EXISTE_CLIP, SUBTITULO_EXTENSIONES,
+};
+use conversion::{esta_sonando, Convertidor, TareaConversion};
 use imagenes::{
     ajuste_valido, borrar_en_medios, es_ajuste_exacto, id_valido, marca_ms, punto,
     ruta_relativa_segura, url_imagen, url_thumb, vista_imagen, CARPETA_IMAGENES,
@@ -38,12 +53,23 @@ use serde_json::{json as valor, Value};
 use std::{
     cmp::Reverse,
     collections::HashSet,
+    fs,
     path::{Path as Ruta, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        Arc,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use tokio::{io::AsyncWriteExt, sync::broadcast};
+use tokio_stream::StreamExt;
+use vista_previa::VistasPrevias;
 
 pub struct Medios {
     guardado: Arc<Almacen>,
+    convertidor: Convertidor,
+    vistas_previas: VistasPrevias,
+    cerrado: AtomicBool,
 }
 
 fn lista_mut<'a>(d: &'a mut Value, clave: &str) -> &'a mut Vec<Value> {
@@ -58,9 +84,19 @@ fn lista_mut<'a>(d: &'a mut Value, clave: &str) -> &'a mut Vec<Value> {
 }
 
 fn existe_en_datos(d: &Value, id: &str) -> bool {
-    d["images"]
-        .as_array()
-        .is_some_and(|l| l.iter().any(|i| i["id"].as_str() == Some(id)))
+    let en = |clave: &str| {
+        d[clave]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|i| i["id"].as_str() == Some(id)))
+    };
+    en("images") || en("clips")
+}
+
+fn modificado_ms(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 impl Medios {
@@ -74,12 +110,58 @@ impl Medios {
         })
     }
 
+    pub fn buscar_clip(&self, id: &str) -> Option<Value> {
+        self.guardado.con(|d| {
+            d["clips"]
+                .as_array()?
+                .iter()
+                .find(|c| c["id"].as_str() == Some(id))
+                .cloned()
+        })
+    }
+
+    pub fn ruta_entrada_clip(&self, app: &App, clip: &Value) -> Option<PathBuf> {
+        let archivo = clip["file"].as_str().filter(|s| !s.is_empty())?;
+        if clip["source"] == "folder" {
+            ruta_archivo_carpeta(&app.contenido.borrow().medios, archivo)
+        } else {
+            ruta_relativa_segura(&app.datos.join("media"), archivo)
+        }
+    }
+
+    pub fn archivo_vista_previa(&self, app: &App, datos: &Value) -> Option<PathBuf> {
+        let clip = self.buscar_clip(datos["id"].as_str()?)?;
+        if clip["kind"] == "audio" || !es_usable(&clip) {
+            return None;
+        }
+        self.ruta_entrada_clip(app, &clip)
+    }
+
+    fn url_vista_previa(&self, app: &App, clip: &Value) -> Option<String> {
+        if clip["kind"] == "audio" {
+            return None;
+        }
+        let ruta = self.ruta_entrada_clip(app, clip)?;
+        self.vistas_previas.url_para(&ruta)
+    }
+
     pub fn publicar(&self, app: &App) {
-        let (imagenes, categorias, orden_principal) = self.guardado.con(|d| {
+        let (imagenes, videos, audios, youtube, categorias, orden_principal) = self.guardado.con(|d| {
             let mut imgs = d["images"].as_array().cloned().unwrap_or_default();
             // Las más recientes, primero.
             imgs.sort_by_key(|i| Reverse(marca_ms(&i["added"])));
             let imgs: Vec<Value> = imgs.iter().map(vista_imagen).collect();
+
+            let clips = d["clips"].as_array().cloned().unwrap_or_default();
+            let vistas_de = |kind: &str| -> Vec<Value> {
+                let mut lista: Vec<&Value> = clips.iter().filter(|c| c["kind"] == kind).collect();
+                lista.sort_by_key(|c| Reverse(marca_ms(&c["added"])));
+                lista.into_iter().map(vista_clip).collect()
+            };
+            let videos = vistas_de("video");
+            let audios = vistas_de("audio");
+            let youtube = vistas_de("youtube");
+
             let cats: Vec<Value> = d["categories"]
                 .as_array()
                 .into_iter()
@@ -93,15 +175,15 @@ impl Medios {
                 })
                 .collect();
             let principal = d["mainOrder"].as_array().cloned().unwrap_or_default();
-            (imgs, cats, principal)
+            (imgs, videos, audios, youtube, cats, principal)
         });
         app.estado.poner(
             "media",
             valor!({
                 "images": imagenes,
-                "videos": [],
-                "audios": [],
-                "youtube": [],
+                "videos": videos,
+                "audios": audios,
+                "youtube": youtube,
                 "categories": categorias,
                 "mainOrder": orden_principal,
             }),
@@ -114,9 +196,27 @@ impl Medios {
         proyeccion::refrescar(app);
     }
 
-    /// Quita un elemento de la biblioteca, borra sus archivos dentro de `data/media/` y poda orden y proyección.
+    /// Quita un elemento de la biblioteca, cancela conversiones, borra sus archivos dentro de `data/media/` y poda orden y proyección.
     pub fn quitar(&self, app: &App, id: &str) -> Result<(), HttpError> {
-        let (archivo, miniatura) = self.guardado.cambiar(|d| {
+        enum Quitado {
+            Clip(Vec<String>),
+            Imagen(Option<String>, Option<String>),
+        }
+        let quitado = self.guardado.cambiar(|d| {
+            if let Some(pos) = d["clips"]
+                .as_array()
+                .and_then(|l| l.iter().position(|c| c["id"].as_str() == Some(id)))
+            {
+                if d["clips"][pos]["source"] == "folder" {
+                    return Err(HttpError::new(409, NO_BORRAR_CARPETA));
+                }
+                let archivos = archivos_a_borrar_clip(&d["clips"][pos]);
+                if let Some(clips) = d["clips"].as_array_mut() {
+                    clips.remove(pos);
+                }
+                quitar_item_de_categorias(lista_mut(d, "categories"), id);
+                return Ok(Quitado::Clip(archivos));
+            }
             let pos = d["images"]
                 .as_array()
                 .and_then(|l| l.iter().position(|i| i["id"].as_str() == Some(id)))
@@ -130,14 +230,26 @@ impl Medios {
                 imgs.remove(pos);
             }
             quitar_item_de_categorias(lista_mut(d, "categories"), id);
-            Ok((archivo, miniatura))
+            Ok(Quitado::Imagen(archivo, miniatura))
         })?;
+
         let dir_medios = app.datos.join("media");
-        if let Some(rel) = archivo {
-            borrar_en_medios(&dir_medios, &rel);
-        }
-        if let Some(rel) = miniatura {
-            borrar_en_medios(&dir_medios, &rel);
+        match quitado {
+            Quitado::Clip(archivos) => {
+                // Se cancela antes de borrar para que ffmpeg no escriba más archivos de ese clip.
+                self.convertidor.cancelar(id);
+                for rel in archivos {
+                    borrar_en_medios(&dir_medios, &rel);
+                }
+            }
+            Quitado::Imagen(archivo, miniatura) => {
+                if let Some(rel) = archivo {
+                    borrar_en_medios(&dir_medios, &rel);
+                }
+                if let Some(rel) = miniatura {
+                    borrar_en_medios(&dir_medios, &rel);
+                }
+            }
         }
         self.confirmar(app);
         orden::podar(app);
@@ -145,6 +257,11 @@ impl Medios {
         Ok(())
     }
 
+    fn cerrar(&self) {
+        self.cerrado.store(true, SeqCst);
+        self.vistas_previas.cerrar();
+        self.convertidor.cerrar();
+    }
 }
 
 type Manejo = fn(&Medios, &App, Value) -> Result<Value, HttpError>;
@@ -163,6 +280,9 @@ pub fn registrar(app: &App) -> Router<App> {
     let cambio_inicio = guardado.con(|d| {
         if !d["images"].is_array() {
             d["images"] = valor!([]);
+        }
+        if !d["clips"].is_array() {
+            d["clips"] = valor!([]);
         }
         normalizar_categorias(d);
         let antes = d["images"].as_array().map_or(0, Vec::len);
@@ -183,7 +303,14 @@ pub fn registrar(app: &App) -> Router<App> {
         let _ = guardado.cambiar(|_| Ok::<_, HttpError>(()));
     }
 
-    let m = Arc::new(Medios { guardado });
+    let convertidor = Convertidor::nuevo(app);
+    let vistas_previas = VistasPrevias::nuevo(dir_medios, convertidor.clone());
+    let m = Arc::new(Medios {
+        guardado,
+        convertidor,
+        vistas_previas: vistas_previas.clone(),
+        cerrado: AtomicBool::new(false),
+    });
 
     app.estado.registrar(
         "media",
@@ -197,10 +324,17 @@ pub fn registrar(app: &App) -> Router<App> {
         }),
     );
 
+    let _ = fs::create_dir_all(&app.contenido.borrow().medios);
+    let app_carpeta = app.clone();
+    app.montar("/medios/", move || app_carpeta.contenido.borrow().medios.clone());
+
     m.publicar(app);
 
     app.dar_servicio(m.clone());
+    app.dar_servicio(Arc::new(vistas_previas));
     app.tipo("image", Arc::new(TipoImagen(m.clone())));
+    app.tipo("video", Arc::new(TipoClip { app: app.clone(), medios: m.clone(), kind: "video" }));
+    app.tipo("audio", Arc::new(TipoClip { app: app.clone(), medios: m.clone(), kind: "audio" }));
 
     accion(app, &m, "media.rename", |m, app, d| {
         let limpio = limpiar_nombre(&d["name"], 80);
@@ -209,6 +343,14 @@ pub fn registrar(app: &App) -> Router<App> {
         }
         let id = d["id"].as_str().ok_or_else(|| HttpError::new(404, NO_EXISTE_IMAGEN))?;
         m.guardado.cambiar(|g| {
+            if let Some(clip) = lista_mut(g, "clips")
+                .iter_mut()
+                .find(|c| c["id"].as_str() == Some(id))
+            {
+                clip["name"] = valor!(limpio);
+                clip["named"] = valor!(true);
+                return Ok(());
+            }
             let img = lista_mut(g, "images")
                 .iter_mut()
                 .find(|i| i["id"].as_str() == Some(id))
@@ -254,6 +396,68 @@ pub fn registrar(app: &App) -> Router<App> {
         Ok(Value::Null)
     });
 
+    let m_retry = m.clone();
+    app.accion("media.retry", Some("media.edit"), move |app, _, d| {
+        let m = m_retry.clone();
+        async move {
+            let id = d["id"].as_str().ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+            let mut clip = m.buscar_clip(id).ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+            if !matches!(clip["status"].as_str(), Some("error" | "needs-ffmpeg")) {
+                return Ok(Value::Null);
+            }
+            let resultado = analizar_clip(&app, &m, &mut clip).await;
+            let pendiente = match resultado {
+                ResultadoAnalisis::Invalido => {
+                    clip["status"] = valor!("error");
+                    clip["error"] = valor!("Manna no puede reproducir este archivo.");
+                    None
+                }
+                ResultadoAnalisis::Listo => None,
+                ResultadoAnalisis::Encolar(p) => Some(p),
+            };
+            let sigue = m.guardado.cambiar(|g| {
+                let Some(actual) = lista_mut(g, "clips")
+                    .iter_mut()
+                    .find(|c| c["id"].as_str() == Some(id))
+                else {
+                    return Ok::<_, HttpError>(false);
+                };
+                for clave in ["kind", "duration", "width", "height", "direct", "status", "error", "original", "poster", "posterAt"] {
+                    if let Some(v) = clip.get(clave) {
+                        actual[clave] = v.clone();
+                    }
+                }
+                Ok(true)
+            })?;
+            m.confirmar(&app);
+            if sigue {
+                if let Some(p) = pendiente {
+                    encolar_conversion(&app, &m, p);
+                }
+            }
+            Ok(Value::Null)
+        }
+    });
+
+    accion(app, &m, "media.subtitlesRemove", |m, app, d| {
+        let id = d["id"].as_str().ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+        let viejo = m.guardado.cambiar(|g| {
+            let clip = lista_mut(g, "clips")
+                .iter_mut()
+                .find(|c| c["id"].as_str() == Some(id))
+                .ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+            let viejo = clip["subtitles"].as_str().map(String::from);
+            clip["subtitles"] = Value::Null;
+            clip["subtitlesAt"] = valor!(0);
+            Ok(viejo)
+        })?;
+        if let Some(rel) = viejo {
+            borrar_en_medios(&app.datos.join("media"), &rel);
+        }
+        m.confirmar(app);
+        Ok(Value::Null)
+    });
+
     accion(app, &m, "media.categoryAdd", |m, app, d| {
         let id = m.guardado.cambiar(|g| {
             agregar_categoria(lista_mut(g, "categories"), azar_hex(4), &d["name"])
@@ -296,6 +500,7 @@ pub fn registrar(app: &App) -> Router<App> {
                 .as_array()
                 .into_iter()
                 .flatten()
+                .chain(g["clips"].as_array().into_iter().flatten())
                 .filter_map(|i| i["id"].as_str().map(String::from))
                 .collect();
             let mut categorias = g["categories"].as_array().cloned().unwrap_or_default();
@@ -317,10 +522,598 @@ pub fn registrar(app: &App) -> Router<App> {
         Ok(Value::Null)
     });
 
+    let m_cierre = m.clone();
+    app.al_cerrar(move |_| {
+        m_cierre.cerrar();
+    });
+
+    // Suscrito antes de lanzar la vigilancia para no perder cambios al arrancar.
+    let cambios_estado = app.estado.suscribir();
+    tokio::spawn(vigilar(app.clone(), m, cambios_estado));
+
     Router::new()
         .route("/api/media/images", post(subir_imagen))
         .route("/api/media/images/{id}/thumb", post(subir_miniatura))
+        .route("/api/media/clips", post(subir_clip))
+        .route("/api/media/clips/{id}/thumb", post(subir_miniatura_clip))
+        .route("/api/media/clips/{id}/subtitles", post(subir_subtitulos_clip))
+        .route("/api/media/clips/{id}/original", post(informar_original))
 }
+
+// ---- Análisis, conversiones y vigilancia de Contenido/Medios ----
+
+struct ConversionPendiente {
+    id: String,
+    nombre: String,
+    entrada: PathBuf,
+    salida_rel: String,
+    salida: PathBuf,
+    forma: &'static str,
+    plan: Plan,
+    duracion: Option<f64>,
+    ancho: u32,
+}
+
+enum ResultadoAnalisis {
+    Invalido,
+    Listo,
+    Encolar(ConversionPendiente),
+}
+
+async fn asegurar_miniatura(app: &App, medios: &Medios, clip: &mut Value) -> bool {
+    if !es_visual(clip) || verdadero(&clip["poster"]) {
+        return false;
+    }
+    let Some(id) = clip["id"].as_str().filter(|id| id_valido(id)) else {
+        return false;
+    };
+    let rel = format!("miniaturas/{id}.jpg");
+    let dir_medios = app.datos.join("media");
+    let Some(salida) = ruta_relativa_segura(&dir_medios, &rel) else {
+        return false;
+    };
+    let _ = fs::create_dir_all(dir_medios.join("miniaturas"));
+    let fuente = clip["converted"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .and_then(|c| ruta_relativa_segura(&dir_medios, c))
+        .or_else(|| medios.ruta_entrada_clip(app, clip));
+    let Some(fuente) = fuente else {
+        return false;
+    };
+    let en_seg = (duracion_de(clip).unwrap_or(0.0) / 4.0).min(2.0);
+    if medios.convertidor.miniatura(app, &fuente, &salida, en_seg).await {
+        clip["poster"] = valor!(rel);
+        clip["posterAt"] = valor!(ahora_ms());
+        true
+    } else {
+        false
+    }
+}
+
+async fn analizar_clip(app: &App, medios: &Medios, clip: &mut Value) -> ResultadoAnalisis {
+    let Some(entrada) = medios.ruta_entrada_clip(app, clip) else {
+        return ResultadoAnalisis::Invalido;
+    };
+    match medios.convertidor.sondear(app, &entrada).await {
+        None => {
+            // Sin ffmpeg no se puede mirar dentro: se confía en la extensión.
+            let directo = reproduce_tal_cual(&extension_de(clip["file"].as_str().unwrap_or("")));
+            clip["direct"] = valor!(directo);
+            if directo {
+                clip["status"] = valor!("ready");
+                clip["error"] = Value::Null;
+            } else {
+                clip["status"] = valor!("needs-ffmpeg");
+                clip["error"] = valor!(ERROR_NECESITA_FFMPEG);
+            }
+            ResultadoAnalisis::Listo
+        }
+        Some(None) => ResultadoAnalisis::Invalido,
+        Some(Some(info)) => {
+            if (clip["kind"] == "audio" && info.audio.is_none())
+                || (clip["kind"] == "youtube" && info.video.is_none())
+            {
+                return ResultadoAnalisis::Invalido;
+            }
+            if clip["kind"] == "video" && info.video.is_none() {
+                clip["kind"] = valor!("audio");
+            }
+            if let Some(d) = info.duracion {
+                clip["duration"] = valor!(d);
+            }
+            let ancho = info.video.as_ref().map_or(0, |v| v.ancho);
+            let alto = info.video.as_ref().map_or(0, |v| v.alto);
+            clip["width"] = valor!(ancho);
+            clip["height"] = valor!(alto);
+            let forma = forma_de(clip);
+            let plan = plan_para(&info, forma);
+            if plan.accion == AccionPlan::Directo {
+                clip["direct"] = valor!(true);
+                clip["status"] = valor!("ready");
+                clip["error"] = Value::Null;
+                asegurar_miniatura(app, medios, clip).await;
+                return ResultadoAnalisis::Listo;
+            }
+            if !puede_original(&info, forma) {
+                clip["original"] = valor!("no");
+            } else if clip["original"] == "no" {
+                clip["original"] = Value::Null;
+            }
+            asegurar_miniatura(app, medios, clip).await;
+            let Some(id) = clip["id"].as_str().filter(|id| id_valido(id)).map(String::from) else {
+                return ResultadoAnalisis::Invalido;
+            };
+            let ext_conv = if es_visual(clip) { ".mp4" } else { ".m4a" };
+            let salida_rel = format!("convertidos/{id}{ext_conv}");
+            let dir_medios = app.datos.join("media");
+            let Some(salida) = ruta_relativa_segura(&dir_medios, &salida_rel) else {
+                return ResultadoAnalisis::Invalido;
+            };
+            let _ = fs::create_dir_all(dir_medios.join("convertidos"));
+            clip["direct"] = valor!(false);
+            clip["status"] = valor!("converting");
+            clip["error"] = Value::Null;
+            ResultadoAnalisis::Encolar(ConversionPendiente {
+                id,
+                nombre: texto_js(&clip["name"]),
+                entrada,
+                salida_rel,
+                salida,
+                forma,
+                plan,
+                duracion: duracion_de(clip),
+                ancho,
+            })
+        }
+    }
+}
+
+fn encolar_conversion(app: &App, medios: &Arc<Medios>, pend: ConversionPendiente) {
+    let app_fin = app.clone();
+    let medios_fin = medios.clone();
+    let id = pend.id.clone();
+    let salida_rel = pend.salida_rel;
+    medios.convertidor.encolar(
+        app,
+        TareaConversion {
+            id: pend.id,
+            nombre: pend.nombre,
+            entrada: pend.entrada,
+            salida: pend.salida,
+            forma: pend.forma,
+            plan: pend.plan,
+            duracion: pend.duracion,
+            ancho: pend.ancho,
+            callada: false,
+            al_terminar: Box::new(move |res| {
+                tokio::spawn(async move {
+                    let Some(mut clip) = medios_fin.buscar_clip(&id) else {
+                        borrar_en_medios(&app_fin.datos.join("media"), &salida_rel);
+                        return;
+                    };
+                    if res.ok {
+                        clip["converted"] = valor!(salida_rel);
+                        clip["status"] = valor!("ready");
+                        clip["error"] = Value::Null;
+                        let poster_nuevo = asegurar_miniatura(&app_fin, &medios_fin, &mut clip).await;
+                        let huerfanos = medios_fin.guardado.cambiar(|g| {
+                            if let Some(actual) = lista_mut(g, "clips")
+                                .iter_mut()
+                                .find(|c| c["id"].as_str() == Some(id.as_str()))
+                            {
+                                actual["converted"] = clip["converted"].clone();
+                                actual["status"] = valor!("ready");
+                                actual["error"] = Value::Null;
+                                if poster_nuevo {
+                                    actual["poster"] = clip["poster"].clone();
+                                    actual["posterAt"] = clip["posterAt"].clone();
+                                }
+                                return Ok::<_, HttpError>(Vec::new());
+                            }
+                            let mut borrar = Vec::new();
+                            if let Some(rel) = clip["converted"].as_str() {
+                                borrar.push(rel.to_string());
+                            }
+                            if poster_nuevo {
+                                if let Some(rel) = clip["poster"].as_str() {
+                                    borrar.push(rel.to_string());
+                                }
+                            }
+                            Ok(borrar)
+                        });
+                        if let Ok(lista) = huerfanos {
+                            let dir_medios = app_fin.datos.join("media");
+                            for rel in lista {
+                                borrar_en_medios(&dir_medios, &rel);
+                            }
+                        }
+                    } else if !res.cancelada {
+                        let _ = medios_fin.guardado.cambiar(|g| {
+                            if let Some(actual) = lista_mut(g, "clips")
+                                .iter_mut()
+                                .find(|c| c["id"].as_str() == Some(id.as_str()))
+                            {
+                                actual["status"] = valor!("error");
+                                actual["error"] = valor!("No se pudo convertir este archivo. Puede estar dañado o tener un formato poco común.");
+                            }
+                            Ok::<_, HttpError>(())
+                        });
+                    }
+                    medios_fin.confirmar(&app_fin);
+                });
+            }),
+        },
+    );
+}
+
+fn subtitulos_hermanos(dir_carpeta: &Ruta, dir_medios: &Ruta, clip: &mut Value) -> bool {
+    let Some(nombre) = clip["file"].as_str().filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(id) = clip["id"].as_str().filter(|id| id_valido(id)) else {
+        return false;
+    };
+    let base = quitar_extension(nombre);
+    for ext in SUBTITULO_EXTENSIONES {
+        let candidato = format!("{base}{ext}");
+        let Some(origen) = ruta_archivo_carpeta(dir_carpeta, &candidato) else {
+            continue;
+        };
+        let Ok(meta) = fs::metadata(&origen) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let mod_ms = modificado_ms(&meta);
+        if verdadero(&clip["subtitles"]) && marca_ms(&clip["subtitlesAt"]) >= mod_ms {
+            return false;
+        }
+        if meta.len() > LIMITE_SUBTITULO as u64 {
+            return false;
+        }
+        let Ok(texto) = fs::read_to_string(&origen) else {
+            return false;
+        };
+        let vtt = a_vtt(&texto);
+        if !vtt.contains("-->") {
+            return false;
+        }
+        let rel = format!("subtitulos/{id}.vtt");
+        let Some(destino) = ruta_relativa_segura(dir_medios, &rel) else {
+            return false;
+        };
+        let _ = fs::create_dir_all(dir_medios.join("subtitulos"));
+        if fs::write(&destino, vtt).is_ok() {
+            clip["subtitles"] = valor!(rel);
+            clip["subtitlesAt"] = valor!(mod_ms);
+            return true;
+        }
+        return false;
+    }
+    false
+}
+
+struct ArchivoCarpeta {
+    nombre: String,
+    tamano: u64,
+    modificado: u64,
+    kind: &'static str,
+}
+
+fn listar_carpeta_medios(dir: &Ruta) -> Vec<ArchivoCarpeta> {
+    let mut nombres: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let nombre = e.file_name().to_string_lossy().into_owned();
+            (!nombre.starts_with('.') && tipo_clip(&nombre).is_some()).then_some(nombre)
+        })
+        .collect();
+    nombres.sort();
+    nombres
+        .into_iter()
+        .filter_map(|nombre| {
+            let kind = tipo_clip(&nombre)?;
+            let ruta = ruta_archivo_carpeta(dir, &nombre)?;
+            let meta = fs::metadata(&ruta).ok()?;
+            meta.is_file().then(|| ArchivoCarpeta {
+                nombre,
+                tamano: meta.len(),
+                modificado: modificado_ms(&meta),
+                kind,
+            })
+        })
+        .collect()
+}
+
+async fn escanear(app: &App, medios: &Arc<Medios>) {
+    let dir_carpeta = app.contenido.borrow().medios.clone();
+    let dir_medios = app.datos.join("media");
+    let _ = fs::create_dir_all(&dir_carpeta);
+    let archivos = listar_carpeta_medios(&dir_carpeta);
+    let mut presentes = HashSet::with_capacity(archivos.len());
+    let mut pendientes: Vec<ConversionPendiente> = Vec::new();
+
+    for archivo in archivos {
+        if medios.cerrado.load(SeqCst) {
+            return;
+        }
+        let id = id_archivo_carpeta(&archivo.nombre);
+        presentes.insert(id.clone());
+        let existente = medios.buscar_clip(&id);
+        let igual = existente.as_ref().is_some_and(|c| {
+            marca_ms(&c["bytes"]) == archivo.tamano && marca_ms(&c["modified"]) == archivo.modificado
+        });
+        let mut clip = if igual {
+            match existente {
+                Some(c) => c,
+                None => continue,
+            }
+        } else {
+            let mut c = match existente {
+                Some(mut viejo) => {
+                    medios.convertidor.cancelar(&id);
+                    for rel in archivos_derivados_clip(&viejo) {
+                        borrar_en_medios(&dir_medios, &rel);
+                    }
+                    viejo["converted"] = Value::Null;
+                    viejo["poster"] = Value::Null;
+                    viejo["subtitles"] = Value::Null;
+                    viejo["tracks"] = valor!([]);
+                    viejo["original"] = Value::Null;
+                    viejo["originalBy"] = Value::Null;
+                    viejo
+                }
+                None => valor!({
+                    "id": id,
+                    "kind": archivo.kind,
+                    "name": nombre_desde_archivo(&archivo.nombre),
+                    "source": "folder",
+                    "file": archivo.nombre,
+                    "added": archivo.modificado,
+                    "width": 0,
+                    "height": 0,
+                    "status": "ready",
+                    "direct": false,
+                    "converted": null,
+                    "poster": null,
+                    "subtitles": null,
+                    "error": null,
+                }),
+            };
+            c["bytes"] = valor!(archivo.tamano);
+            c["modified"] = valor!(archivo.modificado);
+            c["duration"] = Value::Null;
+            match analizar_clip(app, medios, &mut c).await {
+                ResultadoAnalisis::Invalido => {
+                    c["status"] = valor!("error");
+                    c["error"] = valor!("Manna no puede reproducir este archivo.");
+                }
+                ResultadoAnalisis::Listo => {}
+                ResultadoAnalisis::Encolar(p) => pendientes.push(p),
+            }
+            c
+        };
+        let sub_cambio = clip["kind"] == "video" && subtitulos_hermanos(&dir_carpeta, &dir_medios, &mut clip);
+        if !igual || sub_cambio {
+            let _ = medios.guardado.cambiar(|g| {
+                let lista = lista_mut(g, "clips");
+                if let Some(actual) = lista.iter_mut().find(|c| c["id"].as_str() == Some(id.as_str())) {
+                    *actual = clip;
+                } else {
+                    lista.push(clip);
+                }
+                Ok::<_, HttpError>(())
+            });
+        }
+    }
+
+    // Los archivos que salieron de Contenido/Medios pierden sus derivados y salen de la lista.
+    let desaparecidos: Vec<(String, Vec<String>)> = medios.guardado.con(|g| {
+        g["clips"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["source"] == "folder" && c["id"].as_str().is_some_and(|id| !presentes.contains(id)))
+            .map(|c| (texto_js(&c["id"]), archivos_derivados_clip(c)))
+            .collect()
+    });
+    if !desaparecidos.is_empty() {
+        for (id, archivos) in &desaparecidos {
+            medios.convertidor.cancelar(id);
+            for rel in archivos {
+                borrar_en_medios(&dir_medios, rel);
+            }
+        }
+        let _ = medios.guardado.cambiar(|g| {
+            lista_mut(g, "clips").retain(|c| {
+                c["source"] != "folder" || c["id"].as_str().is_some_and(|id| presentes.contains(id))
+            });
+            Ok::<_, HttpError>(())
+        });
+    }
+
+    medios.confirmar(app);
+    for p in pendientes {
+        encolar_conversion(app, medios, p);
+    }
+}
+
+/// Retoma conversiones pendientes al arrancar o cuando se instala ffmpeg, y escanea `Contenido/Medios`.
+async fn retomar(app: &App, medios: &Arc<Medios>) {
+    let dir_medios = app.datos.join("media");
+    let _ = medios.guardado.cambiar(|g| {
+        lista_mut(g, "clips").retain(|clip| {
+            clip["source"] == "folder"
+                || verdadero(&clip["atChurch"])
+                || (clip["source"] == "youtube" && clip["status"] != "ready")
+                || clip["file"]
+                    .as_str()
+                    .and_then(|f| ruta_relativa_segura(&dir_medios, f))
+                    .is_some_and(|p| p.is_file())
+        });
+        Ok::<_, HttpError>(())
+    });
+
+    let copia: Vec<Value> = medios
+        .guardado
+        .con(|g| g["clips"].as_array().cloned().unwrap_or_default());
+    let tiene_ffmpeg = app.programas.tiene("ffmpeg");
+    let mut pendientes: Vec<ConversionPendiente> = Vec::new();
+
+    for mut clip in copia {
+        if medios.cerrado.load(SeqCst) {
+            return;
+        }
+        let Some(id) = clip["id"].as_str().map(String::from) else {
+            continue;
+        };
+        if clip["status"] == "downloading" {
+            let _ = medios.guardado.cambiar(|g| {
+                if let Some(c) = lista_mut(g, "clips").iter_mut().find(|c| c["id"].as_str() == Some(id.as_str())) {
+                    c["status"] = valor!("error");
+                    c["error"] = valor!("La descarga se interrumpió. Pulsa «Reintentar» para bajarlo de nuevo.");
+                }
+                Ok::<_, HttpError>(())
+            });
+            continue;
+        }
+        let perdida = clip["status"] == "ready"
+            && clip["converted"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .is_some_and(|c| ruta_relativa_segura(&dir_medios, c).is_none_or(|p| !p.is_file()));
+        let esperando = clip["status"] == "needs-ffmpeg" && tiene_ffmpeg;
+        let a_medias = clip["status"] == "converting" && !medios.convertidor.ocupado(&id);
+        if a_medias || perdida || esperando {
+            if perdida {
+                clip["converted"] = Value::Null;
+            }
+            match analizar_clip(app, medios, &mut clip).await {
+                ResultadoAnalisis::Invalido => {
+                    clip["status"] = valor!("error");
+                    clip["error"] = valor!("Manna no puede reproducir este archivo.");
+                }
+                ResultadoAnalisis::Listo => {}
+                ResultadoAnalisis::Encolar(p) => pendientes.push(p),
+            }
+            let _ = medios.guardado.cambiar(|g| {
+                if let Some(c) = lista_mut(g, "clips").iter_mut().find(|c| c["id"].as_str() == Some(id.as_str())) {
+                    *c = clip;
+                }
+                Ok::<_, HttpError>(())
+            });
+        } else if clip["status"] == "ready" && asegurar_miniatura(app, medios, &mut clip).await {
+            let _ = medios.guardado.cambiar(|g| {
+                if let Some(c) = lista_mut(g, "clips").iter_mut().find(|c| c["id"].as_str() == Some(id.as_str())) {
+                    c["poster"] = clip["poster"].clone();
+                    c["posterAt"] = clip["posterAt"].clone();
+                }
+                Ok::<_, HttpError>(())
+            });
+        }
+    }
+
+    medios.confirmar(app);
+    for p in pendientes {
+        encolar_conversion(app, medios, p);
+    }
+    escanear(app, medios).await;
+}
+
+type FirmaArchivo = (String, u64, Option<SystemTime>);
+
+fn firma_carpeta(dir: &Ruta) -> Vec<FirmaArchivo> {
+    let mut lista: Vec<FirmaArchivo> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((e.file_name().to_string_lossy().into_owned(), m.len(), m.modified().ok()))
+        })
+        .collect();
+    lista.sort();
+    lista
+}
+
+async fn vigilar(
+    app: App,
+    medios: Arc<Medios>,
+    mut cambios_estado: broadcast::Receiver<Arc<crate::estado::Cambio>>,
+) {
+    // Espera al escaneo inicial para no clasificar archivos sin saber si hay ffmpeg.
+    app.programas.esperar_escaneo_inicial().await;
+    if medios.cerrado.load(SeqCst) {
+        return;
+    }
+    let mut tenia_ffmpeg = app.programas.tiene("ffmpeg");
+    medios
+        .convertidor
+        .ceder(esta_sonando(&app.estado.leer("projection"), &app.estado.leer("live")));
+    retomar(&app, &medios).await;
+    let mut contenido = app.contenido.subscribe();
+    let mut antes = firma_carpeta(&app.contenido.borrow().medios);
+    medios.vistas_previas.revisar_pronto(&app, &medios);
+
+    let mut tic = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            cambio = contenido.changed() => {
+                if cambio.is_err() || medios.cerrado.load(SeqCst) {
+                    return;
+                }
+                let dir = contenido.borrow_and_update().medios.clone();
+                escanear(&app, &medios).await;
+                antes = firma_carpeta(&dir);
+            }
+            aviso = cambios_estado.recv() => {
+                let (ceder, revisar_tools, revisar_previas) = match aviso {
+                    Ok(c) => (
+                        c.ns == "live" || c.ns == "projection",
+                        c.ns == "tools",
+                        c.ns == "order" || c.ns == "projection" || c.ns == "tools",
+                    ),
+                    Err(broadcast::error::RecvError::Lagged(_)) => (true, true, true),
+                    Err(broadcast::error::RecvError::Closed) => return,
+                };
+                if ceder {
+                    medios
+                        .convertidor
+                        .ceder(esta_sonando(&app.estado.leer("projection"), &app.estado.leer("live")));
+                }
+                if revisar_tools {
+                    let tiene = app.programas.tiene("ffmpeg");
+                    if tiene != tenia_ffmpeg {
+                        tenia_ffmpeg = tiene;
+                        if tenia_ffmpeg {
+                            retomar(&app, &medios).await;
+                        }
+                    }
+                }
+                if revisar_previas {
+                    medios.vistas_previas.revisar_pronto(&app, &medios);
+                }
+            }
+            _ = tic.tick() => {
+                if medios.cerrado.load(SeqCst) {
+                    return;
+                }
+                let dir = app.contenido.borrow().medios.clone();
+                let ahora = firma_carpeta(&dir);
+                if ahora != antes {
+                    antes = ahora;
+                    escanear(&app, &medios).await;
+                }
+            }
+        }
+    }
+}
+
+// ---- Rutas HTTP ----
 
 fn servicio(app: &App) -> Result<Arc<Medios>, HttpError> {
     app.servicio::<Medios>().ok_or_else(|| HttpError::interno("sin medios"))
@@ -340,6 +1133,68 @@ async fn escribir_en_medios(dir_medios: &Ruta, rel: &str, bytes: &[u8]) -> Resul
         return Err(HttpError::interno(e));
     }
     Ok(())
+}
+
+/// Guarda una subida grande directo a disco sin cargarla en memoria (videos de hasta 8 GB).
+async fn guardar_cuerpo_en_medios(
+    req: Request,
+    dir_medios: &Ruta,
+    rel: &str,
+    limite: u64,
+) -> Result<u64, HttpError> {
+    let destino = ruta_relativa_segura(dir_medios, rel)
+        .ok_or_else(|| HttpError::new(400, "Ruta de archivo no válida."))?;
+    let largo = req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    if largo.is_some_and(|l| l > limite) {
+        return Err(HttpError::new(413, "El archivo o la petición es demasiado grande."));
+    }
+    let padre = destino.parent().ok_or_else(|| HttpError::interno("sin carpeta padre"))?;
+    let mut nombre_parcial = destino.as_os_str().to_os_string();
+    nombre_parcial.push(".parcial");
+    let parcial = PathBuf::from(nombre_parcial);
+    tokio::fs::create_dir_all(padre).await.map_err(HttpError::interno)?;
+    let mut archivo = tokio::fs::File::create(&parcial).await.map_err(HttpError::interno)?;
+    let mut flujo = req.into_body().into_data_stream();
+    let mut tamano = 0u64;
+    while let Some(trozo) = flujo.next().await {
+        let trozo = match trozo {
+            Ok(t) => t,
+            Err(_) => {
+                drop(archivo);
+                let _ = tokio::fs::remove_file(&parcial).await;
+                return Err(HttpError::new(400, "La subida se interrumpió."));
+            }
+        };
+        tamano = tamano.saturating_add(trozo.len() as u64);
+        if tamano > limite {
+            drop(archivo);
+            let _ = tokio::fs::remove_file(&parcial).await;
+            return Err(HttpError::new(413, "El archivo o la petición es demasiado grande."));
+        }
+        if let Err(e) = archivo.write_all(&trozo).await {
+            drop(archivo);
+            let _ = tokio::fs::remove_file(&parcial).await;
+            return Err(HttpError::interno(e));
+        }
+    }
+    if let Err(e) = archivo.flush().await {
+        drop(archivo);
+        let _ = tokio::fs::remove_file(&parcial).await;
+        return Err(HttpError::interno(e));
+    }
+    drop(archivo);
+    if tamano == 0 {
+        let _ = tokio::fs::remove_file(&parcial).await;
+        return Err(HttpError::new(400, "El archivo está vacío."));
+    }
+    if let Err(e) = tokio::fs::rename(&parcial, &destino).await {
+        let _ = tokio::fs::remove_file(&parcial).await;
+        return Err(HttpError::interno(e));
+    }
+    Ok(tamano)
 }
 
 async fn subir_imagen(State(app): State<App>, ctx: Ctx, req: Request) -> Result<Response, HttpError> {
@@ -438,6 +1293,205 @@ async fn subir_miniatura(
     Ok(json(vista_imagen(&img)))
 }
 
+async fn subir_clip(State(app): State<App>, ctx: Ctx, req: Request) -> Result<Response, HttpError> {
+    ctx.exigir(Some("media.edit"))?;
+    let ext_param = parametro(req.uri().query(), "ext").unwrap_or_default();
+    let Some((ext, kind)) = validar_extension_subida(&ext_param) else {
+        return Err(HttpError::new(415, ERROR_EXT_NO_RECONOCIDA));
+    };
+    let nombre_param = parametro(req.uri().query(), "name");
+    let duracion_param = parametro(req.uri().query(), "duration")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d > 0.0 && *d < MAX_DURACION)
+        .map(|d| (d * 1000.0).round() / 1000.0);
+
+    let id = azar_hex(6);
+    let archivo = format!("{}/{id}{ext}", carpeta_clip(kind));
+    let limite = if kind == "audio" { LIMITE_AUDIO } else { LIMITE_VIDEO };
+    let dir_medios = app.datos.join("media");
+    let bytes = guardar_cuerpo_en_medios(req, &dir_medios, &archivo, limite).await?;
+
+    let limpio = limpiar_nombre(&nombre_param.map_or(Value::Null, Value::String), 80);
+    let nombre = if limpio.is_empty() { etiqueta_clip(kind).into() } else { limpio };
+    let mut clip = valor!({
+        "id": id,
+        "kind": kind,
+        "name": nombre,
+        "source": "upload",
+        "file": archivo,
+        "bytes": bytes,
+        "added": ahora_ms(),
+        "duration": duracion_param,
+        "width": 0,
+        "height": 0,
+        "status": "ready",
+        "direct": false,
+        "converted": null,
+        "poster": null,
+        "subtitles": null,
+        "error": null,
+    });
+
+    let medios = servicio(&app)?;
+    let pendiente = match analizar_clip(&app, &medios, &mut clip).await {
+        ResultadoAnalisis::Invalido => {
+            borrar_en_medios(&dir_medios, &archivo);
+            let msg = if kind == "video" {
+                "Ese archivo no contiene un video que Manna pueda reproducir."
+            } else {
+                "Ese archivo no contiene sonido que Manna pueda reproducir."
+            };
+            return Err(HttpError::new(415, msg));
+        }
+        ResultadoAnalisis::Listo => None,
+        ResultadoAnalisis::Encolar(p) => Some(p),
+    };
+    medios.guardado.cambiar(|d| {
+        lista_mut(d, "clips").push(clip.clone());
+        Ok::<_, HttpError>(())
+    })?;
+    medios.confirmar(&app);
+    // Se encola después de guardar la ficha para que `al_terminar` siempre la encuentre.
+    if let Some(p) = pendiente {
+        encolar_conversion(&app, &medios, p);
+    }
+    Ok(json(vista_clip(&clip)))
+}
+
+async fn subir_miniatura_clip(
+    State(app): State<App>,
+    ctx: Ctx,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Response, HttpError> {
+    ctx.exigir(Some("media.edit"))?;
+    if !id_valido(&id) {
+        return Err(HttpError::new(404, NO_EXISTE_CLIP));
+    }
+    let medios = servicio(&app)?;
+    let clip = medios.buscar_clip(&id).ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+    if verdadero(&clip["poster"]) {
+        return Ok(json(vista_clip(&clip)));
+    }
+    let cuerpo = leer(req, LIMITE_MINIATURA).await?;
+    if cuerpo.is_empty() {
+        return Err(HttpError::new(400, "El archivo está vacío."));
+    }
+    if !matches!(info_imagen(&cuerpo[..cuerpo.len().min(1 << 20)]), Some(("jpeg", ..))) {
+        return Err(HttpError::new(415, "La miniatura debe ser un JPG."));
+    }
+    let archivo = format!("miniaturas/{id}.jpg");
+    let dir_medios = app.datos.join("media");
+    escribir_en_medios(&dir_medios, &archivo, &cuerpo).await?;
+    let actualizado = medios.guardado.cambiar(|d| {
+        let clip = lista_mut(d, "clips")
+            .iter_mut()
+            .find(|c| c["id"].as_str() == Some(id.as_str()))
+            .ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+        clip["poster"] = valor!(archivo);
+        clip["posterAt"] = valor!(ahora_ms());
+        Ok(clip.clone())
+    });
+    let clip = match actualizado {
+        Ok(c) => c,
+        Err(err) => {
+            borrar_en_medios(&dir_medios, &archivo);
+            return Err(err);
+        }
+    };
+    medios.confirmar(&app);
+    Ok(json(vista_clip(&clip)))
+}
+
+async fn subir_subtitulos_clip(
+    State(app): State<App>,
+    ctx: Ctx,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Response, HttpError> {
+    ctx.exigir(Some("media.edit"))?;
+    if !id_valido(&id) {
+        return Err(HttpError::new(404, NO_EXISTE_CLIP));
+    }
+    let medios = servicio(&app)?;
+    let clip = medios.buscar_clip(&id).ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+    if !es_visual(&clip) {
+        return Err(HttpError::new(400, ERROR_SUBTITULOS_SOLO_VIDEO));
+    }
+    let cuerpo = leer(req, LIMITE_SUBTITULO).await?;
+    let texto = String::from_utf8_lossy(&cuerpo);
+    let vtt = a_vtt(&texto);
+    if !vtt.contains("-->") {
+        return Err(HttpError::new(415, ERROR_SUBTITULOS_FORMATO));
+    }
+    let archivo = format!("subtitulos/{id}.vtt");
+    let dir_medios = app.datos.join("media");
+    escribir_en_medios(&dir_medios, &archivo, vtt.as_bytes()).await?;
+    let actualizado = medios.guardado.cambiar(|d| {
+        let clip = lista_mut(d, "clips")
+            .iter_mut()
+            .find(|c| c["id"].as_str() == Some(id.as_str()))
+            .ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+        clip["subtitles"] = valor!(archivo);
+        clip["subtitlesAt"] = valor!(ahora_ms());
+        Ok(clip.clone())
+    });
+    let clip = match actualizado {
+        Ok(c) => c,
+        Err(err) => {
+            borrar_en_medios(&dir_medios, &archivo);
+            return Err(err);
+        }
+    };
+    medios.confirmar(&app);
+    Ok(json(vista_clip(&clip)))
+}
+
+async fn informar_original(
+    State(app): State<App>,
+    ctx: Ctx,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Response, HttpError> {
+    if !ctx.local {
+        return Err(HttpError::new(403, ERROR_ORIGINAL_LOCAL));
+    }
+    if !id_valido(&id) {
+        return Err(HttpError::new(404, NO_EXISTE_CLIP));
+    }
+    let bytes = leer(req, 64 * 1024).await?;
+    let cuerpo: Value = if bytes.is_empty() {
+        valor!({})
+    } else {
+        serde_json::from_slice(&bytes).map_err(|_| HttpError::new(400, "JSON no válido."))?
+    };
+    let ok = verdadero(&cuerpo["ok"]);
+    let quien = if cuerpo["by"] == "proyeccion" { "proyeccion" } else { "control" };
+    let medios = servicio(&app)?;
+    let (cambio, clip) = medios.guardado.cambiar(|d| {
+        let clip = lista_mut(d, "clips")
+            .iter_mut()
+            .find(|c| c["id"].as_str() == Some(id.as_str()))
+            .ok_or_else(|| HttpError::new(404, NO_EXISTE_CLIP))?;
+        // Lo que informó la pantalla de proyección manda sobre lo que informó el control.
+        if verdadero(&clip["direct"])
+            || clip["original"] == "no"
+            || (clip["originalBy"] == "proyeccion" && quien != "proyeccion")
+        {
+            return Ok((false, clip.clone()));
+        }
+        clip["original"] = valor!(ok);
+        clip["originalBy"] = valor!(quien);
+        Ok((true, clip.clone()))
+    })?;
+    if cambio {
+        medios.confirmar(&app);
+    }
+    Ok(json(vista_clip(&clip)))
+}
+
+// ---- Tipos proyectables: `image`, `video` y `audio` ----
+
 /// Tipo de contenido `image` (`data = { id, fit, x?, y? }`): ajuste, zoom y punto central al aire.
 struct TipoImagen(Arc<Medios>);
 
@@ -498,5 +1552,134 @@ impl Tipo for TipoImagen {
 
     fn mandar(&self, estado: &Value, parche: &Value, _contenido: &Value, _ahora: u64) -> Result<Value, HttpError> {
         Ok(aplicar_vista(estado, parche))
+    }
+}
+
+/// Tipos de contenido `video` y `audio` (`data = { id }`): reloj compartido, `local`/`url`, subtítulos y `unavailable`.
+struct TipoClip {
+    app: App,
+    medios: Arc<Medios>,
+    kind: &'static str,
+}
+
+impl Tipo for TipoClip {
+    fn etiqueta(&self) -> &'static str {
+        etiqueta_clip(self.kind)
+    }
+
+    fn describir(&self, datos: &Value) -> Option<Value> {
+        let clip = self.medios.buscar_clip(datos["id"].as_str()?)?;
+        let etq = etiqueta_clip(clip["kind"].as_str().unwrap_or(self.kind));
+        let tiempo = reloj_texto(duracion_de(&clip));
+        let subtitulo = if tiempo.is_empty() { etq.to_string() } else { format!("{etq} · {tiempo}") };
+        Some(valor!({
+            "title": clip["name"],
+            "subtitle": subtitulo,
+            "steps": 1,
+            "data": { "id": clip["id"] },
+        }))
+    }
+
+    fn resolver(&self, datos: &Value, _paso: Option<i64>) -> Option<Value> {
+        let clip = self.medios.buscar_clip(datos["id"].as_str()?)?;
+        let poster = sellado(clip["poster"].as_str(), &clip["posterAt"]);
+        let duracion = duracion_de(&clip);
+        if !es_usable(&clip) {
+            let nombre = texto_js(&clip["name"]);
+            let motivo = match clip["status"].as_str() {
+                Some("converting") => format!("«{nombre}» aún se está convirtiendo. Estará listo en un momento."),
+                Some("downloading") => format!("«{nombre}» aún se está descargando de YouTube."),
+                _ => clip["error"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Este archivo no se puede reproducir.")
+                    .to_string(),
+            };
+            return Some(valor!({
+                "id": clip["id"],
+                "title": clip["name"],
+                "poster": poster,
+                "duration": duracion,
+                "unavailable": motivo,
+            }));
+        }
+        let espera = match clip["status"].as_str() {
+            Some("ready") => Value::Null,
+            Some("converting") => valor!("Este video se verá aquí cuando termine de prepararse para este dispositivo."),
+            _ => valor!("Este video solo se ve en la pantalla del equipo principal."),
+        };
+        Some(valor!({
+            "id": clip["id"],
+            "title": clip["name"],
+            "poster": poster,
+            "duration": duracion,
+            "url": url_de_clip(&clip),
+            "local": url_local_clip(&clip),
+            "subtitles": subtitulos_de(&clip),
+            "preview": self.medios.url_vista_previa(&self.app, &clip),
+            "waiting": espera,
+        }))
+    }
+
+    fn en_vivo(&self, contenido: &Value, previo: Option<(&Value, u64)>) -> Option<Value> {
+        if let Some((e, at)) = previo {
+            if e.get("clock").is_some_and(Value::is_object) {
+                let mut reloj = e["clock"].clone();
+                if !contenido["duration"].is_null() {
+                    reloj["duration"] = contenido["duration"].clone();
+                }
+                let sub = elegir_subtitulos(e.get("subtitles"), contenido, &valor!(false));
+                return Some(valor!({ "clock": Reloj::congelar(&reloj, at).valor(), "subtitles": sub }));
+            }
+        }
+        let mut reloj = Reloj::nuevo(contenido["duration"].as_f64(), ahora_ms());
+        reloj.playing = true;
+        Some(valor!({ "clock": reloj.valor(), "subtitles": false }))
+    }
+
+    fn mandar(&self, estado: &Value, parche: &Value, contenido: &Value, ahora: u64) -> Result<Value, HttpError> {
+        let mut reloj = Reloj::de(&estado["clock"]).unwrap_or_else(|| Reloj::nuevo(None, ahora));
+        // En un equipo sin ffmpeg no se sabe cuánto dura hasta que una pantalla lo reproduce y lo informa.
+        if reloj.duration.is_none() {
+            if let Some(d) = parche["duration"].as_f64().filter(|d| d.is_finite() && *d > 0.0 && *d < MAX_DURACION) {
+                let red = (d * 1000.0).round() / 1000.0;
+                reloj.duration = Some(red);
+                if let Some(id) = contenido["source"]["data"]["id"].as_str() {
+                    let cambio = self.medios.guardado.cambiar(|g| {
+                        if let Some(c) = lista_mut(g, "clips").iter_mut().find(|c| c["id"].as_str() == Some(id)) {
+                            if c["duration"].is_null() {
+                                c["duration"] = valor!(red);
+                                return Ok::<_, HttpError>(true);
+                            }
+                        }
+                        Ok(false)
+                    });
+                    if matches!(cambio, Ok(true)) {
+                        self.medios.publicar(&self.app);
+                        // Se refresca aparte para no volver a tomar el candado de proyección desde `mandar`.
+                        let app_ref = self.app.clone();
+                        tokio::spawn(async move {
+                            proyeccion::refrescar(&app_ref);
+                        });
+                    }
+                }
+            }
+        }
+        let nuevo = reloj.aplicar(parche, ahora)?;
+        let sub = elegir_subtitulos(parche.get("subtitles"), contenido, &estado["subtitles"]);
+        Ok(valor!({ "clock": nuevo.valor(), "subtitles": sub }))
+    }
+
+    fn ocultar(&self, estado: &Value, _contenido: &Value, ahora: u64) -> Option<Value> {
+        let reloj = Reloj::de(&estado["clock"])?.aplicar(&valor!({ "playing": false }), ahora).ok()?;
+        let mut nuevo = estado.clone();
+        nuevo["clock"] = reloj.valor();
+        Some(nuevo)
+    }
+
+    fn termina(&self, estado: &Value) -> Option<f64> {
+        let reloj = Reloj::de(&estado["clock"])?;
+        let duracion = reloj.duration?;
+        reloj.playing.then_some(reloj.at as f64 + (duracion - reloj.position) * 1000.0)
     }
 }
