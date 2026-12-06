@@ -21,7 +21,7 @@ const SIN_PROBAR = {
   'GET /api/hymns/:number/pista.mp4': 'Sacar la segunda pista de sonido de un himno requiere ffmpeg (el arnés corre con MANNA_FALTA).',
   'media.youtube': 'Descargar un video de YouTube requiere yt-dlp y ffmpeg (el arnés corre con MANNA_FALTA y el yt-dlp de mentira necesita ffmpeg y no corre en Windows).',
   'media.youtubeMany': 'Descargar varios videos de YouTube en cola requiere yt-dlp y ffmpeg (el arnés corre con MANNA_FALTA).',
-  'POST /api/slides/powerpoint': 'Convertir con el PowerPoint o el DeckCraft de verdad requiere esos programas (el arnés corre con MANNA_FALTA, el DeckCraft de mentira no corre en Windows y PowerPoint no entra en Manna rust).',
+  'POST /api/slides/powerpoint': 'Convertir con el DeckCraft de verdad (o con PowerPoint, solo en Manna web) requiere esos programas: el arnés corre con MANNA_FALTA y el DeckCraft de mentira no corre en Windows.',
   'slides.installFonts': 'Descargar letras reales de Google Fonts, Fontsource o Font Squirrel requiere internet (el arnés corre con MANNA_LETRAS_URL en un puerto cerrado).',
 };
 

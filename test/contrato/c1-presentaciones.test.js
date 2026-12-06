@@ -213,7 +213,7 @@ test('PDF por páginas: subir, publicar con slides.finish, proyectar, renombrar,
 });
 
 test('POST /api/slides/powerpoint: permisos, extensión y 409 sin convertidor instalado', {
-  skip: BAJO_PRUEBA === 'rust' && 'PowerPoint no entra en Manna rust (sección 10)',
+  skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E6, parte 2',
 }, async () => {
   const m = await arrancar();
   try {
