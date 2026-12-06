@@ -373,7 +373,7 @@ Se guardan en un archivo y se miden antes de cada versión que vaya a una iglesi
   - **Control usable** (la página conectada): 4,6 s la primera vez, 3,7 s y 2,8 s después. Meta, 2 s: **no se cumple**. El dueño decidió mantener la meta y buscar cómo bajarlo (2026-12-05): es la parte 1 de E5.
   - **Memoria con el control abierto:** 220 MB privados (36 de la app con el servidor dentro y 184 de sus seis procesos de WebView2); 355 MB de conjunto de trabajo. Meta con control y proyección, 600 MB; la proyección no se midió porque no había segunda pantalla.
   - **«Siguiente» desde un celular por wifi** (el iPhone del dueño, por cable con `safaridriver`): de la orden a ver el cambio en el propio celular, mediana 23 ms y percentil 95 de 25 ms en 20 toques. Meta, 150 ms: **se cumple**. Del toque a la proyección pintada no se pudo medir sin segunda pantalla.
-- **Sin medir:** la proyección en la segunda pantalla, la escala de Windows y la memoria con la proyección abierta.
+- **Con la segunda pantalla de verdad** (PC de Leidy, 2026-12-06, la app compilada por GitHub, escuchando solo en `127.0.0.1`): la proyección se abre sola en la segunda pantalla (1920 × 1080 a escala 1,5), a pantalla completa. **Ventana visible:** 0,39 s (meta 1 s: se cumple). **«Siguiente» del control a la proyección pintada:** mediana 4 ms, percentil 95 de 6 ms y máximo 16 ms en 20 pasos (meta 50 ms: se cumple). **Memoria con control y proyección:** 350 MB privados (15 de la app y 335 de sus 8 procesos de WebView2) y 569 MB de conjunto de trabajo (meta 600 MB: se cumple). «Apagar» cierra la ventana de la proyección y «Encender» la vuelve a abrir en la segunda pantalla. El control usable, 3,55 s (meta 2 s, para E10). Aun escuchando solo en `127.0.0.1`, Windows preguntó por el cortafuegos (el anuncio de `manna.local` usa otro puerto): para E10, que la regla la cree el instalador.
 
 Lo que sigue sin medir se mide con Manna rust en el PC de Leidy, al cerrar la fase que lo construye: lo que quedó de E3 (arriba), la red en E4 y el procesador con un himno en E5.
 
@@ -632,9 +632,9 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - **`web/` solo local**, y `scripts/probar-chrome.mjs` arranca el servidor por el arnés.
   - **Pruebas:** el contrato entero pasa contra Manna rust (50 de 50) y contra Manna web 1.73.2 (49, y 1 saltada que solo aplica a Manna rust). 91 pruebas de Rust y clippy sin avisos. GitHub corre todo en Windows y Mac (`.github/workflows/contrato.yml`) y compila la app de Windows en modo release.
   - **En el PC de Leidy, sin ventanas:** las medidas de la sección 9; apagar sin la clave del arranque responde 403; y Manna web 1.73.2 vuelve a abrir los datos que escribió Manna rust, con el orden y el texto nuevos.
-  - **Sin probar:** la ventana de Tauri con pantallas de verdad (la segunda pantalla y la escala de Windows) y un celular de verdad que entra con su PIN por wifi y proyecta un orden. Las metas de la ventana y la memoria con control y proyección abiertos, sin medir (sección 9).
+  - **Sin probar:** la ventana de Tauri con pantallas de verdad (la segunda pantalla y la escala de Windows) y un celular de verdad que entra con su PIN por wifi y proyecta un orden. Las metas de la ventana y la memoria con control y proyección abiertos, sin medir (sección 9). **Medido el 2026-12-06** en el PC de Leidy, con su segunda pantalla (1920 × 1080 a escala 1,5, a la derecha de la principal): ver la sección 9.
   - **Falta:**
-    - **Con el PC de Leidy:** la ventana con la segunda pantalla y la escala de Windows. El celular de verdad y las metas que se podían medir sin segunda pantalla quedaron el 2026-12-05 (sección 9).
+    - **Con el PC de Leidy:** la ventana con la segunda pantalla y la escala de Windows. El celular de verdad y las metas que se podían medir sin segunda pantalla quedaron el 2026-12-05 (sección 9). **Hecho el 2026-12-06** (sección 9).
     - **Elegir la pantalla de proyección con tres o más** (Nueva Vida tiene tres): la app ya usa `projection.display.screen`, pero nada la elige todavía.
     - **Reiniciar en Windows:** confirmado en el PC de Leidy (tras «Reiniciar» no quedaba ningún `manna-app.exe`) y **resuelto el 2026-12-05**: el job deja salir a quien lo pide y la copia nueva sale (`CREATE_BREAKAWAY_FROM_JOB`). Probado allí: vuelve a contestar a los 2,5 s y los controles se reconectan solos.
     - **`rust/servidor/src/ventana.rs` repite el arranque** de `arrancar()` de `lib.rs`: hay que unirlos.
@@ -810,7 +810,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - Importar veinte fotos y un video de una memoria deja las fichas en Medios, y la memoria se puede quitar.
   - En Mac, cada permiso se pide con su frase.
 - **Decidido por el dueño (2026-12-06):** la ventana principal de Manna rust tiene **tres pestañas principales: Control · Explorador · Navegador**. Cada una ocupa la ventana entera, nunca la pantalla partida: es la alternativa B de la observación de E1 (`prueba-e1/RESULTADOS.md`), ahora para las tres. Y se **rediseña la UI y la UX de todo el sistema de pestañas**, porque la tira de E1 no era fácil de usar. Los lugares son Escritorio, Documentos, Descargas, Imágenes y Videos, más las memorias.
-- **Aprobada por el dueño el 2026-12-06**, con las decisiones de arriba.
+- **Aprobada por el dueño el 2026-12-06** (decisión 94), con las decisiones de arriba.
 - **Cómo se hace.** Cada parte en su rama `e8-<parte>`, juntada a `app`. Manna web no tiene explorador, así que aquí no hay contrato contra Manna web: las pruebas son solo de Manna rust (en `test/contrato`, marcadas para correr solo contra él, y en `cargo test`) y se escriben antes que el código de cada parte, viéndolas fallar. Se calcula en unas 1.300 líneas de Rust y unas 900 de interfaz. Se reutiliza lo que ya hay: `Ctx.ventana` (la ventana principal, con la clave del arranque), `tiempo_real::avisar` (un aviso a una sola conexión), `programas` (ffmpeg) y el camino de una subida de Medios.
   0. **La red de seguridad, antes del código.** Las pruebas de las reglas de la sección 6, contra Manna rust:
      - desde la red con el PIN del administrador, sin la clave del arranque y desde otro navegador del mismo equipo, toda orden y ruta del explorador da 403;
@@ -850,7 +850,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   | 7 y 8 | Opus | Permisos de macOS y equipos de verdad |
 
 - **Hecho cuando** (además de lo de arriba): se pasa de Control a Explorador y de vuelta sin que el control se recargue ni cambie lo que está al aire.
-- **Necesita del dueño:** aprobar E8; elegir el diseño de las pestañas entre los bocetos; una memoria USB para el cierre en el Mac y en el PC de Leidy; y, en el Mac, aceptar los avisos de permisos cuando salgan.
+- **Necesita del dueño:** elegir el diseño de las pestañas entre los bocetos; una memoria USB para el cierre en el Mac y en el PC de Leidy; y, en el Mac, aceptar los avisos de permisos cuando salgan.
 - **Siguiente paso:** E9.
 
 ### E9 · Las fases 54 a 57, dentro de Manna rust
