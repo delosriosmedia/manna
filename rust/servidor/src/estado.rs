@@ -1,10 +1,11 @@
 //! El estado compartido, por espacios (`server/core/store.js`). Cada cambio se avisa al tiempo real, que lo manda a
 //! todos los dispositivos. Un espacio personal (`registrar_personal`) no es igual para todos: su vista dice lo que
-//! recibe cada sesión, en el tiempo real y en `GET /api/state`.
+//! recibe cada sesión, en el tiempo real y en `GET /api/state`. Uno de la ventana (`registrar_de_ventana`) solo le llega
+//! a la ventana principal (sección 4 del plan: lo del equipo no va a los celulares).
 use crate::{bloquear, sesiones::Sesion};
 use serde_json::{json, Map, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 use tokio::sync::broadcast;
@@ -17,6 +18,8 @@ pub struct Cambio {
     pub rev: u64,
     pub estado: Value,
     pub datos: Option<String>,
+    /// Solo para la ventana principal.
+    pub de_ventana: bool,
 }
 
 #[derive(Clone)]
@@ -31,6 +34,7 @@ struct Datos {
 struct Interior {
     datos: Mutex<Datos>,
     vistas: Mutex<HashMap<String, Vista>>,
+    de_ventana: Mutex<HashSet<String>>,
     cambios: broadcast::Sender<Arc<Cambio>>,
 }
 
@@ -38,7 +42,7 @@ impl Default for Estado {
     fn default() -> Self {
         // Una conexión que se queda atrás más de esto recibe otra vez el estado entero (tiempo_real.rs).
         let (cambios, _) = broadcast::channel(256);
-        Estado(Arc::new(Interior { datos: Mutex::default(), vistas: Mutex::default(), cambios }))
+        Estado(Arc::new(Interior { datos: Mutex::default(), vistas: Mutex::default(), de_ventana: Mutex::default(), cambios }))
     }
 }
 
@@ -54,13 +58,22 @@ impl Estado {
         self.registrar(ns, inicial);
     }
 
+    pub fn registrar_de_ventana(&self, ns: &str, inicial: Value) {
+        bloquear(&self.0.de_ventana).insert(ns.into());
+        self.registrar(ns, inicial);
+    }
+
+    fn se_ve(&self, ns: &str, ventana: bool) -> bool {
+        ventana || !bloquear(&self.0.de_ventana).contains(ns)
+    }
+
     pub fn leer(&self, ns: &str) -> Value {
         bloquear(&self.0.datos).espacios.get(ns).cloned().unwrap_or(Value::Null)
     }
 
     /// `store.set(ns, patch)`: junta `parche` con lo que había (lo de primer nivel) y lo avisa.
     pub fn poner(&self, ns: &str, parche: Value) {
-        let personal = self.personal(ns);
+        let (personal, de_ventana) = (self.personal(ns), !self.se_ve(ns, false));
         // Se avisa con el candado puesto: así los cambios y sus revisiones llegan en el orden en que pasaron.
         let mut guard = bloquear(&self.0.datos);
         let actual = guard.espacios.entry(ns).or_insert_with(|| json!({}));
@@ -73,7 +86,7 @@ impl Estado {
         *rev += 1;
         let rev = *rev;
         let datos = (!personal).then(|| json!({ "ns": ns, "state": estado, "rev": rev }).to_string());
-        let _ = self.0.cambios.send(Arc::new(Cambio { ns: ns.into(), rev, estado, datos }));
+        let _ = self.0.cambios.send(Arc::new(Cambio { ns: ns.into(), rev, estado, datos, de_ventana }));
     }
 
     pub fn personal(&self, ns: &str) -> bool {
@@ -85,20 +98,21 @@ impl Estado {
         vista.map_or_else(|| estado.clone(), |v| v(estado, sesion))
     }
 
-    /// Todo, como lo ve esa sesión (`snapshotFor`).
-    pub fn foto(&self, sesion: Option<&Sesion>) -> Value {
+    /// Todo, como lo ve esa sesión (`snapshotFor`); lo de la ventana, solo si es ella.
+    pub fn foto(&self, sesion: Option<&Sesion>, ventana: bool) -> Value {
         let espacios = bloquear(&self.0.datos).espacios.clone();
-        Value::Object(espacios.into_iter().map(|(ns, v)| { let visto = self.vista(&ns, &v, sesion); (ns, visto) }).collect())
+        Value::Object(espacios.into_iter().filter(|(ns, _)| self.se_ve(ns, ventana)).map(|(ns, v)| { let visto = self.vista(&ns, &v, sesion); (ns, visto) }).collect())
     }
 
     /// Igual que `foto`, más `_revs` con la revisión de cada espacio tomada en el mismo instante.
-    pub fn foto_con_revs(&self, sesion: Option<&Sesion>) -> Value {
+    pub fn foto_con_revs(&self, sesion: Option<&Sesion>, ventana: bool) -> Value {
         let (espacios, revs) = {
             let guard = bloquear(&self.0.datos);
             (guard.espacios.clone(), guard.revs.clone())
         };
         let mut objeto: Map<String, Value> = espacios
             .into_iter()
+            .filter(|(ns, _)| self.se_ve(ns, ventana))
             .map(|(ns, v)| { let visto = self.vista(&ns, &v, sesion); (ns, visto) })
             .collect();
         let revs: Map<String, Value> = objeto
@@ -132,7 +146,21 @@ mod pruebas {
         let c = rx.try_recv().unwrap();
         assert_eq!(c.rev, 1);
         assert!(c.datos.is_none());
-        assert_eq!(e.foto(None), json!({ "texts": { "list": [3], "a": 1, "b": 2 }, "orders": { "list": [], "mia": false } }));
+        assert_eq!(e.foto(None, false), json!({ "texts": { "list": [3], "a": 1, "b": 2 }, "orders": { "list": [], "mia": false } }));
+    }
+
+    #[test]
+    fn lo_de_la_ventana_solo_lo_ve_ella() {
+        let e = Estado::default();
+        e.registrar("texts", json!({ "a": 1 }));
+        e.registrar_de_ventana("navegador", json!({ "pestanas": [] }));
+        let mut rx = e.suscribir();
+        e.poner("navegador", json!({ "visible": true }));
+        let c = rx.try_recv().unwrap();
+        assert!(c.de_ventana && c.datos.is_some());
+        assert_eq!(e.foto(None, false), json!({ "texts": { "a": 1 } }));
+        assert_eq!(e.foto_con_revs(None, false)["_revs"], json!({ "texts": 0 }));
+        assert_eq!(e.foto(None, true)["navegador"], json!({ "pestanas": [], "visible": true }));
     }
 
     #[test]
@@ -140,8 +168,8 @@ mod pruebas {
         let e = Estado::default();
         e.registrar("a", json!({ "n": 0 }));
         e.registrar("b", json!({ "n": 0 }));
-        assert_eq!(e.foto_con_revs(None)["_revs"], json!({ "a": 0, "b": 0 }));
-        assert!(e.foto(None).get("_revs").is_none());
+        assert_eq!(e.foto_con_revs(None, false)["_revs"], json!({ "a": 0, "b": 0 }));
+        assert!(e.foto(None, false).get("_revs").is_none());
         let mut rx = e.suscribir();
         e.poner("a", json!({ "n": 1 }));
         e.poner("a", json!({ "n": 2 }));
@@ -151,6 +179,6 @@ mod pruebas {
         assert_eq!(c1.datos.as_deref(), Some(r#"{"ns":"a","state":{"n":1},"rev":1}"#));
         assert_eq!(c2.rev, 2);
         assert_eq!(c2.datos.as_deref(), Some(r#"{"ns":"a","state":{"n":2},"rev":2}"#));
-        assert_eq!(e.foto_con_revs(None), json!({ "a": { "n": 2 }, "b": { "n": 0 }, "_revs": { "a": 2, "b": 0 } }));
+        assert_eq!(e.foto_con_revs(None, false), json!({ "a": { "n": 2 }, "b": { "n": 0 }, "_revs": { "a": 2, "b": 0 } }));
     }
 }

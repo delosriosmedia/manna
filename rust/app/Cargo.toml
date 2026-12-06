@@ -9,7 +9,8 @@ license.workspace = true
 tauri-build.workspace = true
 
 [dependencies]
-tauri.workspace = true
+# «unstable»: las vistas hijas del navegador (Window::add_child, WebviewBuilder) solo existen con esa marca (E1).
+tauri = { workspace = true, features = ["unstable"] }
 manna-servidor.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
