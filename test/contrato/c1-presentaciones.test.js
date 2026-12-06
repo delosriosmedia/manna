@@ -18,7 +18,8 @@ const SOLO_EQUIPO = 'Esto solo lo pide la ventana del proyector del equipo princ
 const SIN_DECKCRAFT = 'Esa presentación no se pasa con DeckCraft.';
 const KEYNOTE_ILEGIBLE = 'Manna no pudo leer esa presentación de Keynote. Si tiene contraseña, quítasela; si es muy antigua, ábrela en Keynote y guárdala de nuevo. También puedes exportarla a PDF (en Keynote, Archivo → Exportar a → PDF) y subir el PDF.';
 const FALTA_SIN_DCW = 'navegador,ffmpeg,yt-dlp,node,cloudflared,deckcraft,powerpoint';
-const VERSION_DCW = 'manna-web-0.12.0-3';
+// La que espera cada uno: Manna web 1.73.2, la referencia, sigue en la -3; Manna rust ya pide la -4 (sin la pausa al llegar).
+const VERSION_DCW = BAJO_PRUEBA === 'rust' ? 'manna-web-0.12.0-4' : 'manna-web-0.12.0-3';
 
 // Cabecera JPEG mínima (16 × 16) para probar la subida de páginas de un PDF sin dependencias.
 const JPG_MINIMO = Buffer.from([

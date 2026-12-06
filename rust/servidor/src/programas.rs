@@ -55,8 +55,8 @@ const YT_BASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download
 const YT_LATEST: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 const NODE_BASE: &str = "https://nodejs.org/dist/latest-v24.x";
 const DECKCRAFT_CLI_BASE: &str = "https://github.com/delosriosmedia/deckcraft/releases/download/manna-cli-0.12.0-1";
-const DECKCRAFT_WEB_VERSION: &str = "manna-web-0.12.0-3";
-const DECKCRAFT_WEB_BASE: &str = "https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-3";
+const DECKCRAFT_WEB_VERSION: &str = "manna-web-0.12.0-4";
+const DECKCRAFT_WEB_BASE: &str = "https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-4";
 const ARCHIVO_VERSION_CARPETA: &str = "version-manna.txt";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2170,11 +2170,11 @@ mod pruebas {
         assert_eq!(dcw, win.get("deckcraft-web").unwrap());
         assert_eq!(
             dcw.url.as_deref(),
-            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-3/deckcraft-web-manna.zip")
+            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-4/deckcraft-web-manna.zip")
         );
         assert_eq!(
             dcw.sums.as_deref(),
-            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-3/SHA256SUMS.txt")
+            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-4/SHA256SUMS.txt")
         );
         assert_eq!(dcw.carpeta.as_deref(), Some("deckcraft-web"));
         assert_eq!(dcw.version.as_deref(), Some(DECKCRAFT_WEB_VERSION));
