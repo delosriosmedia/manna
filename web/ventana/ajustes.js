@@ -1,0 +1,76 @@
+// Ajustes de la ventana principal: una capa no modal (popover) sobre el panel del módulo, con lo que está al aire a la
+// vista. Monta el módulo Ajustes de /control (web/modules/settings/workspace.js: apariencia de la proyección, proyector,
+// este equipo, dispositivos, usuarios, programas, contenido, disco, este dispositivo, apagar y acerca de) para no
+// duplicarlo, con el estilo nuevo (#ajustes en ventana.css), y le suma lo de esta ventana: el tema, «Abrir la interfaz
+// anterior» y la sección Internet.
+import { guard, h } from '/core/dom.js';
+import settings from '/modules/settings/workspace.js';
+import { ic } from './piezas.js';
+
+export function createAjustes({ me, puede, tema, setTema, alAbrir }) {
+  const caja = h('div', { id: 'ajustes', popover: 'auto', role: 'dialog', 'aria-labelledby': 'aj-t' });
+  document.body.append(caja);
+
+  // El módulo de /control, montado una vez. ctx.enVentana: sin «Abrir la interfaz nueva», que es esta.
+  const raiz = h('div', { class: 'ws' });
+  const ctx = { role: 'control', isLocal: me.isLocal, user: me.user, can: puede, canProject: true, layout: () => 'computador', setPart: () => {}, go: () => {}, has: () => true, enVentana: true };
+  const modulo = settings.mount(raiz, ctx);
+  const nav = raiz.querySelector('.set-nav');
+  const secciones = raiz.querySelector('.settings');
+  raiz.querySelector('.ws-head')?.remove();
+
+  // ---- Lo de esta ventana ----
+  const temaSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Tema de esta ventana' });
+  const pintarTema = () => temaSeg.replaceChildren(...[['sistema', 'Del sistema'], ['claro', 'Claro'], ['oscuro', 'Oscuro']].map(([k, l]) =>
+    h('button', { type: 'button', dataset: { opcion: k }, 'aria-pressed': String(tema() === k), onclick: () => { setTema(k); pintarTema(); } }, l)));
+  pintarTema();
+  const seccion = (corto, titulo, nota, ...cuerpo) => {
+    const box = h('section', { class: 'set', dataset: { propia: corto } }, h('div', { class: 'set-title' }, h('h2', {}, titulo), nota && h('p', { class: 'muted' }, nota)), h('div', { class: 'set-body' }, ...cuerpo));
+    const b = h('button', { type: 'button', class: 'btn', onclick: () => box.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, corto);
+    return [box, b];
+  };
+  const [ventana, bVentana] = seccion('Esta ventana', 'Esta ventana', 'El tema solo cambia aquí. La proyección tiene su propia apariencia, debajo.',
+    h('div', { class: 'label' }, 'Tema'), temaSeg,
+    h('div', { class: 'label', style: 'margin-top:14px' }, 'Interfaz anterior'),
+    h('p', { class: 'muted' }, 'Si algo falla aquí, la interfaz de siempre sigue en /control, con todo. Desde sus Ajustes se vuelve a esta.'),
+    h('a', { class: 'btn btn-line', href: '/control', dataset: { act: 'anterior' } }, ic('arrow-square-out', 'sm'), 'Abrir la interfaz anterior'));
+  // shortcut: la primera versión de Manna rust es solo local (decisión 82): esta sección explica; cuando vuelva la
+  // conexión por internet (el túnel), va aquí su interruptor, como en Manna web.
+  const [internet, bInternet] = seccion('Internet', 'Internet', null,
+    h('p', {}, 'Esta versión de Manna funciona solo en la red de la iglesia: celulares, tabletas y computadores entran por «Dispositivos», sin internet.'),
+    h('p', { class: 'muted' }, 'Internet hace falta solo para los sitios web (Sitios y el Navegador) y para bajar videos de YouTube. La conexión desde fuera de la iglesia llegará en una versión siguiente.'));
+  secciones.prepend(ventana);
+  nav.prepend(bVentana);
+  const usuarios = [...secciones.querySelectorAll('.set')].find((s) => s.querySelector('h2')?.textContent === 'Usuarios');
+  (usuarios || secciones.lastElementChild).after(internet);
+  const bUsuarios = [...nav.children].find((b) => b.textContent === 'Usuarios');
+  (bUsuarios || nav.lastElementChild).after(bInternet);
+
+  const cerrar = h('button', { type: 'button', class: 'rb sm ghost', 'aria-label': 'Cerrar Ajustes', onclick: () => caja.hidePopover() }, ic('x'));
+  caja.append(h('div', { class: 'aj-hd' }, h('h2', { id: 'aj-t' }, 'Ajustes'), cerrar), nav, secciones);
+
+  // Sobre el panel del módulo (o de la pestaña): lo que está al aire sigue a la vista.
+  function colocar() {
+    const r = document.getElementById('r-panel')?.getBoundingClientRect();
+    if (!r) return;
+    const s = document.documentElement.style;
+    s.setProperty('--aj-x', `${Math.round(r.left)}px`);
+    s.setProperty('--aj-y', `${Math.round(r.top)}px`);
+    s.setProperty('--aj-w', `${Math.round(r.width)}px`);
+    s.setProperty('--aj-h', `${Math.round(r.height)}px`);
+  }
+  addEventListener('resize', () => { if (caja.matches(':popover-open')) colocar(); });
+  return {
+    caja,
+    abierto: () => caja.matches(':popover-open'),
+    abrir: guard(async () => {
+      alAbrir?.();
+      colocar();
+      pintarTema();
+      caja.showPopover();
+      caja.querySelector('[aria-pressed="true"]')?.focus();
+      await modulo?.onShow?.();
+    }),
+    cerrar: () => { if (caja.matches(':popover-open')) caja.hidePopover(); },
+  };
+}
