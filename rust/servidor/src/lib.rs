@@ -360,6 +360,9 @@ pub async fn arrancar() -> io::Result<()> {
         }
         return Ok(());
     }
+    // Con el candado ya nadie más usa estos datos; antes de abrir el puerto, para no borrar lo que suba la primera petición.
+    vaciar_temporal(&carpetas.datos);
+    fs::create_dir_all(carpetas.datos.join("tmp"))?;
     // shortcut: sin MANNA_WEB, la carpeta web/ de donde se abre; el instalador (E10) dirá dónde queda.
     let web = std::env::var_os("MANNA_WEB").filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("web"), PathBuf::from);
     let clave = std::env::var("MANNA_CLAVE_ARRANQUE").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| azar_hex(16));
@@ -378,9 +381,6 @@ pub async fn arrancar() -> io::Result<()> {
     };
     let servidor = manna_borde::servir(router, opciones).await?;
     candado::anotar_puerto(&app.datos, servidor.puerto)?;
-    // Hasta aquí no se toca la carpeta temporal: podría ser de otro Manna ya abierto con estos datos.
-    vaciar_temporal(&app);
-    fs::create_dir_all(app.datos.join("tmp"))?;
     let red = red::iniciar(&app, &servidor, host);
     // Con todos los tipos ya registrados (`listening` de Manna web).
     if !app.esta_bloqueado() {
@@ -399,7 +399,7 @@ pub async fn arrancar() -> io::Result<()> {
     app.tareas.cerrar();
     app.vaciar();
     servidor.cerrar();
-    vaciar_temporal(&app);
+    vaciar_temporal(&app.datos);
     if fin == Fin::Reiniciar {
         relanzar(&app);
     }
@@ -432,8 +432,8 @@ async fn senal_de_cierre() {
 }
 
 /// La carpeta de archivos de paso se vacía al abrir y al cerrar.
-fn vaciar_temporal(app: &App) {
-    match fs::remove_dir_all(app.datos.join("tmp")) {
+fn vaciar_temporal(datos: &std::path::Path) {
+    match fs::remove_dir_all(datos.join("tmp")) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => eprintln!("No se pudo vaciar la carpeta temporal (se intenta la próxima vez): {e}"),
         _ => {}
     }

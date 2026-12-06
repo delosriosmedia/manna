@@ -66,7 +66,7 @@ async fn servir(aviso: mpsc::Sender<io::Result<Arranque>>, al_terminar: impl FnO
     app.tareas.cerrar();
     app.vaciar();
     servidor.cerrar();
-    vaciar_temporal(&app);
+    vaciar_temporal(&app.datos);
     if fin == Fin::Reiniciar {
         relanzar(&app);
     }
@@ -80,6 +80,9 @@ async fn preparar() -> io::Result<(App, manna_borde::Servidor, crate::red::RedAc
     if let crate::candado::Copia::Otra(_) = crate::candado::tomar(&carpetas.datos, std::env::var_os("MANNA_REINICIO").is_some())? {
         return Err(io::Error::other("Manna ya está abierto con estos datos."));
     }
+    // Antes de abrir el puerto, como en `arrancar()`.
+    vaciar_temporal(&carpetas.datos);
+    fs::create_dir_all(carpetas.datos.join("tmp"))?;
     let web = std::env::var_os("MANNA_WEB").filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("web"), PathBuf::from);
     let clave = std::env::var("MANNA_CLAVE_ARRANQUE").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| azar_hex(16));
     let app = App::nuevo(carpetas.datos, carpetas.contenido, web, clave)?;
@@ -95,8 +98,6 @@ async fn preparar() -> io::Result<(App, manna_borde::Servidor, crate::red::RedAc
     };
     let servidor = manna_borde::servir(router, opciones).await?;
     crate::candado::anotar_puerto(&app.datos, servidor.puerto)?;
-    vaciar_temporal(&app);
-    fs::create_dir_all(app.datos.join("tmp"))?;
     let red = crate::red::iniciar(&app, &servidor, host);
     Ok((app, servidor, red, entrada))
 }
