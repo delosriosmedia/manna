@@ -462,6 +462,12 @@ try {
   paso = '/control: volver a la interfaz nueva';
   await ir('/control#ajustes');
   check('/control (en la ventana principal) ofrece «Abrir la interfaz nueva» en Ajustes', await hasta("document.querySelector('a[href=\"/ventana\"]')?.textContent.includes('Abrir la interfaz nueva')"));
+  await chrome.send('Network.deleteCookies', { name: 'manna-arranque', domain: new URL(m.url).hostname, path: '/' });
+  await ir('/control?sin-clave#ajustes'); // otra dirección: con solo otro # no se vuelve a cargar
+  await hasta("document.querySelector('.set-nav')");
+  await sleep(800);
+  check('… y en un navegador cualquiera (sin la clave del arranque) no lo ofrece', !(await run("const a = document.querySelector('a[href=\"/ventana\"]'); return Boolean(a && a.offsetParent)")));
+  await chrome.send('Network.setCookie', { name: 'manna-arranque', value: m.clave, url: m.url, httpOnly: true, sameSite: 'Strict' });
   await ir('/ventana');
   await hasta("document.documentElement.dataset.listo === '1'");
   await sleep(300);
