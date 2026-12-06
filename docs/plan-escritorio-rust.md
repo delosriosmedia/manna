@@ -809,6 +809,40 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - La carpeta de datos de Manna y el perfil del navegador no aparecen.
   - Importar veinte fotos y un video de una memoria deja las fichas en Medios, y la memoria se puede quitar.
   - En Mac, cada permiso se pide con su frase.
+- **Propuesta de cómo se hace** (2026-12-06, **sin aprobar**). Cada parte en su rama `e8-<parte>`, juntada a `app`. Manna web no tiene explorador, así que aquí no hay contrato contra Manna web: las pruebas son solo de Manna rust (en `test/contrato`, marcadas para correr solo contra él, y en `cargo test`) y se escriben antes que el código de cada parte, viéndolas fallar. Se calcula en unas 1.300 líneas de Rust y unas 600 de interfaz. Lo que ya hay y se reutiliza: `Ctx.ventana` (la ventana principal, con la clave del arranque), `tiempo_real::avisar` (un aviso a una sola conexión), `programas` (ffmpeg) y el camino de una subida de Medios.
+  0. **La red de seguridad, antes del código.** Las pruebas de las reglas de la sección 6, contra Manna rust:
+     - desde la red con el PIN del administrador, sin la clave del arranque y desde otro navegador del mismo equipo, toda orden y ruta del explorador da 403;
+     - la carpeta de datos de Manna y el perfil del navegador no aparecen aunque estén dentro de un lugar;
+     - un enlace que sale de un lugar no se sigue;
+     - importar copia y deja el original intacto;
+     - una carpeta grande se lista por páginas.
+     Los lugares de las pruebas son carpetas temporales (`MANNA_LUGARES`, solo de pruebas), y la memoria es de mentira: en Mac una imagen de disco montada con `hdiutil`; en Windows, un disco virtual en el Windows de GitHub. Si `sysinfo` no las toma por extraíbles, la parte 0 lo dice y se busca otra forma antes de seguir.
+  1. **Lugares y dispositivos (servidor).** `sysinfo` 0.40.5, con una consulta cada 2 s comparada con la anterior (sección 6: empezar simple). El espacio `archivos` (lugares y memorias) solo llega a las conexiones de la ventana principal: `tiempo_real` apunta qué conexión es la ventana y le avisa solo a ella al conectar o quitar una memoria. De paso, `GET /api/system/disk` da `free` y `size` (el atajo que dejó la parte 2 de E5). Se mide: conectar y quitar se ve en menos de 3 s.
+  2. **Recorrer carpetas.** `GET /api/archivos?ruta=&desde=&max=`, por páginas y con filtro por tipo (imágenes, videos, audios, Biblias, letras). La ruta se resuelve y se comprueba que siga dentro de un lugar listado, sin seguir enlaces que salgan de él. La carpeta de datos y el perfil del navegador se esconden. En Windows, lo que solo está en OneDrive (atributo `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`, leído con `MetadataExt`, sin paquete) se marca «en la nube» y no se abre.
+  3. **Miniaturas hechas en el equipo.** Con ffmpeg (ya está en el catálogo), por la cola de baja prioridad que cede el paso a lo que suena (parte 5 de E5), con caché en `data/tmp` y tope de tamaño. Solo de lugares listados; de OneDrive en la nube, el icono. Las del sistema (Shell en Windows, Quick Look en Mac) entran solo si la medición lo pide.
+  4. **Importar.** `archivos.importar { rutas, destino }` copia como tarea con avance:
+     - imágenes, videos y audios a Medios, por el mismo camino de una subida (se reconocen por su contenido, con el mismo tope de tamaño, y se convierten como cualquier video);
+     - Biblias y letras del himnario, a su carpeta de `Contenido`, que se vuelve a leer sola.
+     Para eso, lo que hoy guarda una subida en Medios pasa a una función que también acepta un archivo del equipo, sin cambiar lo que responde una subida. Al terminar, la memoria se puede quitar. Diapositivas entra cuando exista E6.
+  5. **La interfaz.** El explorador en la ventana principal y el aviso «Se conectó una memoria». Es una pantalla: antes se elige con qué se diseña (`diseno-web`) y dónde va (pregunta abajo).
+  6. **Permisos de macOS.** Las cinco frases de `Info.plist` (sección 6), y comprobar con el dueño que cada aviso sale con la suya.
+  7. **Cierre.** En el PC de Leidy y en el Mac, con una memoria de verdad: conectar y quitar en menos de 3 s; importar veinte fotos y un video; quitar la memoria; un archivo que solo está en OneDrive; desde un celular y desde otro navegador, 403.
+- **Diseño de la API** (criterios de `desarrollo-backend`): C-003 (una carpeta con miles de archivos va por páginas, `desde` y `max`), C-004 (el tipo como filtro en la consulta) y C-008 (la clave del arranque se comprueba en cada llamada, también en las lecturas).
+- **Ruta ODD:** mediano · riesgo alto (una puerta de la interfaz a los archivos del equipo) · ramas `e8-*` juntadas a `app` · `git revert` del merge de cada parte; lo ya importado queda en Medios como cualquier subida · empezar por la parte 0. Revisión independiente en las partes 1, 2 y 4, por ser de riesgo alto.
+- **Reparto propuesto** (antes de cada encargo se pregunta el modelo, como pide el enrutador):
+
+  | Parte | Quién | Por qué |
+  | --- | --- | --- |
+  | 0 | Gemini 4 Neon · medium escribe; Opus corre y revisa | Las reglas ya están escritas en la sección 6 |
+  | 1, 2 y 4 | Neon · high; revisión independiente de Opus | Seguridad: rutas, enlaces, permisos y archivos de otras personas |
+  | 3 | Neon · high | Procesos externos y caché con tope |
+  | 5 | Opus decide el diseño; Sonnet 5.5 de Antigravity escribe | Interfaz, como la parte 8 de E5 |
+  | 6 y 7 | Opus | Permisos de macOS y equipos de verdad |
+
+- **Preguntas para el dueño:**
+  - **Dónde va en la interfaz.** Propuesta: dentro de Medios, como «Importar del equipo», más un aviso al conectar una memoria, sin un módulo nuevo en el dock. La otra opción es un módulo «Archivos» propio.
+  - **Qué lugares se ofrecen.** La sección 6 dice Escritorio, Documentos, Descargas y las memorias. Propuesta: sumar Imágenes y Videos, donde suelen quedar las fotos y los videos.
+- **Necesita del dueño:** aprobar E8 y contestar las dos preguntas; una memoria USB para el cierre en el Mac y en el PC de Leidy; y, en el Mac, aceptar los avisos de permisos cuando salgan.
 - **Siguiente paso:** E9.
 
 ### E9 · Las fases 54 a 57, dentro de Manna rust
