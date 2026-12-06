@@ -2087,6 +2087,7 @@ dependencies = [
  "manna-biblia",
  "manna-borde",
  "manna-datos",
+ "miniz_oxide 0.9.1",
  "percent-encoding",
  "ring",
  "scrypt",

@@ -72,7 +72,7 @@ function pedirDesdeOtro(m, ruta, { cookie, method = 'GET', body } = {}) {
   });
 }
 
-test('PDF por páginas: subir, publicar con slides.finish, proyectar, renombrar, quitar y permisos', parte(2), async () => {
+test('PDF por páginas: subir, publicar con slides.finish, proyectar, renombrar, quitar y permisos', async () => {
   const m = await arrancar();
   try {
     const sinSesion = await m.pedir('/api/slides?name=Sin+sesion&pages=1', { method: 'POST' });
@@ -212,9 +212,7 @@ test('PDF por páginas: subir, publicar con slides.finish, proyectar, renombrar,
   }
 });
 
-test('POST /api/slides/powerpoint: permisos, extensión y 409 sin convertidor instalado', {
-  skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E6, parte 2',
-}, async () => {
+test('POST /api/slides/powerpoint: permisos, extensión y 409 sin convertidor instalado', async () => {
   const m = await arrancar();
   try {
     const pptx = makePptx([{ text: 'Uno' }]);
@@ -243,7 +241,9 @@ test('POST /api/slides/powerpoint: permisos, extensión y 409 sin convertidor in
   }
 });
 
-test('PowerPoint con DeckCraft de mentira: salta diapositivas ocultas, reconvierte y maneja errores', parteConDeckCraft(2), async () => {
+test('PowerPoint con DeckCraft de mentira: salta diapositivas ocultas, reconvierte y maneja errores', {
+  skip: process.platform === 'win32' && 'el DeckCraft de mentira es un guion Unix y no corre en Windows',
+}, async () => {
   const base = carpetaTemporal('deckcraft');
   const datos = path.join(base, 'data');
   const letras = path.join(base, 'letras');

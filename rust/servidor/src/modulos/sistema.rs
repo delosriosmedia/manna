@@ -100,8 +100,26 @@ pub fn registrar(app: &App) -> Router<App> {
             } else {
                 fallos = total;
             }
+        } else if grupo == "slides" {
+            let slides = app.estado.leer("slides");
+            let ids: Vec<String> = slides["decks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d["id"].as_str().map(String::from))
+                .collect();
+            total = ids.len();
+            if let Some(presentaciones) = app.servicio::<crate::modulos::presentaciones::Presentaciones>() {
+                for id in &ids {
+                    if let Err(err) = presentaciones.quitar(&app, id) {
+                        fallos += 1;
+                        eprintln!("Limpiar: no se pudo borrar {id} (slides.remove): {}", err.1);
+                    }
+                }
+            } else {
+                fallos = total;
+            }
         }
-        // shortcut: las presentaciones no se borran hasta E6.
         crate::modulos::orden::podar(&app);
         crate::modulos::proyeccion::podar(&app);
         let dir = app.datos.clone();

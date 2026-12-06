@@ -27,3 +27,5 @@ chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 # La misma versión y características que usa manna-borde a través de rustls/rcgen, para comprobar huellas SHA-256.
 ring = "=0.17.14"
 url = "=2.5.9"
+# Lee lo comprimido de un .pptx; la misma versión que ya trae Tauri por png/flate2 (decisión del dueño, 2026-12-06).
+miniz_oxide = "=0.9.1"
