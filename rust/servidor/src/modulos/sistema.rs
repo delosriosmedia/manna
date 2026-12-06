@@ -56,6 +56,7 @@ pub fn registrar(app: &App) -> Router<App> {
         let mut total = 0usize;
         let mut fallos = 0usize;
         let listas: &[&str] = match grupo.as_str() {
+            "youtube" => &["youtube"],
             "images" => &["images"],
             "clips" => &["videos", "audios"],
             _ => &[],
@@ -80,7 +81,7 @@ pub fn registrar(app: &App) -> Router<App> {
                 fallos = total;
             }
         }
-        // shortcut: los demás grupos no borran hasta sus partes (E5 partes 6 y 7, y E6).
+        // shortcut: los demás grupos no borran hasta sus partes (E5 parte 7 y E6).
         crate::modulos::orden::podar(&app);
         crate::modulos::proyeccion::podar(&app);
         let dir = app.datos.clone();

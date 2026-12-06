@@ -1,11 +1,10 @@
 // Contrato C1: módulo Medios (imágenes, categorías, orden, videos y audios, subtítulos y YouTube).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
+import { arrancar } from './arnes.mjs';
 import { makePng } from '../../scripts/lib/png.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
-const SKIP_P6 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 6' };
 
 // Cabecera JPEG mínima (SOI + SOF0 de 16 × 16 + EOI) para probar las rutas de miniatura sin dependencias.
 const JPG_MINIMO = Buffer.from([
@@ -370,7 +369,7 @@ test('videos y audios sin ffmpeg: subir, miniatura, subtítulos, original y rein
   }
 });
 
-test('YouTube: detectar enlaces y respuestas de media.youtube y media.youtubeMany sin yt-dlp', SKIP_P6, async () => {
+test('YouTube: detectar enlaces y respuestas de media.youtube y media.youtubeMany sin yt-dlp', async () => {
   const m = await arrancar();
   try {
     const sinSesion = await m.pedir('/api/media/youtube/enlaces', {
