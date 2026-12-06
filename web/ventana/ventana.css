@@ -1048,3 +1048,13 @@ textarea.input { border-radius: var(--r-sm); padding: 12px 14px; line-height: 1.
 #sesiones li .ic { width: 16px; height: 16px; margin-top: 2px; color: var(--ink2); }
 #sesiones .ses-err { display: flex; gap: 8px; align-items: center; font-size: var(--t-sm); color: var(--ink); }
 #sesiones .foot { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+/* Panel angosto (1024 × 700): lo elegido va arriba de la lista, para que sus mandos (Cantado o Pista, la estrella,
+   el editor de un texto, la vista de un sitio) se alcancen sin bajar por los 600 himnos; la letra completa no cabe */
+@container mod (max-width: 559px) {
+  .split.two > .side-sticky { order: -1; }
+  .dtl .parts, .dtl > .sub { display: none; }
+  .dtl .lthumbs { display: flex; overflow-x: auto; padding: 4px; margin: -4px; }
+  .dtl .lthumbs .lthumb { flex: none; width: 120px; }
+  .mband.row .ps { display: none; }
+}
+#ajustes .set-nav { flex-wrap: wrap; overflow: visible; }
