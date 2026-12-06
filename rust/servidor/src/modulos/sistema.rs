@@ -30,8 +30,12 @@ pub fn registrar(app: &App) -> Router<App> {
         }
         Ok(red::revisar(&app).await)
     });
-    app.accion("system.shutdown", Some("system.admin"), |app, ctx, _| async move {
+    app.accion("system.shutdown", Some("system.admin"), |app, ctx, d| async move {
         desde_la_ventana(&ctx, "apagar")?;
+        // Lo que eligió quien apaga sobre las sesiones del navegador (E7, parte 4); sin elegir, como siempre.
+        if let Some(nav) = app.servicio::<crate::modulos::navegador::Navegador>() {
+            nav.antes_de_apagar(&d["sesiones"]).await?;
+        }
         app.terminar(Fin::Apagar);
         Ok(Value::Null)
     });

@@ -39,13 +39,14 @@ impl Arranque {
     }
 }
 
-/// Abre el servidor en su propio hilo y espera a que conteste. `al_terminar` corre cuando ya cerró todo: por una
-/// orden de apagar o reiniciar de la interfaz, por `apagar()` o por una señal del sistema.
-pub fn arrancar(al_terminar: impl FnOnce(Fin) + Send + 'static) -> io::Result<Arranque> {
+/// Abre el servidor en su propio hilo y espera a que conteste. Al cerrar (por una orden de apagar o reiniciar de la
+/// interfaz, por `apagar()` o por una señal del sistema), `soltar` corre antes de abrir la copia nueva de un reinicio, para
+/// que quien tiene las ventanas suelte su motor (E7, parte 4), y `al_terminar`, cuando ya cerró todo.
+pub fn arrancar(soltar: impl FnOnce() + Send + 'static, al_terminar: impl FnOnce(Fin) + Send + 'static) -> io::Result<Arranque> {
     let (aviso, listo) = mpsc::channel();
     std::thread::Builder::new().name("manna-servidor".into()).spawn(move || {
         match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
-            Ok(rt) => rt.block_on(servir(aviso, al_terminar)),
+            Ok(rt) => rt.block_on(servir(aviso, soltar, al_terminar)),
             Err(e) => drop(aviso.send(Err(e))),
         }
     })?;
@@ -54,7 +55,7 @@ pub fn arrancar(al_terminar: impl FnOnce(Fin) + Send + 'static) -> io::Result<Ar
     Ok(arranque)
 }
 
-async fn servir(aviso: mpsc::Sender<io::Result<Arranque>>, al_terminar: impl FnOnce(Fin)) {
+async fn servir(aviso: mpsc::Sender<io::Result<Arranque>>, soltar: impl FnOnce(), al_terminar: impl FnOnce(Fin)) {
     let (app, servidor, red, entrada) = match preparar().await {
         Ok(listo) => listo,
         Err(e) => return drop(aviso.send(Err(e))),
@@ -67,6 +68,7 @@ async fn servir(aviso: mpsc::Sender<io::Result<Arranque>>, al_terminar: impl FnO
     app.vaciar();
     servidor.cerrar();
     vaciar_temporal(&app.datos);
+    soltar();
     if fin == Fin::Reiniciar {
         relanzar(&app);
     }

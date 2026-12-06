@@ -29,7 +29,7 @@ fn la_clave_solo_llega_por_la_direccion_de_un_solo_uso() {
     std::env::set_var("MANNA_WEB", concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"));
     std::env::set_var("PORT", puerto.to_string());
     let (fin, terminado) = mpsc::channel();
-    let arranque = arrancar(move |f| fin.send(f).unwrap()).unwrap();
+    let arranque = arrancar(|| {}, move |f| fin.send(f).unwrap()).unwrap();
     assert_eq!(arranque.puerto, puerto);
     let ruta = arranque.entrada.split_once(&format!(":{puerto}")).unwrap().1.to_string();
 

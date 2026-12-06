@@ -169,7 +169,9 @@ test('el estado navegador solo le llega a la ventana principal', SOLO_RUST, asyn
     const cookie = await m.entrar();
     const ventana = `${cookie}; manna-arranque=${m.clave}`;
     const estado = async (c) => (await m.pedir('/api/state', { cookie: c })).json();
-    assert.deepEqual((await estado(ventana)).navegador, { disponible: false, visible: false, activa: null, pestanas: [], descargas: [] });
+    assert.deepEqual((await estado(ventana)).navegador, {
+      disponible: false, visible: false, activa: null, pestanas: [], descargas: [], emergentes: [], sesiones: false, recordarSesiones: false,
+    });
     assert.equal('navegador' in (await estado(cookie)), false);
     assert.equal('navegador' in (await estado()), false);
     const deLaVentana = m.eventos(ventana);
@@ -219,6 +221,36 @@ test('historial y descargas: solo la ventana principal y revisan lo que llega', 
       const mala = await m.accion(ventana, tipo, { id: 'uno' });
       assert.deepEqual([mala.status, mala.body.error], [400, 'Falta la descarga: su número.'], tipo);
     }
+  } finally {
+    await m.parar();
+  }
+});
+
+// E7, parte 4: las sesiones. Sin la app, cerrarlas y cerrar una emergente responden 409; apagar sin elegir, como siempre.
+test('sesiones: cerrar, dejar, cerrar una emergente y lo que se elige al apagar', SOLO_RUST, async () => {
+  const m = await arrancar();
+  try {
+    const cookie = await m.entrar();
+    const ventana = `${cookie}; manna-arranque=${m.clave}`;
+    for (const [tipo, datos] of [['navegador.cerrarSesiones', {}], ['navegador.dejarSesiones', {}], ['navegador.cerrarEmergente', { de: 1 }]]) {
+      const otro = await m.accion(cookie, tipo, datos);
+      assert.deepEqual([otro.status, otro.body.error], [403, SOLO_VENTANA], `${tipo} sin la ventana`);
+    }
+    for (const [tipo, datos] of [['navegador.cerrarSesiones', {}], ['navegador.cerrarEmergente', { de: 1 }]]) {
+      const r = await m.accion(ventana, tipo, datos);
+      assert.deepEqual([r.status, r.body.error], [409, SIN_APP], `${tipo} sin app`);
+    }
+    const mala = await m.accion(ventana, 'navegador.cerrarEmergente', { de: 'una' });
+    assert.deepEqual([mala.status, mala.body.error], [400, 'Falta la pestaña: su número.']);
+    assert.equal((await m.accion(ventana, 'navegador.dejarSesiones', {})).status, 200);
+    // Apagar: una elección que no es «cerrar» ni «dejar» no apaga; «cerrar» sin app tampoco.
+    const rara = await m.accion(ventana, 'system.shutdown', { sesiones: 'quizas' });
+    assert.deepEqual([rara.status, rara.body.error], [400, 'Elige qué hacer con las sesiones del navegador al apagar: «cerrar» o «dejar».']);
+    const cerrar = await m.accion(ventana, 'system.shutdown', { sesiones: 'cerrar' });
+    assert.deepEqual([cerrar.status, cerrar.body.error], [409, SIN_APP]);
+    await sleep(450);
+    assert.equal(m.proceso.exitCode, null);
+    assert.equal((await m.pedir('/api/ping')).status, 200);
   } finally {
     await m.parar();
   }

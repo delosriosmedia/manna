@@ -34,6 +34,43 @@ fn atar_hijos() {
     }
 }
 
+// El proceso de WebView2 de la app (lo comparten todas sus vistas, también las del navegador).
+#[cfg(windows)]
+static WEBVIEW2: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(windows)]
+fn anotar_webview2(ventana: &WebviewWindow) {
+    let _ = ventana.with_webview(|w| {
+        let mut pid = 0;
+        // unsafe: COM de WebView2 sobre una vista viva, en su hilo.
+        if unsafe { w.controller().CoreWebView2().and_then(|c| c.BrowserProcessId(&mut pid)) }.is_ok() {
+            WEBVIEW2.store(pid, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+}
+
+/// El job mata WebView2 con la app, y Chromium pierde lo que aún no escribió: las cookies van al disco por tandas, cada
+/// unos 30 s (E7, parte 4: una sesión recién abierta no sobrevivía a apagar). Se cierran las ventanas y se espera, con
+/// tope, a que su proceso termine solo.
+#[cfg(windows)]
+fn soltar_webview2(app: &AppHandle) {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE}};
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || h.windows().into_values().for_each(|v| drop(v.destroy())));
+    let pid = WEBVIEW2.load(std::sync::atomic::Ordering::Relaxed);
+    // unsafe: llamadas de Win32 sin otra forma de hacerlas; el handle se cierra aquí mismo.
+    unsafe {
+        let proceso = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if pid != 0 && !proceso.is_null() {
+            WaitForSingleObject(proceso, 5000);
+            CloseHandle(proceso);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn soltar_webview2(_: &AppHandle) {}
+
 fn main() {
     #[cfg(windows)]
     atar_hijos();
@@ -43,10 +80,12 @@ fn main() {
             // La ventana (y WebView2, que tarda en arrancar) se crea ya, mientras el servidor busca otro Manna en la red
             // antes de abrir su puerto (cerca de 1 s): así los dos tiempos se pisan en vez de sumarse (E5, parte 1).
             let ventana = principal(app.handle(), en_ventana)?;
+            #[cfg(windows)]
+            anotar_webview2(&ventana);
             let h = app.handle().clone();
             std::thread::spawn(move || {
-                let salir = h.clone();
-                match arrancar(move |_| salir.exit(0)) {
+                let (soltar, salir) = (h.clone(), h.clone());
+                match arrancar(move || soltar_webview2(&soltar), move |_| salir.exit(0)) {
                     Ok(arranque) => {
                         let entrada = Url::parse(&arranque.entrada).expect("el servidor da una dirección válida");
                         if let Err(e) = ventana.navigate(entrada) {
