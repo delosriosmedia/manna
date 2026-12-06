@@ -296,6 +296,7 @@ try {
   await pulsar('#r-panel [data-act="proyectar"]');
   check('… «Proyectar» pone el himno cantado al aire (projection.show, song)', await hastaQue((s) => s.projection.item?.kind === 'song' && s.projection.item.number === 2));
   check('… y su fila dice AL AIRE', await hasta("document.querySelector('.hrow[data-n=\"2\"] .tag.live')"));
+  check('… sus mandos en la zona no repiten el volumen (el fijo ya está a la derecha)', await hasta("!!document.querySelector('.zctl .clip-time') && !!document.querySelector('.blk .volume') && ![...document.querySelectorAll('.zctl .volume')].some((v) => v.offsetParent)"));
   await pulsar('[data-act="fav"]');
   check('… la estrella lo marca como favorito (hymns.favorite)', await hastaQue((s) => (s.hymns.favorites || []).includes(2)));
   await escribir('#hymq', '');

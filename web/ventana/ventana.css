@@ -736,6 +736,8 @@ dialog { color: var(--ink); }
 /* Los mandos de cada tipo (createLiveControls): bajo la cabecera de la zona; los de un pasaje, en la propia cabecera */
 .zctl { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: none; }
 .zctl[hidden] { display: none; }
+/* El volumen de Manna ya está fijo a la derecha de la zona: no se repite en los mandos de lo que suena */
+.zctl .volume { display: none; }
 .zctl.en-cabeza { margin-left: auto; flex: 1 1 auto; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .zctl.en-cabeza .bible-bar { justify-content: flex-end; flex-wrap: nowrap; }
 /* En una zona angosta, el pasaje se recorre con las filas: «Otro versículo» queda en la Biblia */
