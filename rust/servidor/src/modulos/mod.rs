@@ -2,6 +2,7 @@
 //! una imagen (`imagenes.rs`).
 pub mod biblia;
 pub mod capas;
+pub mod himnario;
 pub mod imagenes;
 pub mod orden;
 pub mod proyeccion;
