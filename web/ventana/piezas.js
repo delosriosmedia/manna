@@ -162,7 +162,8 @@ export const cabecera = (titulo, sub, ...extra) => h('header', { class: 'ph' },
 
 // El pie de un módulo: lo elegido, «Añadir al orden» (con «Ver» y «Deshacer» durante unos segundos) y «Proyectar», el
 // único azul. pintar(foco) vuelve a pintar el módulo y lleva el foco a ese selector.
-// pedido: { kind, data } o una función (asíncrona) que lo da; null si no hay nada elegido.
+// pedido: { kind, data } o una función (asíncrona) que lo da; null si no hay nada elegido. Con false (pedido o proyectar),
+// ese botón no sale: lo que solo va en una capa (el texto fijo) lleva otro.
 const AÑADIDO_MS = 6000;
 export function crearPie({ abrir, pintar }) {
   let añadido = null; // { id, at }
@@ -186,13 +187,13 @@ export function crearPie({ abrir, pintar }) {
   return ({ titulo, sub, pedido = null, proyectar = null, extra = [] }) => h('footer', { class: 'pf' },
     h('div', { class: 'pf-t grow' }, h('b', { class: 'ell' }, titulo), h('span', { class: 'ell' }, sub || '')),
     ...extra,
-    añadido && Date.now() - añadido.at < AÑADIDO_MS
+    pedido === false ? null : añadido && Date.now() - añadido.at < AÑADIDO_MS
       ? h('span', { class: 'added', role: 'status' }, ic('check', 'sm'), 'Añadido al final · ',
         h('button', { type: 'button', dataset: { act: 'ver' }, onclick: () => abrir('orden') }, 'Ver'),
         h('button', { type: 'button', dataset: { act: 'deshacer' }, onclick: () => deshacer() }, 'Deshacer'))
       : h('button', { type: 'button', class: 'btn btn-line', dataset: { act: 'alorden' }, disabled: !pedido, 'aria-label': 'Añadir al orden', title: 'Lo pone al final del orden del culto', onclick: () => alOrden(pedido) },
         ic('list-plus'), h('span', { class: 't' }, 'Añadir al orden')),
-    h('button', { type: 'button', class: 'btn btn-acc', dataset: { act: 'proyectar' }, disabled: !proyectar, onclick: () => proyectar?.() }, ic('play'), 'Proyectar'));
+    proyectar === false ? null : h('button', { type: 'button', class: 'btn btn-acc', dataset: { act: 'proyectar' }, disabled: !proyectar, onclick: () => proyectar?.() }, ic('play'), 'Proyectar'));
 }
 
 // Si algo está al aire ahora (y no oculto): el rojo es solo para eso.
