@@ -1,6 +1,6 @@
 //! Módulo Presentaciones (`server/modules/slides/`): PDF por páginas desde el navegador,
-//! PowerPoint convertido con DeckCraft en segundo plano, letras, espacio `slides`, tipo `slides` y
-//! órdenes de gestión. DeckCraft con animaciones y Keynote llegan en partes 4 y 5.
+//! PowerPoint convertido con DeckCraft en segundo plano, letras, DeckCraft con animaciones,
+//! espacio `slides`, tipo `slides` y órdenes de gestión. Keynote llega en parte 5.
 
 pub mod deckcraft;
 pub mod letras;
@@ -10,11 +10,11 @@ pub mod rutas;
 use crate::{
     activa, ahora_ms,
     almacen::Almacen,
-    azar_hex, bloquear,
-    http::{json, Ctx, HttpError},
+    azar_hex, bloquear, entero_js,
+    http::{json, Ctx, Cuerpo, HttpError},
     modulos::{
         orden, proyeccion,
-        tipos::{aplicar_vista, vista_inicial, Tipo},
+        tipos::{aplicar_vista, vista_inicial, Paso, Tipo},
     },
     texto_js,
     tiempo_real::parametro,
@@ -22,8 +22,8 @@ use crate::{
     verdadero, App,
 };
 use axum::{
-    extract::{Path as RutaParam, Request, State},
-    http::header,
+    extract::{FromRequest, Path as RutaParam, Request, State},
+    http::{header, HeaderMap, Method},
     response::Response,
     routing::{get, post},
     Router,
@@ -32,7 +32,7 @@ use deckcraft::{leer_info_imagen, olvidar_tareas, Exportador, PaginaConvertida, 
 use pptx::{es_presentacion, tiene_movimiento, EXTENSIONES_PRESENTACION};
 use rutas::{
     borrar_archivo_en_datos, borrar_carpeta_en_datos, carpeta_presentacion, id_valido,
-    mover_archivo, ruta_original, ruta_pagina_subida,
+    mover_archivo, nombre_archivo_seguro, ruta_original, ruta_pagina_subida,
 };
 use serde_json::{json as valor, Value};
 use std::{
@@ -55,6 +55,7 @@ const LIMITE_PAGINA: u64 = 15 * 1024 * 1024;
 const LIMITE_MINIATURA: u64 = 500 * 1024;
 const LIMITE_ARCHIVO: u64 = 2 * 1024 * 1024 * 1024;
 const ESPERA_REVISION_INICIO: Duration = Duration::from_secs(5);
+const VIVO_MS: u64 = 25_000;
 const NO_EXISTE: &str = "Esa presentación ya no está en la biblioteca.";
 const CONVERSION_CORTADA: &str = "La conversión se interrumpió. Elimínala y vuelve a subir la presentación.";
 const SIN_KEYNOTE: &str = "Manna rust aún no lee Keynote: expórtalo como PowerPoint o PDF.";
@@ -70,10 +71,27 @@ const SIN_FALTANTES: &str = "A esta presentación no le falta ninguna letra en e
 const NO_ES_LETRA: &str = "Ese archivo no es una letra: elige uno .ttf u .otf.";
 const LETRAS_EN_NUBE: &str = "Las letras se instalan en el equipo de la iglesia, no en la nube.";
 
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Mostrado {
+    id: Option<String>,
+    pagina: Option<u32>,
+    paso: f64,
+    en: u64,
+    terminada: bool,
+}
+
+impl Mostrado {
+    // Sin noticias de la ventana del proyector en 25 s, la presentación vuelve a ir como imágenes.
+    fn mostrando(&self, id: &str, ahora: u64) -> bool {
+        self.id.as_deref() == Some(id) && !self.terminada && ahora.saturating_sub(self.en) < VIVO_MS
+    }
+}
+
 pub struct Presentaciones {
     guardado: Arc<Almacen>,
     exportador: Exportador,
     probadas: Mutex<HashSet<String>>,
+    mostrado: Mutex<Mostrado>,
     cerrado: watch::Sender<bool>,
 }
 
@@ -225,6 +243,37 @@ pub fn parsear_numero_pagina(texto: &str, total: u32) -> Option<u32> {
     }
     let n = texto.parse::<u32>().ok()?;
     (1..=total).contains(&n).then_some(n)
+}
+
+/// Valida `page` de `POST /api/slides/deckcraft`: entera entre 1 y `paginas`; si no, `None`.
+pub fn pagina_deckcraft(v: &Value, paginas: u32) -> Option<u32> {
+    let n = entero_js(v)?;
+    u32::try_from(n).ok().filter(|&p| (1..=paginas).contains(&p))
+}
+
+fn paso_deckcraft(v: &Value) -> f64 {
+    let n = match v {
+        Value::Number(n) => n.as_f64().unwrap_or(0.0),
+        Value::String(s) if !s.trim().is_empty() => s.trim().parse::<f64>().unwrap_or(0.0),
+        Value::Bool(true) => 1.0,
+        _ => 0.0,
+    };
+    if n.is_finite() { n } else { 0.0 }
+}
+
+fn tecla_deckcraft(mostrado: &Mostrado, item: &Value, delta: i64, ahora: u64) -> Option<&'static str> {
+    if !verdadero(&item["deckcraft"]) {
+        return None;
+    }
+    let id = item["source"]["data"]["id"].as_str()?;
+    if !mostrado.mostrando(id, ahora) {
+        return None;
+    }
+    // «Anterior» en el principio de la primera sigue con lo de antes en el orden.
+    if delta < 0 && mostrado.pagina == Some(1) && mostrado.paso == 0.0 {
+        return None;
+    }
+    Some(if delta > 0 { "ArrowRight" } else { "ArrowLeft" })
 }
 
 fn dir_diapositivas(app: &App) -> PathBuf {
@@ -444,17 +493,18 @@ pub fn registrar(app: &App) -> Router<App> {
         guardado,
         exportador,
         probadas: Mutex::default(),
+        mostrado: Mutex::default(),
         cerrado,
     });
 
     app.estado.registrar("slides", valor!({ "decks": [] }));
-    // Carpeta de DeckCraft con animaciones (parte 4), montada como en Manna web.
+    app.estado.registrar("deckcraft", valor!({ "count": 0, "key": null }));
     let dir_deckcraft = app.datos.join("herramientas").join("deckcraft-web");
     app.montar("/deckcraft/", move || dir_deckcraft.clone());
 
     pres.publicar(app);
     app.dar_servicio(pres.clone());
-    app.tipo("slides", Arc::new(TipoDiapositivas(pres.clone())));
+    app.tipo("slides", Arc::new(TipoDiapositivas { app: app.clone(), pres: pres.clone() }));
 
     // ---- Órdenes ----
     let p_finish = pres.clone();
@@ -514,7 +564,7 @@ pub fn registrar(app: &App) -> Router<App> {
         }
     });
 
-    // Guarda la elección de pasar con animaciones o como imágenes; la proyección con DeckCraft web llega en parte 4.
+    // Guarda la elección de pasar con animaciones o como imágenes.
     let p_live = pres.clone();
     app.accion("slides.live", Some("slides.edit"), move |app, _, datos| {
         let p = p_live.clone();
@@ -541,6 +591,7 @@ pub fn registrar(app: &App) -> Router<App> {
             })?;
             p.publicar(&app);
             proyeccion::refrescar(&app);
+            proyeccion::publicar_siguiente(&app);
             Ok(Value::Null)
         }
     });
@@ -596,6 +647,8 @@ pub fn registrar(app: &App) -> Router<App> {
         .route("/api/slides/{id}/pages/{n}", post(subir_pagina))
         .route("/api/slides/powerpoint", post(subir_powerpoint))
         .route("/api/slides/letra", post(subir_letra))
+        .route("/api/slides/deckcraft", post(reportar_deckcraft))
+        .route("/api/slides/{id}/original", get(obtener_original))
         .route("/api/slides/{id}/fuentes", get(obtener_fuentes))
 }
 
@@ -1298,6 +1351,93 @@ async fn subir_powerpoint(State(app): State<App>, ctx: Ctx, req: Request) -> Res
     Ok(json(vista(&app, &ficha)))
 }
 
+async fn obtener_original(
+    State(app): State<App>,
+    ctx: Ctx,
+    RutaParam(id): RutaParam<String>,
+    metodo: Method,
+    cabeceras: HeaderMap,
+) -> Result<Response, HttpError> {
+    if !ctx.local {
+        return Err(HttpError::new(403, SOLO_EQUIPO));
+    }
+    if !id_valido(&id) {
+        return Err(HttpError::new(404, SIN_DECKCRAFT_VIVO));
+    }
+    let pres = servicio(&app)?;
+    let Some(deck) = pres.lista_ready(&id) else {
+        return Err(HttpError::new(404, SIN_DECKCRAFT_VIVO));
+    };
+    let Some(nombre_orig) = deck["original"].as_str().filter(|s| nombre_archivo_seguro(s)) else {
+        return Err(HttpError::new(404, SIN_DECKCRAFT_VIVO));
+    };
+    if !en_deckcraft(&app, &deck) {
+        return Err(HttpError::new(404, SIN_DECKCRAFT_VIVO));
+    }
+    manna_borde::archivos::servir_carpeta(&metodo, &cabeceras, &dir_originales(&app), nombre_orig)
+        .await
+        .ok_or_else(|| HttpError::new(404, SIN_DECKCRAFT_VIVO))
+}
+
+async fn reportar_deckcraft(
+    State(app): State<App>,
+    ctx: Ctx,
+    req: Request,
+) -> Result<Response, HttpError> {
+    if !ctx.local {
+        return Err(HttpError::new(403, SOLO_EQUIPO));
+    }
+    let Cuerpo(datos) = Cuerpo::from_request(req, &app).await?;
+    let id = texto_js(&datos["id"]);
+    if !id_valido(&id) {
+        return Ok(json(valor!({ "ok": false })));
+    }
+    let pres = servicio(&app)?;
+    let Some(deck) = pres.lista_ready(&id) else {
+        return Ok(json(valor!({ "ok": false })));
+    };
+    if !en_deckcraft(&app, &deck) {
+        return Ok(json(valor!({ "ok": false })));
+    }
+    let deck_id = texto_js(&deck["id"]);
+    let paginas = marca_u32(&deck["pages"]);
+    let pagina = pagina_deckcraft(&datos["page"], paginas);
+    let paso = paso_deckcraft(&datos["step"]);
+    let terminada = datos["ended"].as_bool() == Some(true);
+    {
+        let mut mostrado = bloquear(&pres.mostrado);
+        *mostrado = Mostrado {
+            id: Some(deck_id.clone()),
+            pagina,
+            paso,
+            en: ahora_ms(),
+            terminada,
+        };
+    }
+    // Terminada, «Siguiente» ya no lo decide DeckCraft.
+    proyeccion::publicar_siguiente(&app);
+    let item = app.estado.leer("projection")["item"].clone();
+    if item["kind"] != "slides" || item["source"]["data"]["id"].as_str() != Some(deck_id.as_str()) {
+        return Ok(json(valor!({ "ok": true })));
+    }
+    // Pasada la última, desde la última sigue lo que venga en el orden.
+    let en_pagina = if terminada { (paginas > 0).then_some(paginas) } else { pagina };
+    if let Some(num) = en_pagina.filter(|&n| item["number"].as_u64() != Some(u64::from(n))) {
+        let fuente = proyeccion::Fuente {
+            kind: "slides".into(),
+            data: valor!({ "id": deck_id }),
+            step: Some(i64::from(num - 1)),
+            order_id: item["source"]["orderId"].as_str().map(String::from),
+            por: None,
+        };
+        let _ = proyeccion::mostrar_paso(&app, fuente);
+    }
+    if terminada {
+        let _ = proyeccion::avanzar(&app, 1).await;
+    }
+    Ok(json(valor!({ "ok": true })))
+}
+
 async fn obtener_fuentes(
     State(app): State<App>,
     ctx: Ctx,
@@ -1405,9 +1545,12 @@ async fn subir_letra(State(app): State<App>, ctx: Ctx, req: Request) -> Result<R
 
 // ---- Tipo de contenido `slides` ----
 
-struct TipoDiapositivas(Arc<Presentaciones>);
+struct TipoDiapositivas {
+    app: App,
+    pres: Arc<Presentaciones>,
+}
 
-fn contenido_diapositiva(deck: &Value, n: u32, paginas: u32) -> Value {
+fn contenido_diapositiva(deck: &Value, n: u32, paginas: u32, deckcraft: bool) -> Value {
     let siguiente = if n < paginas {
         valor!({ "number": n + 1, "thumb": url_miniatura(deck, n + 1) })
     } else {
@@ -1426,7 +1569,7 @@ fn contenido_diapositiva(deck: &Value, n: u32, paginas: u32) -> Value {
         "fit": "contain",
         "powerpoint": false,
         "covered": false,
-        "deckcraft": false,
+        "deckcraft": deckcraft,
         "next": siguiente,
     })
 }
@@ -1438,7 +1581,7 @@ impl Tipo for TipoDiapositivas {
 
     fn describir(&self, datos: &Value) -> Option<Value> {
         let id = datos["id"].as_str()?;
-        let deck = self.0.buscar(id)?;
+        let deck = self.pres.buscar(id)?;
         if deck["status"] == "ready" {
             return Some(valor!({
                 "title": deck["name"],
@@ -1459,7 +1602,7 @@ impl Tipo for TipoDiapositivas {
     }
 
     fn resolver(&self, datos: &Value, paso: Option<i64>) -> Option<Value> {
-        let deck = self.0.buscar(datos["id"].as_str()?)?;
+        let deck = self.pres.buscar(datos["id"].as_str()?)?;
         if deck["status"] != "ready" {
             let nombre = texto_js(&deck["name"]);
             let motivo = if deck["status"] == "converting" {
@@ -1478,11 +1621,11 @@ impl Tipo for TipoDiapositivas {
             return None;
         }
         let indice = paso.unwrap_or(0).clamp(0, i64::from(paginas - 1)) as u32;
-        Some(contenido_diapositiva(&deck, indice + 1, paginas))
+        Some(contenido_diapositiva(&deck, indice + 1, paginas, en_deckcraft(&self.app, &deck)))
     }
 
     fn vecino(&self, datos: &Value, paso: Option<i64>, d: i64) -> Option<(Value, Option<i64>)> {
-        let deck = self.0.lista_ready(datos["id"].as_str()?)?;
+        let deck = self.pres.lista_ready(datos["id"].as_str()?)?;
         let paginas = i64::from(marca_u32(&deck["pages"]));
         let objetivo = paso.unwrap_or(0) + d;
         (0..paginas)
@@ -1505,6 +1648,28 @@ impl Tipo for TipoDiapositivas {
         // Una diapositiva siempre se proyecta completa, nunca recortada con `cover`.
         ajustado["fit"] = valor!("contain");
         Ok(aplicar_vista(estado, &ajustado))
+    }
+
+    fn siguiente(&self, item: &Value) -> Option<Value> {
+        if !verdadero(&item["deckcraft"]) {
+            return None;
+        }
+        let id = item["source"]["data"]["id"].as_str()?;
+        let mostrando = bloquear(&self.pres.mostrado).mostrando(id, ahora_ms());
+        mostrando.then(|| valor!({ "animation": true }))
+    }
+
+    fn dar_paso<'a>(&'a self, item: &'a Value, delta: i64) -> Paso<'a> {
+        Box::pin(async move {
+            // Leer y sumar con el candado tomado: dos toques a la vez son dos teclas, no una.
+            let mostrado = bloquear(&self.pres.mostrado);
+            let Some(tecla) = tecla_deckcraft(&mostrado, item, delta, ahora_ms()) else {
+                return false;
+            };
+            let cuenta = self.app.estado.leer("deckcraft")["count"].as_u64().unwrap_or(0);
+            self.app.estado.poner("deckcraft", valor!({ "count": cuenta + 1, "key": tecla }));
+            true
+        })
     }
 }
 
@@ -1558,11 +1723,76 @@ mod pruebas {
             "width": 16,
             "height": 16,
         });
-        let c1 = contenido_diapositiva(&sin_mini, 1, 2);
+        let c1 = contenido_diapositiva(&sin_mini, 1, 2, false);
         assert_eq!(c1["url"], "/media/diapositivas/abcdef123456/1.jpg");
         assert_eq!(c1["thumb"], "/media/diapositivas/abcdef123456/1.jpg");
+        assert_eq!(c1["deckcraft"], false);
         assert_eq!(c1["next"], valor!({ "number": 2, "thumb": "/media/diapositivas/abcdef123456/2.jpg" }));
-        let c2 = contenido_diapositiva(&sin_mini, 2, 2);
+        let c2 = contenido_diapositiva(&sin_mini, 2, 2, true);
+        assert_eq!(c2["deckcraft"], true);
         assert!(c2["next"].is_null());
+    }
+
+    #[test]
+    fn mostrando_exige_misma_presentacion_viva_y_en_25_segundos() {
+        let vivo = Mostrado {
+            id: Some("deck1".into()),
+            pagina: Some(1),
+            paso: 0.0,
+            en: 10_000,
+            terminada: false,
+        };
+        assert!(vivo.mostrando("deck1", 10_000));
+        assert!(vivo.mostrando("deck1", 10_000 + VIVO_MS - 1));
+        assert!(!vivo.mostrando("deck1", 10_000 + VIVO_MS));
+        assert!(!vivo.mostrando("deck1", 10_000 + VIVO_MS + 5_000));
+        assert!(!vivo.mostrando("otra", 10_000));
+
+        let terminada = Mostrado { terminada: true, ..vivo };
+        assert!(!terminada.mostrando("deck1", 10_000));
+        assert!(!Mostrado::default().mostrando("deck1", 10_000));
+    }
+
+    #[test]
+    fn valida_pagina_de_estado_deckcraft() {
+        assert_eq!(pagina_deckcraft(&valor!(1), 5), Some(1));
+        assert_eq!(pagina_deckcraft(&valor!(5), 5), Some(5));
+        assert_eq!(pagina_deckcraft(&valor!(2.0), 5), Some(2));
+        assert_eq!(pagina_deckcraft(&valor!(0), 5), None);
+        assert_eq!(pagina_deckcraft(&valor!(-1), 5), None);
+        assert_eq!(pagina_deckcraft(&valor!(6), 5), None);
+        assert_eq!(pagina_deckcraft(&valor!(1.5), 5), None);
+        assert_eq!(pagina_deckcraft(&valor!("2"), 5), None);
+        assert_eq!(pagina_deckcraft(&valor!(true), 5), None);
+        assert_eq!(pagina_deckcraft(&Value::Null, 5), None);
+        assert_eq!(pagina_deckcraft(&valor!(1), 0), None);
+    }
+
+    #[test]
+    fn decision_de_dar_paso_con_deckcraft() {
+        let item = valor!({ "deckcraft": true, "source": { "data": { "id": "deck1" } } });
+        let inicio = Mostrado {
+            id: Some("deck1".into()),
+            pagina: Some(1),
+            paso: 0.0,
+            en: 10_000,
+            terminada: false,
+        };
+        assert_eq!(tecla_deckcraft(&inicio, &item, 1, 10_500), Some("ArrowRight"));
+        assert_eq!(tecla_deckcraft(&inicio, &item, -1, 10_500), None);
+
+        let con_animacion = Mostrado { paso: 1.0, ..inicio.clone() };
+        assert_eq!(tecla_deckcraft(&con_animacion, &item, -1, 10_500), Some("ArrowLeft"));
+
+        let segunda = Mostrado { pagina: Some(2), ..inicio.clone() };
+        assert_eq!(tecla_deckcraft(&segunda, &item, -1, 10_500), Some("ArrowLeft"));
+        assert_eq!(tecla_deckcraft(&segunda, &item, 1, 10_500), Some("ArrowRight"));
+
+        assert_eq!(tecla_deckcraft(&inicio, &item, 1, 10_000 + VIVO_MS), None);
+        assert_eq!(tecla_deckcraft(&Mostrado::default(), &item, 1, 10_500), None);
+        assert_eq!(tecla_deckcraft(&Mostrado { terminada: true, ..inicio.clone() }, &item, 1, 10_500), None);
+
+        let sin_dc = valor!({ "deckcraft": false, "source": { "data": { "id": "deck1" } } });
+        assert_eq!(tecla_deckcraft(&inicio, &sin_dc, 1, 10_500), None);
     }
 }

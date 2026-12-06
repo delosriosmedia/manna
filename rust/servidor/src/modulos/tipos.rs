@@ -49,7 +49,11 @@ pub trait Tipo: Send + Sync {
     fn termina(&self, _estado: &Value) -> Option<f64> {
         None
     }
-    /// `true` si el tipo dio él mismo «Anterior» o «Siguiente» (`step`: PowerPoint en vivo pasa las animaciones).
+    /// Qué pondrá «Siguiente» si lo decide el propio tipo (`peek`: con DeckCraft, `{ animation: true }`).
+    fn siguiente(&self, _item: &Value) -> Option<Value> {
+        None
+    }
+    /// `true` si el tipo dio él mismo «Anterior» o «Siguiente» (`step`: DeckCraft pasa las animaciones).
     fn dar_paso<'a>(&'a self, _item: &'a Value, _d: i64) -> Paso<'a> {
         Box::pin(async { false })
     }

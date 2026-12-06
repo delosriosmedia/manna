@@ -444,7 +444,9 @@ test('letras faltantes en la ficha, subir una letra y GET /api/slides/:id/fuente
   }
 });
 
-test('DeckCraft con animaciones: original, estado por POST /api/slides/deckcraft y bloqueo fuera del equipo principal', parteConDeckCraft(4), async () => {
+test('DeckCraft con animaciones: original, estado por POST /api/slides/deckcraft y bloqueo fuera del equipo principal', {
+  skip: process.platform === 'win32' && 'el DeckCraft de mentira es un guion Unix y no corre en Windows',
+}, async () => {
   const base = carpetaTemporal('dc-web');
   const datos = path.join(base, 'data');
   const letras = path.join(base, 'letras');

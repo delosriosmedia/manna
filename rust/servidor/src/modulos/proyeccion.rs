@@ -216,8 +216,7 @@ impl Proyeccion {
         Ok(item)
     }
 
-    /// Qué pondrá «Siguiente», para que lo diga su botón: `{ over, step, steps }` (los versículos del orador),
-    /// `{ title, kind, step, steps, inside }` (con `orderId` si viene del orden), `{ end }` o `{ end, gone }`.
+    /// Qué pondrá «Siguiente»: `{ over, step, steps }`, lo que diga su tipo (`{ animation: true }`), `{ title, kind, step, steps, inside }`, `{ end }` o `{ end, gone }`.
     fn siguiente(&self, app: &App, i: &Interior, item: &Value) -> Value {
         if item.is_null() {
             return Value::Null;
@@ -225,6 +224,9 @@ impl Proyeccion {
         if let Some(o) = &i.encima {
             let paso = o["step"].as_i64().unwrap_or(0) + 1;
             return valor!({ "over": true, "step": (paso < o["steps"].as_i64().unwrap_or(0)).then_some(paso), "steps": o["steps"] });
+        }
+        if let Some(propio) = tipo_de(app, item).and_then(|d| d.siguiente(item)) {
+            return propio;
         }
         let fuente = &item["source"];
         let (kind, datos, paso) = (fuente["kind"].as_str().unwrap_or_default(), &fuente["data"], entero_js(&fuente["step"]));
@@ -732,11 +734,17 @@ pub fn mostrar(app: &App, f: Fuente) -> Result<Value, HttpError> {
     p.presentar(app, &mut i, f, "live", None, true)
 }
 
-/// Un paso que da el propio tipo (`lyrics`): no es un salto, así que no se ofrece deshacerlo.
+/// Un paso que da el propio tipo (`lyrics`, DeckCraft): no es un salto, así que no se ofrece deshacerlo.
 pub fn mostrar_paso(app: &App, f: Fuente) -> Result<Value, HttpError> {
     let p = app.servicio::<Proyeccion>().ok_or_else(|| HttpError::interno("sin proyección"))?;
     let mut i = bloquear(&p.interior);
     p.presentar(app, &mut i, f, "live", None, false)
+}
+
+/// Da un paso como `projection.step`, sin sesión (lo usa DeckCraft al pasar de la última diapositiva).
+pub async fn avanzar(app: &App, delta: i64) -> Result<Value, HttpError> {
+    let ctx = Ctx { local: true, internet: false, ip: String::new(), sesion: None, ventana: false, https: false };
+    paso(app.clone(), ctx, valor!({ "delta": delta })).await
 }
 
 /// Vuelve a resolver lo que está al aire sin tocar sus mandos: para cuando su contenido cambia por detrás.
