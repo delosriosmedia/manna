@@ -11,7 +11,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import http from 'node:http';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { deadline, sleep, startChrome } from './lib/chrome.mjs';
+import { seedHymnal } from './lib/himnario-falso.mjs';
+import { makePdf } from './lib/pdf.mjs';
+import { examplePoster } from './lib/png.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.MANNA_CONTRATO ||= path.join(ROOT, 'rust', 'target', 'debug', process.platform === 'win32' ? 'manna.exe' : 'manna');
@@ -22,7 +28,7 @@ if (!fs.existsSync(process.env.MANNA_CONTRATO)) {
 const { arrancar } = await import('../test/contrato/arnes.mjs');
 const CAPTURAS = process.argv.includes('capturas');
 let paso = 'arrancar';
-deadline(4, 'probar-ventana', () => paso);
+deadline(6, 'probar-ventana', () => paso);
 
 let fallos = 0;
 const check = (nombre, ok, detalle = '') => {
@@ -30,9 +36,31 @@ const check = (nombre, ok, detalle = '') => {
   console.log(`${ok ? '✔' : '✖'} ${nombre}${!ok && detalle ? `\n    ${String(detalle).slice(0, 400)}` : ''}`);
 };
 
-const m = await arrancar();
+// Lo que necesitan los módulos del encargo 2, hecho en el momento: el himnario de mentira (videos con ffmpeg), una
+// imagen, un video corto y un PDF de tres páginas, y un sitio local con una página que se deja enmarcar y otra que no.
+// VENTANA_WEB=<carpeta> sirve otra interfaz (la de un commit anterior): así se ve fallar cada prueba antes de su parte.
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'manna-ventana-'));
+seedHymnal(path.join(TMP, 'himnario'), { count: 10, seconds: 1 });
+const ARCH = {
+  png: path.join(TMP, 'Logo de la iglesia.png'),
+  mp4: path.join(TMP, 'Bienvenida.mp4'),
+  pdf: path.join(TMP, 'Anuncios.pdf'),
+};
+fs.writeFileSync(ARCH.png, examplePoster(640, 360));
+const conFfmpeg = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=15:duration=2', '-pix_fmt', 'yuv420p', ARCH.mp4]).status === 0;
+fs.writeFileSync(ARCH.pdf, makePdf([{ text: 'Anuncios 1', color: [29, 78, 216] }, { text: 'Anuncios 2', color: [147, 51, 234] }, { text: 'Anuncios 3', color: [21, 128, 61] }]));
+const sitio = http.createServer((req, res) => {
+  if (req.url === '/bloqueada') res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.end(`<!doctype html><title>Sitio ${req.url}</title><body style="background:#f4f4f6;font:48px sans-serif">Sitio de prueba ${req.url}</body>`);
+});
+await new Promise((ok) => { sitio.listen(0, '127.0.0.1', ok); });
+const SITIO = `http://127.0.0.1:${sitio.address().port}`;
+const m = await arrancar({ env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
 const chrome = await startChrome();
 try {
+  // La clave del arranque, como la deja /arranque en la ventana principal de la app: con ella llega el estado «navegador».
+  await chrome.send('Network.setCookie', { name: 'manna-arranque', value: m.clave, url: m.url, httpOnly: true, sameSite: 'Strict' });
   const cookie = await m.entrar();
   const estado = async () => (await m.pedir('/api/state', { cookie })).json();
   const run = async (js) => chrome.evaluate(`(async () => { ${js} })()`);
@@ -125,13 +153,11 @@ try {
   check('lo que está al aire se ve igual que en /proyeccion (texto, modo y fondo)', igual && igual.v && igual.p === igual.v && igual.modo[0] === igual.modo[1] && igual.fondo[0] === igual.fondo[1], JSON.stringify(igual));
   check('con una pantalla de proyección conectada, «AL AIRE» en rojo y el título de lo que sale', await hasta("document.querySelector('.air-h .st-aire') && document.getElementById('air-t').textContent.includes('Juan 3:16')"));
   await pulsar('#tab-explorador');
-  check('la pestaña Explorador ocupa la ventana y dice que llega en la próxima entrega', await hasta("document.getElementById('app').dataset.tab === 'explorador' && document.querySelector('#r-panel .lempty')?.textContent.includes('próxima entrega') && document.getElementById('r-air').classList.contains('compact')"));
+  check('la pestaña Explorador ocupa la ventana y dice que llega con E8, sin archivos de mentira', await hasta("document.getElementById('app').dataset.tab === 'explorador' && document.querySelector('#r-panel .lempty')?.textContent.includes('llega con E8') && !document.querySelector('#r-panel .fcell') && document.getElementById('r-air').classList.contains('compact')"));
   await tecla('3', { ctrl: true });
   check('Ctrl+3 abre el Navegador', await hasta("document.getElementById('app').dataset.tab === 'navegador'"));
   await tecla('1', { ctrl: true });
   check('Ctrl+1 vuelve a Control', await hasta("document.getElementById('app').dataset.tab === 'control'"));
-  await pulsar('[data-modulo="himnario"]');
-  check('un módulo de la próxima entrega lo dice y lleva a la interfaz anterior', await hasta("document.querySelector('#r-panel a[href=\"/control#himnario\"]') && document.querySelector('#r-panel .ps').textContent.includes('próxima entrega')"));
   await pulsar('[data-act="settings"]');
   await hasta("document.getElementById('ajustes').matches(':popover-open')");
   await pulsar('#ajustes [data-opcion="oscuro"]');
@@ -227,6 +253,207 @@ try {
   check('las pruebas de uso, sin errores de JavaScript', !errores().length, errores());
   limpiar();
 
+
+  // ---- Encargo 2 ----
+  // Elegir archivos en un campo, como en la ventana del sistema; pulsar una entrada de un menú por su texto.
+  const elegirArchivos = async (sel, files) => {
+    const doc = await chrome.send('DOM.getDocument', {});
+    const input = await chrome.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: sel });
+    if (!input.result?.nodeId) throw new Error(`no está ${sel}`);
+    await chrome.send('DOM.setFileInputFiles', { nodeId: input.result.nodeId, files });
+  };
+  const menuItem = (texto) => run(`const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.includes(${JSON.stringify(texto)})); if (!b) throw new Error('no está en el menú: ${texto.replace(/'/g, '')}'); b.click(); return true;`);
+  const escribir = (sel, valor) => run(`const i = document.querySelector(${JSON.stringify(sel)}); if (!i) throw new Error('no está ${sel.replace(/'/g, '')}'); i.focus(); i.value = ${JSON.stringify(valor)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
+  const enAireTipo = (kind) => (s) => s.projection.item?.kind === kind;
+
+  paso = 'encargo 2: módulos';
+  for (const mod of ['himnario', 'medios', 'textos', 'web', 'atajos']) {
+    await pulsar(`[data-modulo="${mod}"]`);
+    check(`el módulo ${mod} abre con su cabecera, sin «próxima entrega»`, await hasta("document.getElementById('mod-t') && !document.getElementById('r-panel').textContent.includes('próxima entrega')"));
+  }
+
+  paso = 'Himnario';
+  await pulsar('[data-modulo="himnario"]');
+  check('Himnario: el catálogo de /api/hymns (9 himnos con video)', await hasta("document.querySelectorAll('#r-panel .hrow').length === 9"), await run("return document.querySelectorAll('#r-panel .hrow').length"));
+  await escribir('#hymq', 'brilla la lámpara');
+  check('… la búsqueda encuentra un himno por su letra', await hasta(`document.querySelector('#r-panel .hrow')?.dataset.n === '2'`));
+  await pulsar('#r-panel .hrow[data-n="2"]');
+  check('… elegir uno muestra su letra en la ficha', await hasta("document.querySelector('.dtl .parts')?.textContent.includes('brilla la lámpara encendida')"));
+  check('… la pista sale desactivada sin ffmpeg, diciendo por qué', await run("const b = document.querySelector('[data-pista=\"instrumental\"]'); return b?.disabled && b.title.includes('ffmpeg')"));
+  await pulsar('#r-panel [data-act="proyectar"]');
+  check('… «Proyectar» pone el himno cantado al aire (projection.show, song)', await hastaQue((s) => s.projection.item?.kind === 'song' && s.projection.item.number === 2));
+  check('… y su fila dice AL AIRE', await hasta("document.querySelector('.hrow[data-n=\"2\"] .tag.live')"));
+  await pulsar('[data-act="fav"]');
+  check('… la estrella lo marca como favorito (hymns.favorite)', await hastaQue((s) => (s.hymns.favorites || []).includes(2)));
+  await escribir('#hymq', '');
+  await pulsar('[data-vista="favoritos"]');
+  check('… y la vista Favoritos lo muestra', await hasta("document.querySelectorAll('#r-panel .hrow').length === 1 && document.querySelector('#r-panel .hrow').dataset.n === '2'"));
+  const ordenAntes = (await estado()).order.items.length;
+  await pulsar('#r-panel [data-act="alorden"]');
+  check('… «Añadir al orden» lo pone al final (order.add, song)', await hastaQue((s) => s.order.items.length === ordenAntes + 1 && s.order.items.at(-1).kind === 'song'));
+  await pulsar('[data-vista="letras"]');
+  check('… «Letras sin música» lista solo los que tienen diapositivas', await hasta("document.querySelectorAll('#r-panel .hrow').length === 4"));
+  await pulsar('#r-panel .hrow[data-n="9"]');
+  check('… con sus diapositivas en la ficha', await hasta("document.querySelectorAll('.lthumbs .lthumb').length === 4"));
+  await pulsar('.lthumb[data-i="1"]');
+  check('… y tocar una la proyecta desde ahí (lyrics)', await hastaQue((s) => s.projection.item?.kind === 'lyrics' && s.projection.item.number === 9 && s.projection.item.source?.step === 1));
+  await pulsar('[data-vista="todos"]');
+
+  paso = 'Medios';
+  await pulsar('[data-modulo="medios"]');
+  check('Medios: sin nada, lo dice', await hasta("document.querySelector('#r-panel .lempty')"));
+  await elegirArchivos('#m-subir', [ARCH.png]);
+  await hasta("document.querySelector('.modal .btn.primary:not(:disabled)')", 10000);
+  await pulsar('.modal .btn.primary');
+  check('… «Subir» una imagen la deja en Medios', await hastaQue((s) => s.media.images.length === 1, 15000));
+  const imagen = (await estado()).media.images[0];
+  check('… con su tarjeta y su vista', await hasta(`document.querySelector('.mcard[data-id="${imagen.id}"] .proj')`));
+  await pulsar(`.mcard[data-id="${imagen.id}"]`);
+  await pulsar('#r-panel [data-act="proyectar"]');
+  check('… «Proyectar» la pone al aire (image)', await hastaQue(enAireTipo('image')));
+  check('… y la zona tiene sus mandos de imagen', await hasta("document.querySelector('#r-zona .zctl') && document.querySelector('#r-zona .zctl').childElementCount > 0"));
+  await pulsar(`[data-act="mas"][data-id="${imagen.id}"]`);
+  await menuItem('Cambiar el nombre');
+  await hasta("document.querySelector('.modal input')");
+  await escribir('.modal input', 'Logo de Nueva Vida');
+  await pulsar('.modal .btn.primary');
+  check('… «Cambiar el nombre» (media.rename)', await hastaQue((s) => s.media.images[0].name === 'Logo de Nueva Vida'));
+  await pulsar('[data-act="nuevacat"]');
+  await hasta("document.querySelector('.modal input')");
+  await escribir('.modal input', 'Anuncios');
+  await pulsar('.modal .btn.primary');
+  check('… una categoría nueva (media.categoryAdd)', await hastaQue((s) => s.media.categories.length === 1));
+  await pulsar(`[data-act="mas"][data-id="${imagen.id}"]`);
+  await menuItem('Anuncios');
+  check('… y mover a ella (media.categoryMove)', await hastaQue((s) => s.media.categories[0].items.includes(imagen.id)));
+  if (conFfmpeg) {
+    await elegirArchivos('#m-subir', [ARCH.mp4]);
+    await hasta("document.querySelector('.modal .btn.primary:not(:disabled)')", 10000);
+    await pulsar('.modal .btn.primary');
+    check('… «Subir» un video lo deja en Medios', await hastaQue((s) => s.media.videos.length === 1 && s.media.videos[0].status === 'ready', 20000), JSON.stringify((await estado()).media.videos));
+    const video = (await estado()).media.videos[0];
+    await pulsar('[data-filtro="videos"]');
+    await hasta(`document.querySelector('.mcard[data-id="${video.id}"]')`);
+    await pulsar(`.mcard[data-id="${video.id}"]`);
+    await pulsar('#r-panel [data-act="proyectar"]');
+    check('… un video al aire (video), con su reproducción en la zona', await hastaQue(enAireTipo('video')) && await hasta("document.querySelector('#r-zona .zctl button')"));
+    await pulsar(`[data-act="mas"][data-id="${video.id}"]`);
+    await menuItem('Quitar');
+    await hasta("document.querySelector('.modal .btn.danger')");
+    await pulsar('.modal .btn.danger');
+    check('… «Quitar» lo saca de Medios (media.remove)', await hastaQue((s) => s.media.videos.length === 0));
+  } else console.log('… (sin ffmpeg en este equipo: se salta el video)');
+  await pulsar('[data-filtro="presentaciones"]');
+  await elegirArchivos('#m-subir', [ARCH.pdf]);
+  await hasta("document.querySelector('.modal .btn.primary:not(:disabled)')", 15000);
+  await pulsar('.modal .btn.primary');
+  check('… «Subir» un PDF lo deja como presentación de 3 diapositivas', await hastaQue((s) => s.slides.decks.length === 1 && s.slides.decks[0].pages === 3, 30000));
+  const deck = (await estado()).slides.decks[0];
+  await hasta(`document.querySelector('.mcard[data-id="${deck.id}"]')`);
+  await pulsar(`.mcard[data-id="${deck.id}"]`);
+  check('… elegirla muestra sus diapositivas', await hasta("document.querySelectorAll('#r-panel .lthumb').length === 3"));
+  await pulsar('#r-panel .lthumb[data-i="1"]');
+  check('… y tocar una la proyecta desde ahí (slides)', await hastaQue((s) => s.projection.item?.kind === 'slides' && s.projection.item.source?.step === 1));
+  await pulsar('[data-act="step"][data-d="1"]');
+  check('… y › pasa a la siguiente diapositiva', await hastaQue((s) => s.projection.item?.kind === 'slides' && s.projection.item.source?.step === 2));
+
+  paso = 'Textos';
+  await pulsar('[data-modulo="textos"]');
+  await pulsar('[data-act="nuevo"]');
+  await hasta("document.getElementById('t-texto')");
+  await escribir('#t-texto', 'Bienvenidos a casa\n\nHoy celebramos juntos');
+  await pulsar('[data-act="guardar"]');
+  check('Textos: escribir y «Guardar» (texts.save)', await hastaQue((s) => s.texts.list.length === 1));
+  check('… con sus dos partes a la vista', await hasta("document.querySelectorAll('#r-panel .txtprev p').length === 2"));
+  await pulsar('#r-panel [data-act="proyectar"]');
+  check('… «Proyectar» lo pone al aire (text)', await hastaQue(enAireTipo('text')));
+  await pulsar('[data-act="nuevo"]');
+  await pulsar('[data-estilo="fixed"]');
+  await escribir('#t-texto', 'Culto en vivo');
+  await pulsar('[data-act="capa"]');
+  await menuItem('Capa 2');
+  check('… un texto fijo va en una capa (layers.set, fixed)', await hastaQue((s) => s.layers.slots[1]?.kind === 'fixed'));
+  const textoFijo = (await estado()).texts.list.find((t) => t.style === 'fixed');
+  await pulsar(`[data-act="mas"][data-id="${textoFijo.id}"]`);
+  await menuItem('Eliminar');
+  await hasta("document.querySelector('.modal .btn.danger')");
+  await pulsar('.modal .btn.danger');
+  check('… y «Eliminar» lo quita (texts.remove)', await hastaQue((s) => s.texts.list.length === 1));
+
+  paso = 'Sitios';
+  await pulsar('[data-modulo="web"]');
+  await pulsar('[data-act="agregar"]');
+  await hasta("document.getElementById('w-url')");
+  await escribir('#w-url', `${SITIO}/ok`);
+  await escribir('#w-nombre', 'Anuncios en línea');
+  await pulsar('.modal .btn.primary');
+  check('Sitios: «Agregar» una página (web.add)', await hastaQue((s) => s.web.pages.length === 1));
+  await pulsar('[data-act="agregar"]');
+  await hasta("document.getElementById('w-url')");
+  await escribir('#w-url', `${SITIO}/bloqueada`);
+  await pulsar('.modal .btn.primary');
+  check('… una que no se deja mostrar dentro dice que va en su propia ventana', await hastaQue((s) => s.web.pages.length === 2) && await hasta("[...document.querySelectorAll('#r-panel .prow')].some((r) => r.textContent.includes('en su propia ventana'))"));
+  const pagina = (await estado()).web.pages.find((x) => x.name === 'Anuncios en línea');
+  await pulsar(`.prow[data-id="${pagina.id}"]`);
+  check('… elegirla la muestra en 16:9', await hasta("document.querySelector('#r-panel .side-sticky .proj')"));
+  await pulsar('#r-panel [data-act="proyectar"]');
+  check('… «Proyectar» la pone al aire (web)', await hastaQue(enAireTipo('web')));
+
+  paso = 'Atajos';
+  await pulsar('[data-modulo="atajos"]');
+  check('Atajos: ofrece el logo, los anuncios, la oración, la cuenta regresiva y la bienvenida', await hasta("['Logo de la iglesia', 'Anuncios', 'Oración', 'Cuenta regresiva', 'Bienvenida'].every((t) => document.getElementById('r-panel').textContent.includes(t))"));
+  await pulsar('[data-atajo="Bienvenida"]');
+  check('… guardar lo que está al aire como «Bienvenida»', await hasta("document.querySelector('.ata[data-id]')"));
+  await m.accion(cookie, 'projection.show', verso(43, 3, 16));
+  await pulsar('.ata[data-id]');
+  check('… y tocarlo lo vuelve a poner al aire', await hastaQue(enAireTipo('web')));
+  await ir('/ventana#pestana=control&modulo=atajos');
+  await hasta("document.documentElement.dataset.listo === '1'");
+  check('… sigue ahí al volver a abrir la ventana', await hasta("document.querySelector('.ata[data-id]')?.textContent.includes('Bienvenida')"));
+  await pulsar('[data-act="agregar-aire"]');
+  check('… «+ Agregar lo que está al aire»', await hasta("document.querySelectorAll('.ata[data-id]').length === 2"));
+  await pulsar('.ata-w [data-act="quitar"]');
+  check('… y quitar un atajo', await hasta("document.querySelectorAll('.ata[data-id]').length === 1"));
+
+  paso = 'Navegador';
+  await run("window.__ordenes = []; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/api/action')) { try { window.__ordenes.push(JSON.parse(o.body).type); } catch {} } return f(u, o); }; return true;");
+  await tecla('3', { ctrl: true });
+  check('Navegador: sin la app, lo dice con calma', await hasta("document.getElementById('r-panel').textContent.includes('El navegador solo funciona en la app de Manna')"));
+  check('… «Cerrar todas las sesiones» siempre a la vista', await hasta("document.querySelector('[data-act=\"sesiones\"]')?.offsetParent"));
+  check('… y el área de la página en 16:9', await run("const r = document.querySelector('.br-frame')?.getBoundingClientRect(); return r && r.width > 200 && Math.abs(r.width / r.height - 16 / 9) < 0.02"));
+  await pulsar('[data-act="sesiones"]');
+  check('… pide confirmarlo en su propia ventana, que dice lo que se pierde', await hasta("document.getElementById('sesiones')?.open && document.getElementById('sesiones').textContent.includes('No se puede deshacer')"));
+  await pulsar('#sesiones [data-act="no"]');
+  check('… y «Cancelar» la cierra', !(await run("return document.getElementById('sesiones').open")));
+  await pulsar('[data-act="historial"]');
+  check('… el Historial abre (GET /api/navegador/historial)', await hasta("document.getElementById('br-historial')?.textContent.includes('historial')"));
+  await pulsar('[data-act="descargas"]');
+  check('… y las Descargas', await hasta("document.getElementById('br-descargas')?.textContent.includes('descarga')"));
+  check('… sin la app no manda órdenes que fallarían', !(await run("return window.__ordenes.some((t) => /^navegador\\.(hueco|mostrar|abrir|ir)/.test(t))")), await run('return window.__ordenes'));
+  await tecla('1', { ctrl: true });
+
+  paso = 'Ajustes';
+  await pulsar('[data-act="settings"]');
+  await hasta("document.getElementById('ajustes').matches(':popover-open')");
+  const secciones = await run("return [...document.querySelectorAll('#ajustes .set h2')].map((x) => x.textContent)");
+  check('Ajustes: todas las secciones de /control y las de la ventana', ['Esta ventana', 'Apariencia', 'Proyector', 'Este equipo', 'Dispositivos', 'Usuarios', 'Internet', 'Programas', 'Apagar', 'Acerca de'].every((t) => (secciones || []).some((x) => x.startsWith(t))), secciones);
+  check('… Este equipo, con sus tres filas', await run("return document.querySelectorAll('#ajustes .equipo-fila').length === 3"));
+  check('… los programas del equipo', await hasta("document.querySelectorAll('#ajustes .tool').length > 0"));
+  await pulsar('#ajustes [data-opcion="oscuro"]');
+  check('… el tema oscuro, desde Ajustes', await hasta("document.documentElement.dataset.theme === 'dark'"));
+  await pulsar('#ajustes [data-opcion="claro"]');
+  check('… sin «Abrir la interfaz nueva», que es la de /control', !(await run("return Boolean(document.querySelector('#ajustes a[href=\"/ventana\"]'))")));
+  await tecla('Escape');
+
+  paso = '/control: volver a la interfaz nueva';
+  await ir('/control#ajustes');
+  check('/control (en la ventana principal) ofrece «Abrir la interfaz nueva» en Ajustes', await hasta("document.querySelector('a[href=\"/ventana\"]')?.textContent.includes('Abrir la interfaz nueva')"));
+  await ir('/ventana');
+  await hasta("document.documentElement.dataset.listo === '1'");
+  await sleep(300);
+  check('las pruebas del encargo 2, sin errores de JavaScript', !errores().length, errores());
+  limpiar();
+
   // ---- Capturas ----
   if (CAPTURAS) {
     paso = 'capturas';
@@ -253,6 +480,8 @@ try {
 } catch (err) {
   check(`sin fallos inesperados (${paso})`, false, err.stack || err);
 } finally {
+  sitio.close();
+  fs.rmSync(TMP, { recursive: true, force: true });
   chrome.close();
   await m.parar();
 }
