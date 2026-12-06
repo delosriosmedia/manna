@@ -4,6 +4,8 @@ Lo más reciente arriba. Cada versión publicada lleva su fecha.
 
 ## Sin publicar
 
+- **Manna rust estrena su ventana principal** (para probarla; rama `ui-ventana`): el diseño nuevo, con el riel de pestañas (Control, Explorador y Navegador) y módulos, lo que está al aire tal como sale en el proyector y, debajo, sus mandos: pasar dentro de lo que está al aire, «Volver» durante 10 s, Negro, Solo fondo, el volumen y las capas. El orden del culto es una línea de tiempo que solo se maneja en su módulo. Funcionan el Orden, la Biblia y «Buscar en todo», en claro y en oscuro; lo demás llega en la próxima entrega y, mientras tanto, la interfaz de siempre sigue en Ajustes → «Interfaz anterior».
+
 ## 1.73.2 — 2026-11-28
 
 - **Manna trabaja menos en cada «Siguiente» y gasta menos wifi**: en un culto simulado de 10 minutos, el control rehace la pantalla un 88 % menos y el celular un 78 % menos, y cada pantalla recibe un 37 % menos de datos. Con un video sonando, la barra y el reloj ya no se redibujan en cada cuadro. Medios, el Himnario, el Orden y Ajustes ya no se rehacen enteros con cada paso, y menos si están cerrados. Arrastrar un deslizador de estilo manda unas pocas órdenes y no 40. Un celular baja la interfaz comprimida la primera vez que abre Manna, y su copia ligera de un video ya no se vuelve a bajar en cada paso.

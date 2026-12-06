@@ -138,6 +138,7 @@ try {
   check('Ajustes cambia el tema (oscuro)', await hasta("document.documentElement.dataset.theme === 'dark'"));
   await pulsar('#ajustes [data-opcion="claro"]');
   check('… y claro, y se recuerda en la dirección', await hasta("document.documentElement.dataset.theme === 'light' && location.hash.includes('tema=claro')"));
+  check('Ajustes lleva a la interfaz anterior (/control)', await run("return Boolean(document.querySelector('#ajustes a[href=\"/control\"]'))"));
   await tecla('Escape');
 
   // ---- T2: la zona de mandos, con las órdenes reales ----

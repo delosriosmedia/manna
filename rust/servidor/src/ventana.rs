@@ -19,10 +19,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Un servidor abierto: dónde está y la dirección con la que la ventana principal entra a `/control`.
+/// Un servidor abierto: dónde está y la dirección con la que la ventana principal entra a `/ventana`.
 pub struct Arranque {
     pub puerto: u16,
-    /// Una sola vez: deja la cookie `manna-arranque` y lleva a `/control`.
+    /// Una sola vez: deja la cookie `manna-arranque` y lleva a `/ventana`.
     pub entrada: String,
     app: App,
 }
@@ -103,7 +103,8 @@ async fn preparar() -> io::Result<(App, manna_borde::Servidor, crate::red::RedAc
 }
 
 /// `GET /arranque/<token>`: vale una vez y solo desde este equipo. La clave va en una cookie `HttpOnly`: la interfaz
-/// no la ve y viaja sola en cada petición, también en las de lectura (una miniatura).
+/// no la ve y viaja sola en cada petición, también en las de lectura (una miniatura). Lleva a `/ventana`, la ventana
+/// principal nueva (odd/tasks/ui-ventana.md); la de antes sigue en `/control` («Interfaz anterior», en sus Ajustes).
 fn ruta_de_entrada(app: &App, entrada: &str) -> Router {
     let libre = Arc::new(Mutex::new(Some(entrada.to_string())));
     Router::new()
@@ -116,7 +117,7 @@ fn ruta_de_entrada(app: &App, entrada: &str) -> Router {
                 return HttpError::new(403, "Esta dirección ya no sirve.").into_response();
             }
             let cookie = format!("manna-arranque={}; Path=/; HttpOnly; SameSite=Strict", app.clave_arranque);
-            Response::builder().status(StatusCode::SEE_OTHER).header(header::LOCATION, "/control").header(header::SET_COOKIE, cookie)
+            Response::builder().status(StatusCode::SEE_OTHER).header(header::LOCATION, "/ventana").header(header::SET_COOKIE, cookie)
                 .header(header::CACHE_CONTROL, "no-store").body(axum::body::Body::empty()).unwrap_or_default()
         }))
         .with_state(app.clone())

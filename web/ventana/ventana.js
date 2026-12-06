@@ -63,7 +63,10 @@ function pintarAjustes() {
   repintar(ajustes,
     h('div', { class: 'hd' }, h('h2', { id: 'aj-t' }, 'Ajustes'), h('button', { type: 'button', class: 'rb sm ghost', 'aria-label': 'Cerrar Ajustes', onclick: () => ajustes.hidePopover() }, ic('x'))),
     seg('Tema', S.tema, [['sistema', 'Del sistema'], ['claro', 'Claro'], ['oscuro', 'Oscuro']], (k) => { S.tema = k; prefs.set('ventana.tema', k); aplicarTema(); escribirHash(); pintarAjustes(); }),
-    h('div', { class: 'row' }, h('span', {}, 'Proyector'), proyectorB));
+    h('div', { class: 'row' }, h('span', {}, 'Proyector'), proyectorB),
+    h('div', { class: 'row' }, h('span', {}, 'Interfaz anterior'),
+      h('a', { class: 'btn btn-line', href: '/control', dataset: { act: 'anterior' } }, ic('arrow-square-out'), 'Abrir la interfaz anterior'),
+      h('p', {}, 'Si algo falla aquí, la interfaz de siempre sigue en /control, con todo lo de esta entrega y lo que aún no llega.')));
 }
 ajustes.addEventListener('toggle', (e) => { rail.querySelector('[data-act="settings"]')?.setAttribute('aria-expanded', String(e.newState === 'open')); });
 function abrirAjustes() {

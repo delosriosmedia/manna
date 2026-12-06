@@ -189,7 +189,8 @@ export function createAire({ isLocal }) {
     } else {
       const pasos = o ? pasosDe(o, pintarZona) : null;
       const conPasos = n > 1 && o;
-      const paso = (item.source?.orderId || n > 1 || (p.next && !p.next.end)) && pasoAPaso(p, { n, k, entero, o });
+      // Un elemento del orden de un solo paso no lleva ‹ ›: lo que sigue lo dice el hueco de arriba del bloque.
+      const paso = (n > 1 || (!o && p.next && !p.next.end)) && pasoAPaso(p, { n, k, entero, o });
       repintar(zpasos, paso, conPasos && filas(item, o, pasos, k, entero, m === 'aire'));
       // Al pasar, la fila o la miniatura al aire vuelve a la vista si se había salido (C-10); el paso de arriba no se mueve.
       const clave = `${item.uid}|${k}`;
