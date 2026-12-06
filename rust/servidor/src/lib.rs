@@ -61,13 +61,14 @@ use tokio::sync::watch;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Para añadir un módulo: su archivo en `src/modulos/` y su función aquí. Las capas van al final: leen los tipos de todos.
-const MODULOS: [fn(&App) -> Router<App>; 9] = [
+const MODULOS: [fn(&App) -> Router<App>; 10] = [
     modulos::sistema::registrar,
     modulos::usuarios::registrar,
     modulos::biblia::registrar,
     modulos::himnario::registrar,
     modulos::proyeccion::registrar,
     modulos::orden::registrar,
+    modulos::medios::registrar,
     modulos::textos::registrar,
     modulos::tiempo::registrar,
     modulos::capas::registrar,

@@ -429,6 +429,42 @@ impl Orden {
             self.publicar(app);
         }
     }
+
+    /// Quita de todos los órdenes los elementos cuyo tipo ya no los describe (`services.order.prune`). Las secciones quedan.
+    pub fn podar(&self, app: &App) {
+        let hubo = self.guardado.con(|d| {
+            let mut hubo = false;
+            if let Some(lista) = d["saved"].as_array_mut() {
+                for o in lista.iter_mut() {
+                    if let Some(elementos) = o["items"].as_array_mut() {
+                        let antes = elementos.len();
+                        elementos.retain(|i| queda(i, i["kind"].as_str().and_then(|k| app.tipo_de(k)).map(|t| t.describir(&i["data"]).is_some())));
+                        if elementos.len() != antes {
+                            hubo = true;
+                        }
+                    }
+                }
+            }
+            hubo
+        });
+        if hubo {
+            self.guardar();
+            self.publicar(app);
+        }
+    }
+}
+
+/// Si un elemento sigue en el orden al podar. `describe`: `None` si Manna rust aún no tiene su tipo, y entonces se
+/// queda (sus elementos no se pierden); `Some(false)` si su tipo ya no lo encuentra.
+fn queda(item: &Value, describe: Option<bool>) -> bool {
+    item["kind"] == "section" || describe != Some(false)
+}
+
+/// Quita de los órdenes los elementos cuyo contenido ya no existe (`services.order.prune`).
+pub fn podar(app: &App) {
+    if let Some(o) = app.servicio::<Orden>() {
+        o.podar(app);
+    }
 }
 
 /// Deja `orden.json` como lo espera Manna web 1.73.2 (versión 2) y decide qué orden queda en uso. Dice si cambió algo
@@ -795,6 +831,14 @@ async fn pasos(State(app): State<App>, ctx: Ctx, Path(id): Path<String>) -> Resu
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn podar_no_pierde_los_tipos_que_faltan() {
+        assert!(queda(&valor!({ "kind": "section" }), Some(false)));
+        assert!(queda(&valor!({ "kind": "video" }), None));
+        assert!(queda(&valor!({ "kind": "image" }), Some(true)));
+        assert!(!queda(&valor!({ "kind": "image" }), Some(false)));
+    }
 
     #[test]
     fn logica_del_orden() {

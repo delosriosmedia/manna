@@ -753,6 +753,23 @@ pub fn refrescar(app: &App) {
     }
 }
 
+/// Si lo que está al aire ya no existe (se borró de su biblioteca), deja la pantalla en «Solo fondo» (`services.projection.prune`).
+pub fn podar(app: &App) {
+    let Some(p) = app.servicio::<Proyeccion>() else { return };
+    let mut i = bloquear(&p.interior);
+    let item = app.estado.leer("projection")["item"].clone();
+    if item.is_null() {
+        return;
+    }
+    let fuente = &item["source"];
+    let vivo = tipo_de(app, &item)
+        .and_then(|d| d.resolver(&fuente["data"], entero_js(&fuente["step"])))
+        .is_some();
+    if !vivo {
+        p.limpiar(app, &mut i);
+    }
+}
+
 /// Vuelve a decir qué pondrá «Siguiente»: lo llama el orden del culto cuando cambia.
 pub fn publicar_siguiente(app: &App) {
     let Some(p) = app.servicio::<Proyeccion>() else { return };

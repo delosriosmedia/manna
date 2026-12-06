@@ -41,7 +41,7 @@ pub fn registrar(app: &App) -> Router<App> {
         app.terminar(Fin::Reiniciar);
         Ok(Value::Null)
     });
-    app.accion("system.clean", Some("system.admin"), |_, _, datos| async move {
+    app.accion("system.clean", Some("system.admin"), |app, _, datos| async move {
         let grupo = texto_js(&datos["group"]);
         if !GRUPOS_LIMPIABLES.contains(&grupo.as_str()) {
             return Err(HttpError::new(
@@ -49,8 +49,46 @@ pub fn registrar(app: &App) -> Router<App> {
                 "Elige qué borrar: YouTube, videos y audios, imágenes, presentaciones o páginas web.",
             ));
         }
-        // shortcut: no borra nada hasta que Medios, presentaciones y páginas lleguen a Manna rust (E5, partes 4 a 7).
-        Ok(valor!({ "removed": 0, "failed": 0, "freed": 0 }))
+        let dir = app.datos.clone();
+        let antes = tokio::task::spawn_blocking(move || uso_disco(&dir).total)
+            .await
+            .map_err(HttpError::interno)?;
+        let mut total = 0usize;
+        let mut fallos = 0usize;
+        if grupo == "images" {
+            let ids: Vec<String> = app
+                .estado
+                .leer("media")["images"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|m| m["source"] != "folder")
+                .filter_map(|m| m["id"].as_str().map(String::from))
+                .collect();
+            total = ids.len();
+            if let Some(medios) = app.servicio::<crate::modulos::medios::Medios>() {
+                for id in &ids {
+                    if let Err(err) = medios.quitar(&app, id) {
+                        fallos += 1;
+                        eprintln!("Limpiar: no se pudo borrar {id} (media.remove): {}", err.1);
+                    }
+                }
+            } else {
+                fallos = total;
+            }
+        }
+        // shortcut: los demás grupos no borran hasta sus partes (E5 partes 5 a 7 y E6).
+        crate::modulos::orden::podar(&app);
+        crate::modulos::proyeccion::podar(&app);
+        let dir = app.datos.clone();
+        let despues = tokio::task::spawn_blocking(move || uso_disco(&dir).total)
+            .await
+            .map_err(HttpError::interno)?;
+        Ok(valor!({
+            "removed": total.saturating_sub(fallos),
+            "failed": fallos,
+            "freed": antes.saturating_sub(despues),
+        }))
     });
     app.accion("system.contentSet", Some("system.admin"), |app, ctx, datos| async move {
         if !ctx.local {

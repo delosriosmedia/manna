@@ -4,6 +4,7 @@ pub mod biblia;
 pub mod capas;
 pub mod himnario;
 pub mod imagenes;
+pub mod medios;
 pub mod orden;
 pub mod proyeccion;
 pub mod sistema;
