@@ -101,6 +101,11 @@ fn leer_u32_le(datos: &[u8], i: usize) -> Option<u32> {
 
 /// Lee solo las entradas pedidas de un `.zip`, saltando las que exceden los topes de descompresión.
 pub fn leer_zip(ruta: &Path, filtro: impl Fn(&str) -> bool) -> Result<HashMap<String, Vec<u8>>, String> {
+    Ok(leer_zip_en_orden(ruta, filtro)?.into_iter().collect())
+}
+
+/// Lo mismo, en el orden del `.zip` (un nombre repetido queda en su primer sitio, con lo último), como el `Map` de Manna web.
+pub fn leer_zip_en_orden(ruta: &Path, filtro: impl Fn(&str) -> bool) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut archivo = File::open(ruta).map_err(|_| "No se pudo abrir el archivo.".to_string())?;
     let tamano = archivo
         .metadata()
@@ -122,7 +127,15 @@ pub fn leer_zip(ruta: &Path, filtro: impl Fn(&str) -> bool) -> Result<HashMap<St
     }
     let dir = leer_tramo(&mut archivo, tamano, dir_inicio, dir_tamano)?;
 
-    let mut partes = HashMap::new();
+    let mut partes: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut sitio: HashMap<String, usize> = HashMap::new();
+    let mut guardar = |nombre: String, datos: Vec<u8>| match sitio.get(&nombre) {
+        Some(&i) => partes[i].1 = datos,
+        None => {
+            sitio.insert(nombre.clone(), partes.len());
+            partes.push((nombre, datos));
+        }
+    };
     let mut restante = TOPE_ZIP;
     let mut at = 0usize;
     while at + 46 <= dir.len() && leer_u32_le(&dir, at) == Some(0x0201_4b50) {
@@ -162,7 +175,7 @@ pub fn leer_zip(ruta: &Path, filtro: impl Fn(&str) -> bool) -> Result<HashMap<St
             }
             let datos = leer_tramo(&mut archivo, tamano, datos_inicio, largo_comp)?;
             restante -= datos.len();
-            partes.insert(nombre, datos);
+            guardar(nombre, datos);
             continue;
         }
         if restante == 0 || largo_comp > TOPE_ZIP {
@@ -172,7 +185,7 @@ pub fn leer_zip(ruta: &Path, filtro: impl Fn(&str) -> bool) -> Result<HashMap<St
         let limite = TOPE_PARTE.min(restante);
         if let Some(salida) = inflar(&datos, limite)? {
             restante -= salida.len();
-            partes.insert(nombre, salida);
+            guardar(nombre, salida);
         }
     }
     Ok(partes)
@@ -186,6 +199,146 @@ fn inflar(datos: &[u8], limite: usize) -> Result<Option<Vec<u8>>, String> {
         Err(e) if e.status == TINFLStatus::HasMoreOutput => Ok(None),
         Err(_) => Err("El archivo está dañado.".into()),
     }
+}
+
+// ---- Escribir un .pptx (`NS`, `HEAD`, `THEME`, `MASTER`, `LAYOUT`, `rels`, `CONTENT_TYPES` y `writeZip` de Manna web) ----
+// Lo mínimo que PowerPoint y DeckCraft aceptan: un patrón, un diseño y un tema. El texto de cada parte es el mismo, byte a byte.
+pub const NS: &str = r##"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main""##;
+pub const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+pub const TREE: &str = r##"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"##;
+const TEMA: &str = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Manna"><a:themeElements><a:clrScheme name="Manna"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F3864"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2><a:accent1><a:srgbClr val="4472C4"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2><a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4><a:accent5><a:srgbClr val="5B9BD5"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6><a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme><a:fontScheme name="Manna"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Manna"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"##;
+const PATRON: &str = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="4000"/></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr><a:defRPr sz="2800"/></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="2800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>"##;
+const DISENO: &str = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="blank" preserve="1"><p:cSld name="En blanco"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"##;
+const TIPOS_ANTES: &str = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>"##;
+const TIPOS_DESPUES: &str = r##"<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>"##;
+
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+pub fn tema() -> &'static str {
+    TEMA
+}
+
+pub fn patron() -> &'static str {
+    PATRON
+}
+
+pub fn diseno() -> &'static str {
+    DISENO
+}
+
+/// Una relación: identificador, tipo (corto o con su dirección entera) y destino.
+pub type Relacion = (String, String, String);
+
+pub fn rels(lista: &[Relacion]) -> String {
+    let mut s = format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+    for (id, tipo, destino) in lista {
+        let tipo = if tipo.starts_with("http") { tipo.clone() } else { format!("{REL}/{tipo}") };
+        s.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{tipo}\" Target=\"{destino}\"/>"));
+    }
+    s.push_str("</Relationships>");
+    s
+}
+
+pub fn tipos_de_contenido(diapositivas: usize, extra: &str) -> String {
+    let mut s = String::from(TIPOS_ANTES);
+    s.push_str(extra);
+    s.push_str(TIPOS_DESPUES.strip_suffix("</Types>").unwrap_or(TIPOS_DESPUES));
+    for i in 1..=diapositivas {
+        s.push_str(&format!("<Override PartName=\"/ppt/slides/slide{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>"));
+    }
+    s.push_str("</Types>");
+    s
+}
+
+fn tabla_crc() -> [u32; 256] {
+    let mut t = [0u32; 256];
+    for (n, e) in t.iter_mut().enumerate() {
+        let mut c = n as u32;
+        for _ in 0..8 {
+            c = if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+        *e = c;
+    }
+    t
+}
+
+fn crc32(datos: &[u8]) -> u32 {
+    let tabla = tabla_crc();
+    let mut c = 0xffff_ffffu32;
+    for b in datos {
+        c = tabla[((c ^ u32::from(*b)) & 0xff) as usize] ^ (c >> 8);
+    }
+    c ^ 0xffff_ffff
+}
+
+// Lo que ya viene comprimido (imágenes) va tal cual: comprimirlo otra vez gasta tiempo y no gana nada.
+fn va_guardado(nombre: &str) -> bool {
+    let n = nombre.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif"].iter().any(|e| n.ends_with(e))
+}
+
+/// Un `.zip` con la suma de comprobación de cada archivo (PowerPoint y DeckCraft la comprueban).
+pub fn escribir_zip(archivos: &[(String, &[u8])]) -> Result<Vec<u8>, String> {
+    const GRANDE: &str = "El .pptx es demasiado grande.";
+    let mut cuerpo: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    for (nombre, crudo) in archivos {
+        let guardado = va_guardado(nombre);
+        let comprimido;
+        let datos: &[u8] = if guardado {
+            crudo
+        } else {
+            comprimido = miniz_oxide::deflate::compress_to_vec(crudo, 6);
+            &comprimido
+        };
+        let metodo: u16 = if guardado { 0 } else { 8 };
+        let crc = crc32(crudo);
+        let nombre = nombre.as_bytes();
+        let (largo_nombre, comp, original, sitio) = (
+            u16::try_from(nombre.len()).map_err(|_| GRANDE)?,
+            u32::try_from(datos.len()).map_err(|_| GRANDE)?,
+            u32::try_from(crudo.len()).map_err(|_| GRANDE)?,
+            u32::try_from(cuerpo.len()).map_err(|_| GRANDE)?,
+        );
+        let mut local = [0u8; 30];
+        local[0..4].copy_from_slice(&0x0403_4b50u32.to_le_bytes());
+        local[4..6].copy_from_slice(&20u16.to_le_bytes());
+        local[8..10].copy_from_slice(&metodo.to_le_bytes());
+        local[14..18].copy_from_slice(&crc.to_le_bytes());
+        local[18..22].copy_from_slice(&comp.to_le_bytes());
+        local[22..26].copy_from_slice(&original.to_le_bytes());
+        local[26..28].copy_from_slice(&largo_nombre.to_le_bytes());
+        let mut entrada = [0u8; 46];
+        entrada[0..4].copy_from_slice(&0x0201_4b50u32.to_le_bytes());
+        entrada[4..6].copy_from_slice(&20u16.to_le_bytes());
+        entrada[6..8].copy_from_slice(&20u16.to_le_bytes());
+        entrada[10..12].copy_from_slice(&metodo.to_le_bytes());
+        entrada[16..20].copy_from_slice(&crc.to_le_bytes());
+        entrada[20..24].copy_from_slice(&comp.to_le_bytes());
+        entrada[24..28].copy_from_slice(&original.to_le_bytes());
+        entrada[28..30].copy_from_slice(&largo_nombre.to_le_bytes());
+        entrada[42..46].copy_from_slice(&sitio.to_le_bytes());
+        cuerpo.extend_from_slice(&local);
+        cuerpo.extend_from_slice(nombre);
+        cuerpo.extend_from_slice(datos);
+        central.extend_from_slice(&entrada);
+        central.extend_from_slice(nombre);
+    }
+    let cuenta = u16::try_from(archivos.len()).map_err(|_| GRANDE)?;
+    let (tam_central, inicio) = (u32::try_from(central.len()).map_err(|_| GRANDE)?, u32::try_from(cuerpo.len()).map_err(|_| GRANDE)?);
+    let mut fin = [0u8; 22];
+    fin[0..4].copy_from_slice(&0x0605_4b50u32.to_le_bytes());
+    fin[8..10].copy_from_slice(&cuenta.to_le_bytes());
+    fin[10..12].copy_from_slice(&cuenta.to_le_bytes());
+    fin[12..16].copy_from_slice(&tam_central.to_le_bytes());
+    fin[16..20].copy_from_slice(&inicio.to_le_bytes());
+    cuerpo.extend_from_slice(&central);
+    cuerpo.extend_from_slice(&fin);
+    Ok(cuerpo)
 }
 
 #[cfg(test)]
@@ -308,5 +461,40 @@ mod pruebas {
         assert!(!tiene_movimiento(&roto));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn escribe_un_pptx_que_se_lee_igual_con_su_orden_y_sus_sumas() {
+        let png = [0x89, b'P', b'N', b'G', 1, 2, 3];
+        let xml = "<p:sld>ñ</p:sld>".repeat(50);
+        let tipos = tipos_de_contenido(2, "<Default Extension=\"png\" ContentType=\"image/png\"/>");
+        let archivos: Vec<(String, &[u8])> = vec![
+            ("[Content_Types].xml".into(), tipos.as_bytes()),
+            ("ppt/slides/slide1.xml".into(), xml.as_bytes()),
+            ("ppt/media/1.png".into(), &png),
+            ("ppt/slides/slide2.xml".into(), b""),
+        ];
+        let dir = std::env::temp_dir().join(format!("manna-pptx-escribir-{}", crate::azar_hex(6)));
+        fs::create_dir_all(&dir).unwrap();
+        let ruta = dir.join("a.pptx");
+        fs::write(&ruta, escribir_zip(&archivos).unwrap()).unwrap();
+        let leidas = leer_zip_en_orden(&ruta, |_| true).unwrap();
+        assert_eq!(leidas.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["[Content_Types].xml", "ppt/slides/slide1.xml", "ppt/media/1.png", "ppt/slides/slide2.xml"]);
+        assert_eq!(leidas[1].1, xml.as_bytes());
+        assert_eq!(leidas[2].1, png, "la imagen va guardada, tal cual");
+        assert!(leidas[3].1.is_empty());
+        assert!(es_presentacion(&fs::read(&ruta).unwrap()[..8]));
+        // La suma de comprobación de la tabla de zip: el CRC-32 de «123456789».
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn las_plantillas_traen_las_partes_de_un_pptx_minimo() {
+        assert!(tipos_de_contenido(0, "").ends_with("</Types>"));
+        assert_eq!(tipos_de_contenido(2, "").matches("slides/slide").count(), 2);
+        let r = rels(&[("rId1".into(), "slide".into(), "slides/slide1.xml".into()), ("rId2".into(), "http://x/y".into(), "z".into())]);
+        assert!(r.contains("Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\""));
+        assert!(r.contains("Type=\"http://x/y\""));
+        assert!(patron().starts_with(HEAD) && diseno().contains("En blanco") && tema().contains("Manna"));
     }
 }
