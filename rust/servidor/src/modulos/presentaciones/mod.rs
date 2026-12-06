@@ -1426,6 +1426,12 @@ async fn reportar_deckcraft(
     if !en_deckcraft(&app, &deck) {
         return Ok(json(valor!({ "ok": false })));
     }
+    // La ventana dejó de pasarla con DeckCraft (equipo justo): se olvida lo dicho y desde ahí los pasos van por imágenes.
+    if datos["off"].as_bool() == Some(true) {
+        *bloquear(&pres.mostrado) = Mostrado::default();
+        proyeccion::publicar_siguiente(&app);
+        return Ok(json(valor!({ "ok": true })));
+    }
     let deck_id = texto_js(&deck["id"]);
     let paginas = marca_u32(&deck["pages"]);
     let pagina = pagina_deckcraft(&datos["page"], paginas);

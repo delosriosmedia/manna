@@ -421,6 +421,12 @@ test('DeckCraft con animaciones: la pasa la ventana del proyector, que da los pa
     const count = (await presses()).count;
     await step(-1);
     assert.deepEqual([(await onAir()).number, (await presses()).count], [1, count], '«Anterior» en el principio no se le pasa');
+    // Equipo justo (E6, parte 6): la ventana deja de pasarla con DeckCraft y desde ahí los pasos van por imágenes.
+    assert.equal((await report({ id: deck.id, off: true })).status, 200);
+    await step(1);
+    assert.deepEqual([(await onAir()).number, (await presses()).count], [2, count], 'tras «off», «Siguiente» avanza la imagen');
+    await s.send('order.show', { id: inOrder.id, step: 0 });
+    await report({ id: deck.id, page: 1, step: 0 });
     await report({ id: deck.id, page: 3, step: 0, ended: true });
     assert.equal((await onAir()).kind, 'testcard', 'al pasar de la última, Manna sigue con el orden del culto');
     assert.ok(!fs.existsSync(path.join(dir, 'pase.jsonl')), 'PowerPoint no se abrió');

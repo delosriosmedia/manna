@@ -1,4 +1,5 @@
 import { api, state as shared, subscribe } from '../../core/api.js';
+import { alCambiar, efectivo, medirAnimacion } from '../../core/ajustes-equipo.js';
 import { h } from '../../core/dom.js';
 import { registerKind } from '../../core/kinds.js';
 import { drawPicture, pictureControls } from '../projection/picture.js';
@@ -10,6 +11,8 @@ import { plural, thumbUrl } from './deck.js';
 // de la diapositiva (que queda debajo por si no arranca, y es lo que ven las demás pantallas y las miniaturas).
 // DeckCraft dice por dónde va (su diapositiva cuenta también las ocultas, que salta: `hidden`) y esta pantalla se lo
 // dice a Manna; las teclas de «Siguiente» y «Anterior» le llegan del espacio `deckcraft`. Acercada, se ve la imagen.
+// En un equipo que va justo («Presentaciones con animaciones», ajustes-equipo.js) no se abre; y si se encendió con ella
+// abierta, se espera a que DeckCraft llegue a otra diapositiva (nunca se corta una animación) y se pasa a la imagen.
 function drawDeckCraft(host, picture) {
   let item = null;
   let sound = false;
@@ -24,6 +27,7 @@ function drawDeckCraft(host, picture) {
 
   function close() {
     if (!frame) return;
+    if (frame.open && efectivo('animadas')) report({ id: frame.id, off: true }); // Manna ya no le manda teclas
     clearInterval(frame.timer);
     frame.el.remove();
     frame = null;
@@ -70,10 +74,13 @@ function drawDeckCraft(host, picture) {
     frame.open = true;
     frame.el.hidden = zoomed;
     if (page !== frame.page || msg.step !== frame.step) {
+      const mine = frame;
+      const other = page !== frame.page;
       frame.page = page;
       frame.step = msg.step;
       frame.recent = [...frame.recent.filter((r) => Date.now() - r.at < 3000), { page, at: Date.now() }];
-      report({ id: frame.id, page, step: msg.step });
+      await report({ id: mine.id, page, step: msg.step });
+      if (other && frame === mine && efectivo('animadas')) close();
     }
   }
   window.addEventListener('message', heard);
@@ -82,13 +89,17 @@ function drawDeckCraft(host, picture) {
     presses = d;
     if (!frame) return;
     frame.seen = d.count;
-    if (frame.open) for (let i = 0; i < Math.min(fresh, 5); i += 1) tell({ deckcraft: 'key', key: d.key });
+    if (!frame.open) return;
+    for (let i = 0; i < Math.min(fresh, 5); i += 1) tell({ deckcraft: 'key', key: d.key });
+    if (fresh > 0) medirAnimacion();
   });
+  const unlight = alCambiar(() => sync());
 
   // moved: llegó otra cosa al aire. Solo entonces se lleva DeckCraft a otra diapositiva: los mandos en vivo de la
   // diapositiva nueva llegan antes que ella, y con lo de antes todavía aquí lo devolverían adonde estaba.
   function sync(moved = false) {
-    if (!item?.deckcraft || !sound) { close(); return; }
+    // Ligero: no se abre, y una abierta de otra presentación o aún sin diapositiva se cierra; la que se está viendo espera (heard).
+    if (!item?.deckcraft || !sound || (efectivo('animadas') && !(frame?.open && frame.id === item.id))) { close(); return; }
     if (frame?.id !== item.id) open();
     frame.el.hidden = !frame.open || zoomed;
     // Elegida otra diapositiva desde Manna (no la que acaba de decir DeckCraft): allá va.
@@ -111,6 +122,7 @@ function drawDeckCraft(host, picture) {
     destroy() {
       window.removeEventListener('message', heard);
       stop();
+      unlight();
       close();
       picture.destroy();
     },
