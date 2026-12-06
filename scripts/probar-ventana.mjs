@@ -435,6 +435,8 @@ try {
   check('… y el área de la página en 16:9', await run("const r = document.querySelector('.br-frame')?.getBoundingClientRect(); return r && r.width > 200 && Math.abs(r.width / r.height - 16 / 9) < 0.02"));
   await pulsar('[data-act="sesiones"]');
   check('… pide confirmarlo en su propia ventana, que dice lo que se pierde', await hasta("document.getElementById('sesiones')?.open && document.getElementById('sesiones').textContent.includes('No se puede deshacer')"));
+  await pulsar('#sesiones [data-act="si"]');
+  check('… y si la orden aún no existe (E7 parte 4) o falla, lo dice con calma en la misma ventana', await hasta("document.querySelector('#sesiones .ses-err')?.textContent.length > 10 && document.getElementById('sesiones').open"), await run("return document.getElementById('sesiones').textContent.slice(-200)"));
   await pulsar('#sesiones [data-act="no"]');
   check('… y «Cancelar» la cierra', !(await run("return document.getElementById('sesiones').open")));
   await pulsar('[data-act="historial"]');

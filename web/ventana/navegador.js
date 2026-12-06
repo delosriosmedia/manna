@@ -40,7 +40,7 @@ export function createNavegador({ activa, abrirMedios }) {
       if (aviso) { aviso = ''; pintar(); }
       return r;
     } catch (err) {
-      aviso = /desconoc|no existe|not found|404|400/i.test(err.message) && /cerrarSesiones|cerrarEmergente/.test(tipo)
+      aviso = /no reconoce/i.test(err.message) && /cerrarSesiones|cerrarEmergente/.test(tipo)
         ? 'Esta versión de Manna todavía no sabe hacerlo: llega con la próxima parte del navegador.' : err.message;
       pintar();
       return null;
