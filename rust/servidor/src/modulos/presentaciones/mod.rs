@@ -992,6 +992,7 @@ fn finalizar_conversion(ctx: &ContextoConversion, res: deckcraft::ResultadoExpor
                 if matches!(guardada, Ok(true)) {
                     pres.publicar(app);
                     if !ctx.primera {
+                        orden::refrescar(app, "slides", id);
                         proyeccion::refrescar(app);
                     }
                     // Las que faltan se buscan solas una vez por presentación en cada arranque.
