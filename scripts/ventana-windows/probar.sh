@@ -14,7 +14,6 @@ set -euo pipefail
 ALIAS=${MANNA_SSH:-windows}
 ROOT=${0:A:h:h:h}
 OUT=$ROOT/rust/target/x86_64-pc-windows-msvc/debug
-PAQ=${TMPDIR%/}/manna-ventana-windows
 REMOTO='AppData/Local/Temp/claude/manna-ventana-prueba'
 PS() { ssh -o BatchMode=yes "$ALIAS" "powershell -NoProfile -ExecutionPolicy Bypass -File \$env:TEMP\\claude\\manna-ventana-prueba\\$1" | tr -d '\r'; }
 
@@ -25,14 +24,16 @@ case ${1:-} in
     cargo xwin build --target x86_64-pc-windows-msvc -p manna-servidor -p manna-app -j 6 2>&1 | grep -v LNK4099 | tail -3
     ls -la "$OUT"/manna.exe "$OUT"/manna-app.exe ;;
   copiar)
-    rm -rf "$PAQ" && mkdir -p "$PAQ/Contenido/Biblias" "$PAQ/scripts" "$PAQ/test"
+    # Una carpeta nueva cada vez (sin borrar nada en el Mac): la limpia el sistema con las demás temporales.
+    PAQ=$(mktemp -d "${TMPDIR%/}/manna-ventana-windows.XXXXXX")
+    mkdir -p "$PAQ/Contenido/Biblias" "$PAQ/scripts" "$PAQ/test"
     cp "$OUT/manna.exe" "$OUT/manna-app.exe" "$ROOT/package.json" "$ROOT/scripts/ventana-windows/"*.ps1 "$PAQ/"
     cp "$ROOT/Contenido/Biblias/Reina Valera 1909.xmm" "$PAQ/Contenido/Biblias/"
     rsync -a "$ROOT/web" "$PAQ/" && rsync -a "$ROOT/scripts/lib" "$ROOT/scripts/probar-ventana.mjs" "$PAQ/scripts/" && rsync -a "$ROOT/test/contrato" "$PAQ/test/"
     node -e "import('$ROOT/scripts/lib/himnario-falso.mjs').then(({ seedHymnal }) => seedHymnal('$PAQ/himnario', { count: 12, seconds: 6 }))"
-    (cd "$PAQ" && COPYFILE_DISABLE=1 tar -czf ../manna-ventana-prueba.tgz .)
+    (cd "$PAQ" && COPYFILE_DISABLE=1 tar -czf "$PAQ.tgz" .)
     ssh -o BatchMode=yes "$ALIAS" "New-Item -ItemType Directory -Force -Path \$env:TEMP\\claude\\manna-ventana-prueba | Out-Null"
-    scp -q "${PAQ%/*}/manna-ventana-prueba.tgz" "$ALIAS:$REMOTO/"
+    scp -q "$PAQ.tgz" "$ALIAS:$REMOTO/manna-ventana-prueba.tgz"
     ssh -o BatchMode=yes "$ALIAS" "cd \$env:TEMP\\claude\\manna-ventana-prueba; tar -xzf manna-ventana-prueba.tgz; Get-ChildItem -Name | Select-Object -First 20" | tr -d '\r' ;;
   prueba)
     PS prueba.ps1
