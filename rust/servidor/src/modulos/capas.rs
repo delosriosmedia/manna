@@ -4,12 +4,25 @@
 //!
 //! Estado `layers.slots`: `[{ n, kind, data, title, label, visible, ready, uid, content }]` (vacía: `{ n }`). `uid`
 //! cambia al poner un elemento y al recargarlo; `ready`: ya se puede cargar.
-use crate::{almacen::Almacen, bloquear, entero_js, http::HttpError, modulos::tipos::Tipo, texto_js, verdadero, App};
+use crate::{
+    almacen::Almacen,
+    bloquear, entero_js,
+    http::HttpError,
+    modulos::{paginas, tipos::Tipo},
+    texto_js, verdadero, App,
+};
 use axum::Router;
 use serde_json::{json as valor, Value};
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::task::JoinHandle;
 
 const CUANTAS: usize = 4;
+const SEGUNDOS_COMPROBAR: u64 = 8;
+const REVISAR_MS: u64 = 60_000;
+const REINTENTO_MS: u64 = 15_000;
 
 pub struct Capas {
     guardado: Arc<Almacen>,
@@ -19,6 +32,16 @@ pub struct Capas {
 pub struct Interior {
     uid: u64,
     ranuras: [Option<Ranura>; CUANTAS],
+    tareas: [Option<JoinHandle<()>>; CUANTAS],
+    cerrado: bool,
+}
+
+fn reintento_ms() -> u64 {
+    std::env::var("MANNA_CAPAS_REINTENTO_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(REINTENTO_MS)
 }
 
 struct Ranura {
@@ -83,19 +106,86 @@ impl Capas {
 
     /// Una página de internet solo se carga cuando su dirección contesta: si no, se vería la página de error del
     /// navegador encima del culto. Lo demás está listo enseguida.
-    fn comprobar(&self, app: &App, i: &mut Interior, k: usize) {
-        let Some(r) = &i.ranuras[k] else { return };
-        let c = contenido(app, r);
-        // shortcut: una página de internet (E5) queda sin cargar; mirar si su dirección contesta llega con ese módulo.
-        let lista = !(verdadero(&c["url"]) && !verdadero(&c["file"]));
-        if let Some(r) = i.ranuras[k].as_mut().filter(|r| r.ready != lista) {
-            r.ready = lista;
-            self.publicar(app, i);
+    fn comprobar(self: &Arc<Self>, app: &App, i: &mut Interior, k: usize) {
+        if let Some(t) = i.tareas[k].take() {
+            t.abort();
         }
+        if i.cerrado {
+            return;
+        }
+        let Some(r) = &i.ranuras[k] else { return };
+        let uid = r.uid;
+        let c = contenido(app, r);
+        let remota = (verdadero(&c["url"]) && !verdadero(&c["file"])).then(|| texto_js(&c["url"]));
+        let Some(url) = remota else {
+            if let Some(r) = i.ranuras[k].as_mut().filter(|r| !r.ready) {
+                r.ready = true;
+                self.publicar(app, i);
+            }
+            return;
+        };
+        let capas = Arc::clone(self);
+        let app = app.clone();
+        let reintento = reintento_ms();
+        let tarea = tokio::spawn(async move {
+            let mut actual = url;
+            loop {
+                // La petición se hace fuera del candado de Interior.
+                let ok = tokio::task::spawn_blocking(move || paginas::pedir(&actual, SEGUNDOS_COMPROBAR).is_some())
+                    .await
+                    .unwrap_or(false);
+                let espera = {
+                    let mut i = bloquear(&capas.interior);
+                    if i.cerrado {
+                        return;
+                    }
+                    let cambio = match i.ranuras[k].as_mut().filter(|r| r.uid == uid) {
+                        Some(r) => {
+                            let cambio = r.ready != ok;
+                            r.ready = ok;
+                            cambio
+                        }
+                        None => return,
+                    };
+                    if cambio {
+                        capas.publicar(&app, &i);
+                    }
+                    if ok { REVISAR_MS } else { reintento }
+                };
+                tokio::time::sleep(Duration::from_millis(espera)).await;
+                let siguiente = {
+                    let mut i = bloquear(&capas.interior);
+                    if i.cerrado {
+                        return;
+                    }
+                    let Some(r) = &i.ranuras[k] else {
+                        return;
+                    };
+                    if r.uid != uid {
+                        return;
+                    }
+                    let c = contenido(&app, r);
+                    let remota = (verdadero(&c["url"]) && !verdadero(&c["file"])).then(|| texto_js(&c["url"]));
+                    match remota {
+                        Some(u) => Some(u),
+                        None => {
+                            if let Some(r) = i.ranuras[k].as_mut().filter(|r| !r.ready) {
+                                r.ready = true;
+                                capas.publicar(&app, &i);
+                            }
+                            None
+                        }
+                    }
+                };
+                let Some(u) = siguiente else { return };
+                actual = u;
+            }
+        });
+        i.tareas[k] = Some(tarea);
     }
 }
 
-type Manejo = fn(&Capas, &App, &mut Interior, Value) -> Result<Value, HttpError>;
+type Manejo = fn(&Arc<Capas>, &App, &mut Interior, Value) -> Result<Value, HttpError>;
 
 fn accion(app: &App, c: &Arc<Capas>, tipo: &str, permiso: &'static str, f: Manejo) {
     let c = c.clone();
@@ -115,7 +205,15 @@ pub fn registrar(app: &App) -> Router<App> {
             Ranura { kind: texto_js(&r["kind"]), data: r["data"].clone(), visible: r["visible"] != false, uid, ready: false }
         })
     });
-    let c = Arc::new(Capas { guardado, interior: Mutex::new(Interior { uid, ranuras }) });
+    let c = Arc::new(Capas {
+        guardado,
+        interior: Mutex::new(Interior {
+            uid,
+            ranuras,
+            tareas: std::array::from_fn(|_| None),
+            cerrado: false,
+        }),
+    });
     app.estado.registrar("layers", valor!({ "slots": [] }));
     {
         let mut i = bloquear(&c.interior);
@@ -124,6 +222,16 @@ pub fn registrar(app: &App) -> Router<App> {
             c.comprobar(app, &mut i, k);
         }
     }
+    let c_cierre = c.clone();
+    app.al_cerrar(move |_| {
+        let mut i = bloquear(&c_cierre.interior);
+        i.cerrado = true;
+        for t in &mut i.tareas {
+            if let Some(h) = t.take() {
+                h.abort();
+            }
+        }
+    });
     app.dar_servicio(c.clone());
 
     // `visible: false` cambia lo que tiene una capa oculta sin mostrarla (el aspecto de un reloj, desde Tiempo).
@@ -169,6 +277,9 @@ pub fn registrar(app: &App) -> Router<App> {
     });
     accion(app, &c, "layers.clear", "layers.edit", |c, app, i, d| {
         let k = llena(i, &d["n"])?;
+        if let Some(t) = i.tareas[k].take() {
+            t.abort();
+        }
         i.ranuras[k] = None;
         c.confirmar(app, i);
         Ok(Value::Null)

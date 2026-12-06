@@ -971,14 +971,14 @@ fn cumple_minimo(minimo: Option<u32>, version: Option<&str>) -> bool {
     }
 }
 
-struct SalidaProceso {
-    exito: bool,
+pub(crate) struct SalidaProceso {
+    pub(crate) exito: bool,
     codigo: Option<i32>,
     salida: String,
     texto: String,
 }
 
-fn ejecutar_proceso(mut orden: Command, timeout: Duration) -> io::Result<SalidaProceso> {
+pub(crate) fn ejecutar_proceso(mut orden: Command, timeout: Duration) -> io::Result<SalidaProceso> {
     preparar_comando(&mut orden);
     orden.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut hijo = orden.spawn()?;

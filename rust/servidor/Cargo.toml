@@ -26,3 +26,4 @@ unicode-normalization = "=0.1.26"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 # La misma versión y características que usa manna-borde a través de rustls/rcgen, para comprobar huellas SHA-256.
 ring = "=0.17.14"
+url = "=2.5.9"

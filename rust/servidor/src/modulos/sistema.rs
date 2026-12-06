@@ -80,8 +80,28 @@ pub fn registrar(app: &App) -> Router<App> {
             } else {
                 fallos = total;
             }
+        } else if grupo == "pages" {
+            let web = app.estado.leer("web");
+            let ids: Vec<String> = web["pages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["source"] == "file")
+                .filter_map(|p| p["id"].as_str().map(String::from))
+                .collect();
+            total = ids.len();
+            if let Some(paginas) = app.servicio::<crate::modulos::paginas::Paginas>() {
+                for id in &ids {
+                    if let Err(err) = paginas.quitar(&app, id) {
+                        fallos += 1;
+                        eprintln!("Limpiar: no se pudo borrar {id} (web.remove): {}", err.1);
+                    }
+                }
+            } else {
+                fallos = total;
+            }
         }
-        // shortcut: los demás grupos no borran hasta sus partes (E5 parte 7 y E6).
+        // shortcut: las presentaciones no se borran hasta E6.
         crate::modulos::orden::podar(&app);
         crate::modulos::proyeccion::podar(&app);
         let dir = app.datos.clone();

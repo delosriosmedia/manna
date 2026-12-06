@@ -6,6 +6,7 @@ pub mod himnario;
 pub mod imagenes;
 pub mod medios;
 pub mod orden;
+pub mod paginas;
 pub mod proyeccion;
 pub mod sistema;
 pub mod textos;

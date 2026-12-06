@@ -2,10 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
+import { arrancar } from './arnes.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
-const SKIP_P7 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 7' };
 
 // Servidor local de mentira para probar web.add sin salir a internet (con y sin cabeceras de bloqueo).
 async function servidorPaginas() {
@@ -30,7 +29,7 @@ async function servidorPaginas() {
   };
 }
 
-test('web.add, web.rename y web.remove: direcciones permitidas, en su propia ventana, errores y permisos', SKIP_P7, async () => {
+test('web.add, web.rename y web.remove: direcciones permitidas, en su propia ventana, errores y permisos', async () => {
   const srv = await servidorPaginas();
   const m = await arrancar();
   try {
@@ -94,7 +93,36 @@ test('web.add, web.rename y web.remove: direcciones permitidas, en su propia ven
   }
 });
 
-test('POST /api/web y GET /paginas/:id: archivo HTML encerrado, puente de flechas y permisos', SKIP_P7, async () => {
+test('una página de internet en una capa espera a que su dirección conteste y se carga sola', async () => {
+  const srv = await servidorPaginas();
+  const puerto = Number(new URL(srv.base).port);
+  const m = await arrancar({ env: { MANNA_CAPAS_REINTENTO_MS: '200' } });
+  let otro = null;
+  try {
+    const cookie = await m.entrar();
+    const id = (await m.accion(cookie, 'web.add', { url: `${srv.base}/ok`, name: 'Capa' })).body.result.id;
+    await srv.cerrar();
+    const lista = async () => (await (await m.pedir('/api/state', { cookie })).json()).layers.slots[0]?.ready;
+    const hasta = async (fn, ms = 15000) => {
+      for (const fin = Date.now() + ms; Date.now() < fin; await new Promise((ok) => setTimeout(ok, 100))) if (await fn()) return true;
+      return false;
+    };
+
+    assert.equal((await m.accion(cookie, 'layers.set', { n: 1, kind: 'web', data: { id } })).status, 200);
+    await new Promise((ok) => setTimeout(ok, 800));
+    assert.equal(await lista(), false, 'sin respuesta no se carga: saldría la página de error del navegador');
+
+    // La misma dirección vuelve a contestar: la capa se carga sola, sin tocarla.
+    otro = http.createServer((req, res) => res.end('<html><body>Permitida</body></html>'));
+    await new Promise((ok) => otro.listen(puerto, '127.0.0.1', ok));
+    assert.ok(await hasta(async () => (await lista()) === true), 'cuando vuelve a contestar, se carga sola');
+  } finally {
+    await m.parar();
+    if (otro) await new Promise((ok) => otro.close(ok));
+  }
+});
+
+test('POST /api/web y GET /paginas/:id: archivo HTML encerrado, puente de flechas y permisos', async () => {
   const m = await arrancar();
   try {
     const sinSesion = await m.pedir('/api/web?name=Sin+sesion', {
@@ -122,6 +150,10 @@ test('POST /api/web y GET /paginas/:id: archivo HTML encerrado, puente de flecha
     });
     assert.equal(noHtml.status, 415);
     assert.equal((await noHtml.json()).error, 'Ese archivo no es una página HTML.');
+
+    const vacio = await m.pedir('/api/web?name=Vacia', { method: 'POST', cookie, body: '' });
+    assert.equal(vacio.status, 400);
+    assert.equal((await vacio.json()).error, 'El archivo está vacío.');
 
     const subida = await m.pedir('/api/web?name=Presentaci%C3%B3n+HTML', {
       method: 'POST',
@@ -171,5 +203,24 @@ test('POST /api/web y GET /paginas/:id: archivo HTML encerrado, puente de flecha
     assert.equal((await m.pedir(`/paginas/${pagina.id}`)).status, 404);
   } finally {
     await m.parar();
+  }
+});
+
+test('system.clean de páginas: borra los archivos HTML subidos y deja las direcciones', async () => {
+  const srv = await servidorPaginas();
+  const m = await arrancar();
+  try {
+    const cookie = await m.entrar();
+    const url = (await m.accion(cookie, 'web.add', { url: `${srv.base}/ok`, name: 'Dirección' })).body.result.id;
+    const subida = await m.pedir('/api/web?name=Archivo', { method: 'POST', cookie, body: '<!doctype html><html><body>Hola</body></html>' });
+    const archivo = (await subida.json()).id;
+
+    assert.equal((await m.accion(cookie, 'system.clean', { group: 'pages' })).status, 200);
+    const ids = (await (await m.pedir('/api/state', { cookie })).json()).web.pages.map((p) => p.id);
+    assert.deepEqual(ids, [url]);
+    assert.equal((await m.pedir(`/paginas/${archivo}`)).status, 404);
+  } finally {
+    await m.parar();
+    await srv.cerrar();
   }
 });
