@@ -1,7 +1,7 @@
 // Piezas comunes de la ventana principal (/ventana): iconos, la marca de cada tipo, los pasos de un elemento del orden,
 // repintar sin perder el foco y las listas que se recorren con las flechas.
-import { api } from '/core/api.js';
-import { h } from '/core/dom.js';
+import { action, api, state } from '/core/api.js';
+import { guard, h } from '/core/dom.js';
 import { icon } from '/core/icons.js';
 import { kindOf, titleOf } from '/core/kinds.js';
 
@@ -159,3 +159,43 @@ export function say(t) {
 export const cabecera = (titulo, sub, ...extra) => h('header', { class: 'ph' },
   h('div', { class: 'ph-t' }, h('h2', { class: 'pt', id: 'mod-t', tabIndex: -1, dataset: { home: '1' } }, titulo), h('p', { class: 'ps' }, sub)),
   ...extra);
+
+// El pie de un módulo: lo elegido, «Añadir al orden» (con «Ver» y «Deshacer» durante unos segundos) y «Proyectar», el
+// único azul. pintar(foco) vuelve a pintar el módulo y lleva el foco a ese selector.
+// pedido: { kind, data } o una función (asíncrona) que lo da; null si no hay nada elegido.
+const AÑADIDO_MS = 6000;
+export function crearPie({ abrir, pintar }) {
+  let añadido = null; // { id, at }
+  const alOrden = guard(async (pedido) => {
+    const p = typeof pedido === 'function' ? await pedido() : pedido;
+    if (!p) return;
+    const it = await action('order.add', p);
+    añadido = { id: it.id, at: Date.now() };
+    say(`Añadido al final del orden: ${it.title}`);
+    pintar('[data-act="deshacer"]');
+    setTimeout(() => { if (añadido && Date.now() - añadido.at >= AÑADIDO_MS) { añadido = null; pintar(); } }, AÑADIDO_MS);
+  });
+  const deshacer = guard(async () => {
+    if (!añadido) return;
+    const { id } = añadido;
+    añadido = null;
+    await action('order.remove', { id });
+    say('Se quitó del orden');
+    pintar('[data-act="alorden"]');
+  });
+  return ({ titulo, sub, pedido = null, proyectar = null, extra = [] }) => h('footer', { class: 'pf' },
+    h('div', { class: 'pf-t grow' }, h('b', { class: 'ell' }, titulo), h('span', { class: 'ell' }, sub || '')),
+    ...extra,
+    añadido && Date.now() - añadido.at < AÑADIDO_MS
+      ? h('span', { class: 'added', role: 'status' }, ic('check', 'sm'), 'Añadido al final · ',
+        h('button', { type: 'button', dataset: { act: 'ver' }, onclick: () => abrir('orden') }, 'Ver'),
+        h('button', { type: 'button', dataset: { act: 'deshacer' }, onclick: () => deshacer() }, 'Deshacer'))
+      : h('button', { type: 'button', class: 'btn btn-line', dataset: { act: 'alorden' }, disabled: !pedido, 'aria-label': 'Añadir al orden', title: 'Lo pone al final del orden del culto', onclick: () => alOrden(pedido) },
+        ic('list-plus'), h('span', { class: 't' }, 'Añadir al orden')),
+    h('button', { type: 'button', class: 'btn btn-acc', dataset: { act: 'proyectar' }, disabled: !proyectar, onclick: () => proyectar?.() }, ic('play'), 'Proyectar'));
+}
+
+// Si algo está al aire ahora (y no oculto): el rojo es solo para eso.
+export const alAire = () => state.projection?.mode === 'live' && Boolean(state.projection?.item) && (state.conexiones?.porRol?.proyeccion || 0) > 0;
+// La marca de una fila con lo que está al aire: «AL AIRE» en rojo o «Oculto».
+export const marcaAire = () => (alAire() ? h('span', { class: 'tag live' }, 'AL AIRE') : h('span', { class: 'tag' }, 'Oculto'));

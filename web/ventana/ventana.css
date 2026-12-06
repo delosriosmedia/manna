@@ -816,3 +816,27 @@ input[type='range']:not(.rng)::-moz-range-thumb { width: 18px; height: 18px; bor
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 /* En la zona de 1280 o menos, los mandos del pasaje van junto a su icono, como los segmentos del prototipo */
 @container aircol (max-width: 640px) { .zctl.en-cabeza, .zctl.en-cabeza .bible-bar { margin-left: 0; justify-content: flex-start; } }
+
+/* =====================================================================
+   Encargo 2: Himnario, Medios, Textos, Sitios, Atajos, Ajustes, Explorador y Navegador
+   ===================================================================== */
+.grow { flex: 1; min-width: 0; }
+.grp .n { font-weight: 400; color: var(--ink2); }
+.list > .grp:first-child { margin-top: 4px; }
+/* Himnario: la fila lleva su número, título, lo que suena y su marca (al aire o favorito) */
+.hrow .tt b mark, .hrow .tt span mark { background: color-mix(in srgb, var(--acc) 18%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.hrow .tt span b { font-weight: 600; color: var(--ink); }
+.hmark { display: inline-flex; align-items: center; flex: none; }
+.hmark .star { color: var(--ink2); display: inline-grid; }
+.hrow[aria-pressed='true'] .hnum { background: var(--sel); color: var(--on-sel); box-shadow: none; }
+.dtl .big .rb { align-self: flex-start; }
+.dtl .big .rb[aria-pressed='true'] { background: var(--sel); color: var(--on-sel); }
+.dtl .parts div { line-height: 1.45; }
+.lthumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.lthumb { display: grid; gap: 6px; text-align: left; border-radius: var(--r-xs); transition: transform 140ms var(--ease); }
+.lthumb img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-xs); background: #05060a; box-shadow: 0 0 0 1px var(--line2); display: block; }
+.lthumb .cap { font-size: var(--t-xs); color: var(--ink2); padding: 0 2px; }
+.lthumb:active { transform: scale(0.98); }
+@media (hover: hover) and (pointer: fine) { .lthumb:hover img { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ctl); } }
+.bib-tools .fchips { margin-top: 2px; }
+.field input[type='search']::-webkit-search-cancel-button { display: none; }

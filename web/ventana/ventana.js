@@ -12,6 +12,7 @@ import { createDisplayToggle, toggleMode } from '/modules/projection/controls.js
 import { aviso, createAire, modo, pasar, volver, volverQueda } from './aire.js';
 import { createBiblia } from './biblia.js';
 import { createBuscar } from './buscar.js';
+import { createHimnario } from './himnario.js';
 import { createOrden } from './orden.js';
 import { cortados, ic, repintar, rove } from './piezas.js';
 
@@ -40,7 +41,8 @@ const abrir = (m) => openModule(m);
 const aire = createAire({ isLocal: me.isLocal });
 const orden = createOrden({ abrir });
 const biblia = createBiblia({ abrir });
-const LISTOS = { orden, biblia };
+const himnario = createHimnario({ abrir });
+const LISTOS = { orden, biblia, himnario };
 const buscar = createBuscar({ abrir, preparar: (id) => orden.preparar(id), irBiblia: (ref, versionId) => biblia.ir(ref, versionId) });
 // Una capa a la vez (D-13): Buscar cierra Ajustes.
 const abrirBuscar = () => { if (ajustes.matches(':popover-open')) ajustes.hidePopover(); buscar.abrir(); };
