@@ -11,7 +11,10 @@ use crate::{
     almacen::Almacen,
     entero_js,
     http::{json, Ctx, HttpError},
-    modulos::proyeccion::{self, actor, Fuente},
+    modulos::{
+        proyeccion::{self, actor, Fuente},
+        tipos::Tipo,
+    },
     sesiones::Sesion,
     texto_js,
     usuarios::limpiar_nombre,
@@ -295,6 +298,27 @@ fn con_tipo(kind: &Value, contenido: Option<Value>) -> Value {
         m.extend(c);
     }
     v
+}
+
+/// Cambia la pista de un elemento `song` validando con su tipo.
+fn cambiar_pista(item: &Value, pista: &Value, def: Option<&Arc<dyn Tipo>>) -> Result<Value, HttpError> {
+    if item["kind"] != "song" {
+        return Err(HttpError::new(400, "Eso no es un canto."));
+    }
+    let Some(def) = def else {
+        return Err(HttpError::new(404, "Ese himno ya no está."));
+    };
+    let mut datos = if item["data"].is_object() { item["data"].clone() } else { valor!({}) };
+    datos["track"] = pista.clone();
+    let info = def.describir(&datos).ok_or_else(|| HttpError::new(404, "Ese himno ya no está."))?;
+    let contenido = def.resolver(&info["data"], None).ok_or_else(|| HttpError::new(404, "Ese himno ya no está."))?;
+    if verdadero(&contenido["unavailable"]) {
+        return Err(HttpError::new(409, texto_js(&contenido["unavailable"])));
+    }
+    let mut nuevo = item.clone();
+    nuevo["subtitle"] = info["subtitle"].clone();
+    nuevo["data"] = info["data"].clone();
+    Ok(nuevo)
 }
 
 impl Orden {
@@ -600,6 +624,20 @@ pub fn registrar(app: &App) -> Router<App> {
             Ok(nuevo)
         })
     });
+    // Cantado o Pista de un canto del orden, antes de que salga: en el culto se decide sobre el orden en uso, sea de quien sea.
+    accion(app, &o, "order.setTrack", "order.edit", |o, app, ctx, p| {
+        o.cambiar(app, |d| {
+            let k = match en_uso(d).filter(|&k| items(d, k).iter().any(|i| i["id"] == p["id"])) {
+                Some(k) => k,
+                None => destino(app, d, ctx.sesion.as_ref())?,
+            };
+            let lista = items(d, k);
+            let item = lista.iter().find(|i| i["id"] == p["id"]).ok_or_else(|| HttpError::new(404, NO_ELEMENTO))?;
+            let nuevo = cambiar_pista(item, &p["track"], app.tipo_de("song").as_ref())?;
+            actualizar(d, k, |l| l.iter_mut().filter(|i| i["id"] == p["id"]).for_each(|i| *i = nuevo.clone()));
+            Ok(nuevo)
+        })
+    });
     accion(app, &o, "order.remove", "order.edit", |o, app, ctx, p| {
         o.cambiar(app, |d| {
             let k = destino(app, d, ctx.sesion.as_ref())?;
@@ -797,5 +835,13 @@ mod pruebas {
         let mut d = valor!({ "items": null });
         assert!(preparar(&mut d, Some(("ad".into(), "Administrador".into())), 0, false));
         assert_eq!((d["version"].clone(), d["saved"].clone(), d["limit"].clone()), (valor!(2), valor!([]), valor!(LIMITE)));
+    }
+
+    #[test]
+    fn cambiar_pista_rechaza_elementos_que_no_son_canto() {
+        let seccion = valor!({ "id": "s1", "kind": "section", "title": "Alabanza" });
+        let err = cambiar_pista(&seccion, &valor!("vocal"), None).unwrap_err();
+        assert_eq!(err.0.as_u16(), 400);
+        assert_eq!(err.1, "Eso no es un canto.");
     }
 }

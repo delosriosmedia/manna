@@ -4,11 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
+import { arrancar } from './arnes.mjs';
 import { HYMN_FACTS, hymnTitle, seedHymnal } from '../../scripts/lib/himnario-falso.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
-const SKIP_P3 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 3' };
 
 function prepararHimnario() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manna-c1-himnario-'));
@@ -16,7 +15,7 @@ function prepararHimnario() {
   return dir;
 }
 
-test('GET /api/hymns, /api/hymns/search y /api/hymns/:number: catálogo, búsqueda, letras y permisos', SKIP_P3, async () => {
+test('GET /api/hymns, /api/hymns/search y /api/hymns/:number: catálogo, búsqueda, letras y permisos', async () => {
   const himnario = prepararHimnario();
   const m = await arrancar({ env: { MANNA_HIMNARIO: himnario } });
   try {
@@ -108,7 +107,7 @@ test('GET /api/hymns, /api/hymns/search y /api/hymns/:number: catálogo, búsque
   }
 });
 
-test('hymns.favorite, order.setTrack, letras sin música y pista.mp4 sin ffmpeg', SKIP_P3, async () => {
+test('hymns.favorite, order.setTrack, letras sin música y pista.mp4 sin ffmpeg', async () => {
   const himnario = prepararHimnario();
   const m = await arrancar({ env: { MANNA_HIMNARIO: himnario } });
   try {

@@ -732,6 +732,13 @@ pub fn mostrar(app: &App, f: Fuente) -> Result<Value, HttpError> {
     p.presentar(app, &mut i, f, "live", None, true)
 }
 
+/// Un paso que da el propio tipo (`lyrics`): no es un salto, así que no se ofrece deshacerlo.
+pub fn mostrar_paso(app: &App, f: Fuente) -> Result<Value, HttpError> {
+    let p = app.servicio::<Proyeccion>().ok_or_else(|| HttpError::interno("sin proyección"))?;
+    let mut i = bloquear(&p.interior);
+    p.presentar(app, &mut i, f, "live", None, false)
+}
+
 /// Vuelve a resolver lo que está al aire sin tocar sus mandos: para cuando su contenido cambia por detrás.
 pub fn refrescar(app: &App) {
     let Some(p) = app.servicio::<Proyeccion>() else { return };
