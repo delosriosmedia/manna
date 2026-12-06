@@ -454,6 +454,42 @@ impl Orden {
     }
 }
 
+/// Pone al día en los órdenes guardados lo que cambió de un contenido (`services.order.refresh`): sus pasos y su
+/// subtítulo, como una presentación convertida de nuevo con otro número de diapositivas. Dice si cambió alguno.
+fn refrescar_en(d: &mut Value, kind: &str, id: &str, describir: impl Fn(&Value) -> Option<Value>) -> bool {
+    let mut hubo = false;
+    for o in d["saved"].as_array_mut().into_iter().flatten() {
+        let mut cambio = false;
+        for i in o["items"].as_array_mut().into_iter().flatten() {
+            if i["kind"] != kind || i["data"]["id"].as_str() != Some(id) {
+                continue;
+            }
+            let Some(nuevo) = describir(&i["data"]) else { continue };
+            if nuevo["steps"] == i["steps"] && nuevo["subtitle"] == i["subtitle"] {
+                continue;
+            }
+            i["steps"] = nuevo["steps"].clone();
+            i["subtitle"] = nuevo["subtitle"].clone();
+            cambio = true;
+        }
+        if cambio {
+            o["updated"] = valor!(ahora_ms());
+            hubo = true;
+        }
+    }
+    hubo
+}
+
+/// Lo que cambió de un contenido, en los órdenes que lo usan (`services.order.refresh` de Manna web).
+pub fn refrescar(app: &App, kind: &str, id: &str) {
+    let Some(o) = app.servicio::<Orden>() else { return };
+    let Some(tipo) = app.tipo_de(kind) else { return };
+    if o.guardado.con(|d| refrescar_en(d, kind, id, |datos| tipo.describir(datos))) {
+        o.guardar();
+        o.publicar(app);
+    }
+}
+
 /// Si un elemento sigue en el orden al podar. `describe`: `None` si Manna rust aún no tiene su tipo, y entonces se
 /// queda (sus elementos no se pierden); `Some(false)` si su tipo ya no lo encuentra.
 fn queda(item: &Value, describe: Option<bool>) -> bool {
@@ -831,6 +867,27 @@ async fn pasos(State(app): State<App>, ctx: Ctx, Path(id): Path<String>) -> Resu
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn al_reconvertir_se_ponen_al_dia_los_pasos_en_los_ordenes() {
+        let mut d = valor!({ "saved": [
+            { "id": "a", "updated": 1, "items": [
+                { "id": "1", "kind": "slides", "data": { "id": "p1" }, "steps": 3, "subtitle": "PowerPoint" },
+                { "id": "2", "kind": "slides", "data": { "id": "p2" }, "steps": 5, "subtitle": "PowerPoint" },
+                { "id": "3", "kind": "section", "title": "Inicio" },
+            ] },
+            { "id": "b", "updated": 1, "items": [{ "id": "4", "kind": "verses", "data": { "id": "p1" }, "steps": 1 }] },
+        ] });
+        let describir = |datos: &Value| (datos["id"] == "p1").then(|| valor!({ "steps": 4, "subtitle": "PowerPoint" }));
+        assert!(refrescar_en(&mut d, "slides", "p1", describir));
+        assert_eq!(d["saved"][0]["items"][0]["steps"], 4);
+        assert_eq!(d["saved"][0]["items"][1]["steps"], 5, "otra presentación no cambia");
+        assert_eq!(d["saved"][1]["items"][0]["steps"], 1, "otro tipo con el mismo id no cambia");
+        assert_ne!(d["saved"][0]["updated"], 1);
+        assert_eq!(d["saved"][1]["updated"], 1);
+        // Sin cambios, no se marca ni se guarda.
+        assert!(!refrescar_en(&mut d, "slides", "p1", describir));
+    }
 
     #[test]
     fn podar_no_pierde_los_tipos_que_faltan() {

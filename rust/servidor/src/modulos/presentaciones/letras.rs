@@ -1355,6 +1355,33 @@ mod pruebas {
         assert_eq!(info.incrustadas, vec!["Letra de Dentro"]);
     }
 
+    // Instala de verdad en la carpeta de letras del usuario y la apunta en HKCU: solo en el Windows de GitHub, que se borra al
+    // terminar (nunca en el PC de alguien), y deja todo como estaba.
+    #[cfg(windows)]
+    #[test]
+    fn en_windows_instala_la_letra_en_el_usuario_y_la_apunta_en_el_registro() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none() || std::env::var_os("MANNA_LETRAS").is_some() {
+            return;
+        }
+        let familia = format!("Manna Prueba {}", crate::azar_hex(4));
+        let dir = carpeta_letras_usuario();
+        let guardadas = guardar_candidatos_letra(&familia, vec![(format!("{}.ttf", compacto(&familia)), crear_ttf_minimo(&familia))], &dir, true);
+        assert_eq!(guardadas.len(), 1);
+        let archivo = &guardadas[0];
+        let valor_reg = format!("{} (TrueType)", archivo.file_stem().and_then(|s| s.to_str()).unwrap());
+        let clave = r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts";
+        let consulta = std::process::Command::new("reg").args(["query", clave, "/v", &valor_reg]).output().unwrap();
+        let salida = String::from_utf8_lossy(&consulta.stdout).to_string();
+        invalidar_cache();
+        let vista = letras_instaladas().contains_key(&mismo_nombre(&familia));
+        let _ = std::process::Command::new("reg").args(["delete", clave, "/v", &valor_reg, "/f"]).output();
+        let _ = fs::remove_file(archivo);
+        invalidar_cache();
+        assert!(archivo.starts_with(&dir) && dir.ends_with(r"Microsoft\Windows\Fonts"), "en la carpeta del usuario: {}", archivo.display());
+        assert!(consulta.status.success() && salida.contains(&*archivo.to_string_lossy()), "apuntada en HKCU: {salida}");
+        assert!(vista, "Manna la ve como instalada");
+    }
+
     #[test]
     fn lee_nombre_de_familia_y_comprueba_es_letra() {
         let (dir, _limpiar) = dir_prueba("nombres");
