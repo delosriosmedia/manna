@@ -753,6 +753,29 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - Una presentación con una letra que falta lo dice en su ficha y se puede proyectar igual.
   - En el PC de Leidy, las transiciones de una presentación animada van a 30 cuadros por segundo o más (propuesto).
   - La lista de graves no creció, y el dueño la revisó.
+- **Propuesta de cómo se hace** (2026-12-06, **sin aprobar**). Cada parte en su rama `e6-<parte>`, juntada a `app`, con sus pruebas del contrato escritas antes que su código y vistas fallar contra Manna rust. Son 13 órdenes y rutas del inventario y unas 2.360 líneas de Manna web (`server/modules/slides/` sin `powerpoint.js`): la orden 757, el traductor de Keynote 1.040 (`keynote.js`, `iwa.js` y `grafico.js`), las letras 331, `pptx.js` 136 y `deckcraft.js` 96.
+  0. **El contrato de E6, antes del código:** C1 de las 13 entradas, contra Manna web, con lo que ya se fabrica (`scripts/lib/pptx.mjs`, `keynote.mjs`, `letra.mjs`, `pdf.mjs` y `deckcraft-falso.mjs`), y `POST /api/slides/powerpoint` como diferencia declarada (PowerPoint no entra en Manna rust). El banco de fidelidad (`scripts/banco-fidelidad.mjs`) listo para correr contra Manna rust.
+  1. **DeckCraft como programa:** `deckcraft` y `deckcraft-web` en el catálogo de `programas.rs`, con versión fija y su huella. Con la decisión Q7, el programa de órdenes sale de la copia (`delosriosmedia/deckcraft`), compilado en GitHub para Windows y Mac: así las imágenes, las miniaturas y la proyección salen del mismo dibujante (cierra S61).
+  2. **Las presentaciones:** convertir un PowerPoint con DeckCraft en la cola de la parte 5 de E5 (prioridad baja, saltando las ocultas); el PDF por páginas desde el navegador; el tipo `slides` con los mandos de una imagen; renombrar, quitar, `slides.live` y `slides.reconvert`; las categorías y el orden de Medios con presentaciones; y `system.clean` del grupo `slides`.
+  3. **Las letras:** las del sistema y las que bajó Office, las que faltan y sus gemelas, buscarlas e instalarlas de los tres repositorios libres, y «Subir una letra».
+  4. **DeckCraft con animaciones:** servir su carpeta, el original, las letras y su estado (`POST /api/slides/deckcraft`); «Siguiente» nunca vuelve atrás y, sin noticias en 25 s, va como imágenes.
+  5. **El traductor de Keynote en Rust:** el mismo `.key` fabricado da el mismo `.pptx` que Manna web.
+  6. **El ajuste de las presentaciones animadas** (sección 9): si DeckCraft no mantiene la fluidez, va como imágenes, decidido al abrirla o entre diapositivas, nunca a mitad de una animación; en Ajustes › Este equipo, como los de E5.
+  7. **El banco de fidelidad:** Manna rust contra Manna web, diapositiva por diapositiva, con las inventadas y las reales.
+  8. **Cierre en el PC de Leidy:** una presentación animada a 30 cuadros por segundo o más (propuesto), letras, Keynote, convertir sin quitarle al culto y la lista de graves, que revisa el dueño.
+- **Ruta ODD:** grande (varias sesiones) · riesgo alto (lo que se proyecta en pleno culto) · ramas `e6-*` juntadas a `app` · `git revert` del merge de cada parte; una presentación ya convertida sigue siendo sus imágenes · empezar por las partes 0 y 1.
+- **Reparto propuesto** (antes de cada encargo se pregunta el modelo, como pide el enrutador):
+
+  | Parte | Quién | Por qué |
+  | --- | --- | --- |
+  | 0 y 4 | Gemini 4 Neon · medium escribe; Opus corre y revisa | Se traducen de Manna web con la especificación cerrada |
+  | 1 | Opus | Toca la copia de DeckCraft y su compilación en GitHub, otro repositorio |
+  | 2 y 3 | Neon · high; Opus revisa | Archivos subidos, descargas y letras que se instalan en el equipo |
+  | 5 | Carbon · medium o Neon · high | El traductor tiene que dar el mismo archivo que Manna web: es lo más delicado de leer y escribir |
+  | 6 | Sonnet 5.5 de Antigravity | Interfaz, como la parte 8 de E5 |
+  | 7 y 8 | Opus | Medir y comparar en los equipos de verdad |
+
+- **Necesita del dueño:** aprobar E6; las 9 presentaciones reales de la medición, los 2 Keynote y las 4 de las letras (decisión 84), que se usan fuera de git (`MANNA_PRESENTACIONES_REALES`); permiso para compilar el programa de órdenes en la copia de DeckCraft (Q7); y, en el PC de Leidy, permiso para instalar letras de prueba en su usuario y quitarlas al terminar.
 - **Siguiente paso:** E7. Con E6, Manna rust ya hace un culto completo.
 
 ### E7 · El navegador integrado
@@ -813,6 +836,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
 - **Hecho cuando:**
   - Un equipo cuyo canal no tiene versión en la lista no recibe nada. Se ve.
   - El PC de Leidy pasa a la versión que el dueño aprobó para él y vuelve a la anterior con un botón, sin internet.
+  - **A probar** (hallado con Manna web en el PC de Leidy, 2026-12-06): abierto **como administrador**, Chrome se relanzaba sin permisos, Manna creía que habían cerrado la ventana y la proyección quedaba visible sin control. Con Manna rust se prueba abrirlo así (WebView2 y la ventana elevados). Y las capturas de una pantalla se toman con la escala de cada pantalla (`SetProcessDpiAwarenessContext(-4)`): sin ella, la segunda sale recortada cuando las escalas difieren (allí, 125 % y 150 %).
   - Con algo al aire, «Actualizar» no cierra el programa. Se ve fallar quitando la guarda.
   - Un paquete con la firma dañada se rechaza. Se ve fallar.
   - En el PC de Leidy, tras instalar, un celular entra por la wifi sin que nadie toque el cortafuegos.
