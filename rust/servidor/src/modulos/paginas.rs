@@ -8,7 +8,7 @@ use crate::{
     azar_hex,
     http::{json, Ctx, HttpError},
     modulos::{orden, proyeccion, tipos::Tipo},
-    programas::ejecutar_proceso,
+    programas::{ejecutar_hasta, FinLectura},
     texto_js,
     tiempo_real::parametro,
     usuarios::limpiar_nombre,
@@ -27,7 +27,7 @@ use std::{
     borrow::Cow,
     cmp::Reverse,
     collections::HashMap,
-    fs, io,
+    fs,
     net::Ipv4Addr,
     path::{Path as Ruta, PathBuf},
     process::Command,
@@ -72,14 +72,6 @@ pub(crate) struct Respuesta {
 impl Respuesta {
     fn cabecera(&self, nombre: &str) -> Option<&str> {
         self.cabeceras.get(&nombre.to_ascii_lowercase()).map(String::as_str)
-    }
-}
-
-struct LimpiarArchivo(PathBuf);
-
-impl Drop for LimpiarArchivo {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
     }
 }
 
@@ -234,31 +226,78 @@ pub(crate) fn parsear_cabeceras(texto: &str) -> Option<Respuesta> {
     ultimo
 }
 
-/// Pide una dirección con `curl` (sin shell) y devuelve el último bloque de cabeceras completo.
-/// Cuenta como respuesta aunque `curl` acabe por tiempo tras recibir las cabeceras (`fetch` resuelve con ellas).
+const PREFIJO_HTTP: &[u8] = b"HTTP/";
+
+fn buscar_fin_bloque(bloque: &[u8]) -> Option<usize> {
+    for i in 0..bloque.len().saturating_sub(1) {
+        if bloque[i..].starts_with(b"\r\n\r\n") {
+            return Some(i + 4);
+        }
+        if bloque[i..].starts_with(b"\n\n") {
+            return Some(i + 2);
+        }
+    }
+    None
+}
+
+fn fin_cabeceras(bytes: &[u8]) -> usize {
+    let mut pos = 0;
+    while bytes[pos..].starts_with(PREFIJO_HTTP) {
+        let Some(fin) = buscar_fin_bloque(&bytes[pos..]) else { break };
+        pos += fin;
+    }
+    pos
+}
+
+fn separar_cabeceras(bytes: &[u8]) -> &[u8] {
+    &bytes[..fin_cabeceras(bytes)]
+}
+
+/// ¿Llegó ya algún byte del cuerpo tras el último bloque completo de cabeceras `HTTP/…`?
+fn hay_cuerpo(bytes: &[u8]) -> bool {
+    let fin = fin_cabeceras(bytes);
+    if fin == 0 {
+        return false;
+    }
+    let resto = &bytes[fin..];
+    // Un trozo parcial de «HTTP/» (como «HT» o «HTTP») o un bloque `HTTP/…` a medias pueden ser otra respuesta.
+    !resto.is_empty() && !resto.starts_with(PREFIJO_HTTP) && !PREFIJO_HTTP.starts_with(resto)
+}
+
+/// Pide una dirección con `curl` (sin shell) y devuelve el último bloque de cabeceras completo,
+/// cortando el proceso en cuanto empieza el cuerpo (como `fetch` en Manna web).
 pub(crate) fn pedir(url: &str, segundos: u64) -> Option<Respuesta> {
-    // ejecutar_proceso mezcla stdout y stderr: las cabeceras van aparte en un archivo temporal que se borra al salir.
-    let archivo = std::env::temp_dir().join(format!("manna-web-{}.hdr", azar_hex(8)));
-    let _limpiar = LimpiarArchivo(archivo.clone());
     let mut orden = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
-    let nulo = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let max_time = segundos.to_string();
     orden
-        .args(["-sS", "-L", "--max-redirs", "10", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-time", &max_time, "-A", USER_AGENT, "-o", nulo])
-        .arg("-D")
-        .arg(&archivo)
-        .arg("--url")
+        .args([
+            "-sS",
+            "-L",
+            "-N",
+            "--max-redirs",
+            "10",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+            "--max-time",
+            &max_time,
+            "-A",
+            USER_AGENT,
+            "-D",
+            "-",
+            "--url",
+        ])
         .arg(url);
-    let exito = match ejecutar_proceso(orden, Duration::from_secs(segundos + 5)) {
-        Ok(salida) => salida.exito,
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => false,
-        Err(_) => return None,
-    };
-    let bytes = fs::read(&archivo).ok()?;
-    let resp = parsear_cabeceras(&String::from_utf8_lossy(&bytes))?;
-    // Si curl falló tras una redirección sin llegar al destino, no cuenta como respuesta.
+    let (bytes, fin) = ejecutar_hasta(orden, Duration::from_secs(segundos + 5), hay_cuerpo).ok()?;
+    let cabeceras = separar_cabeceras(&bytes);
+    if cabeceras.is_empty() {
+        return None;
+    }
+    let resp = parsear_cabeceras(&String::from_utf8_lossy(cabeceras))?;
+    // Si curl no completó una redirección hasta su destino, no cuenta como respuesta.
     let redireccion = matches!(resp.estado, 301 | 302 | 303 | 307 | 308) && resp.cabecera("location").is_some();
-    if !exito && redireccion {
+    if matches!(fin, FinLectura::Termino { exito: false } | FinLectura::Tiempo) && redireccion {
         return None;
     }
     Some(resp)
@@ -674,5 +713,42 @@ mod pruebas {
         assert_eq!(resp.cabecera("content-type"), Some("text/html; charset=utf-8"));
         assert_eq!(resp.cabecera("x-prueba"), Some("uno, dos"));
         assert!(parsear_cabeceras("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n").is_none());
+    }
+
+    #[test]
+    fn detecta_cuando_empieza_el_cuerpo() {
+        let con_redireccion = concat!(
+            "HTTP/1.1 301 Moved Permanently\r\n",
+            "Location: https://ejemplo.com/fin\r\n",
+            "\r\n",
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/html\r\n",
+            "\r\n",
+            "<html",
+        );
+        assert!(hay_cuerpo(con_redireccion.as_bytes()));
+        assert!(!hay_cuerpo(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n"));
+        assert!(!hay_cuerpo(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nHT"));
+        assert!(!hay_cuerpo(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"));
+        assert!(hay_cuerpo(b"HTTP/1.1 200 OK\nContent-Type: text/html\n\n\n<html"));
+    }
+
+    #[test]
+    fn separa_cabeceras_del_cuerpo() {
+        let bloques = concat!(
+            "HTTP/1.1 302 Found\r\n",
+            "Location: https://ejemplo.com/final\r\n",
+            "\r\n",
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+        );
+        let salida = format!("{bloques}<html><body>\r\nHTTP/1.1 500 Error\r\nX-Frame-Options: DENY\r\n\r\n</body></html>");
+        let solo = separar_cabeceras(salida.as_bytes());
+        assert_eq!(solo, bloques.as_bytes());
+        let resp = parsear_cabeceras(&String::from_utf8_lossy(solo)).unwrap();
+        assert_eq!(resp.estado, 200);
+        assert_eq!(resp.cabecera("x-frame-options"), None);
+        assert_eq!(resp.cabecera("content-type"), Some("text/html; charset=utf-8"));
     }
 }
