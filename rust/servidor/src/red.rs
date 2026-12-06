@@ -100,8 +100,14 @@ pub fn iniciar(app: &App, servidor: &Servidor, host: Option<IpAddr>) -> RedActiv
     tareas.push(tokio::spawn(async move {
         let mut reloj = tokio::time::interval(REFRESCO);
         reloj.tick().await;
+        let mut vueltas: u32 = 0;
         loop {
             reloj.tick().await;
+            vueltas = vueltas.wrapping_add(1);
+            // La red puede pasar a Pública sin cambiar de dirección: el cortafuegos se revisa también cada minuto.
+            if vueltas.is_multiple_of(60) {
+                cortafuegos.revisar();
+            }
             let interfaces = interfaces_lan();
             let reales = direcciones_reales(&interfaces);
             if reales != reales_antes {

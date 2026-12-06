@@ -35,7 +35,7 @@ $ProgressPreference = 'SilentlyContinue'; \
 $p = @(Get-NetFirewallProfile | ForEach-Object { @{ Name = [string]$_.Name; Enabled = [string]$_.Enabled } }); \
 $fw = New-Object -ComObject HNetCfg.FwPolicy2; \
 $r = if ($env:MANNA_PROGRAMA) { @($fw.Rules | Where-Object { $_.ApplicationName -and ($_.ApplicationName -ieq $env:MANNA_PROGRAMA) } | ForEach-Object { $pf = [int]$_.Profiles; @{ Enabled = [string]$_.Enabled; Direction = $(if ($_.Direction -eq 1) { 'Inbound' } else { 'Outbound' }); Action = $(if ($_.Action -eq 1) { 'Allow' } else { 'Block' }); Profile = $(if ($pf -eq 2147483647) { 'Any' } else { (@(@('Domain', 1), @('Private', 2), @('Public', 4)) | Where-Object { $pf -band $_[1] } | ForEach-Object { $_[0] }) -join ', ' }) } }) } else { @() }; \
-$n = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { @{ InterfaceAlias = [string]$_.InterfaceAlias; NetworkCategory = [string]$_.NetworkCategory } }); \
+$n = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { @{ Name = [string]$_.Name; InterfaceAlias = [string]$_.InterfaceAlias; NetworkCategory = [string]$_.NetworkCategory } }); \
 @{ profiles = $p; rules = $r; networks = $n } | ConvertTo-Json -Depth 4 -Compress";
 
 /// Avisa al vigilante del cortafuegos cuando cambian las redes reales.
@@ -204,7 +204,9 @@ pub fn analizar(datos: &Value) -> Value {
         if !es_publica(&red["NetworkCategory"]) {
             continue;
         }
-        let Some(nombre) = red["InterfaceAlias"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+        // El nombre de la red es el que la persona ve en Configuración; sin él, el de la tarjeta.
+        let nombre = [&red["Name"], &red["InterfaceAlias"]].into_iter().find_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()));
+        let Some(nombre) = nombre else {
             continue;
         };
         if !publicas.iter().any(|p| p.as_str() == nombre) {
@@ -313,6 +315,9 @@ mod pruebas {
         // Con el objeto COM, sin administrador y una sola regla: PowerShell la escribe como objeto suelto.
         let com = r#"{"profiles":[{"Name":"Domain","Enabled":"True"},{"Name":"Private","Enabled":"True"},{"Name":"Public","Enabled":"True"}],"networks":[{"InterfaceAlias":"Tailscale","NetworkCategory":"Private"},{"InterfaceAlias":"Wi-Fi","NetworkCategory":"Private"}],"rules":{"Profile":"Private","Direction":"Inbound","Action":"Allow","Enabled":"True"}}"#;
         assert_eq!(analizar_json(com).unwrap(), serde_json::json!({ "rule": true, "public": [], "enabled": true }));
+        // La wifi pasada a Pública en el PC de Leidy (2026-12-06): se nombra la red que se ve en Configuración.
+        let publica = r#"{"profiles":[{"Name":"Private","Enabled":"True"}],"networks":[{"Name":"Tailscale","InterfaceAlias":"Tailscale","NetworkCategory":"Private"},{"Name":"DLR_-5GHz 2","InterfaceAlias":"Wi-Fi","NetworkCategory":"Public"}],"rules":{}}"#;
+        assert_eq!(analizar_json(publica).unwrap()["public"], serde_json::json!(["DLR_-5GHz 2"]));
     }
 
     #[test]
