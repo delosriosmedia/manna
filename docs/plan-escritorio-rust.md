@@ -819,6 +819,13 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
      - importar copia y deja el original intacto;
      - una carpeta grande se lista por páginas.
      Los lugares de las pruebas son carpetas temporales (`MANNA_LUGARES`, solo de pruebas). La memoria es de mentira: en Mac, una imagen de disco montada con `hdiutil`; en Windows, un disco virtual en el Windows de GitHub. Si `sysinfo` no las toma por extraíbles, la parte 0 lo dice y se busca otra forma antes de seguir.
+     **Hecha el 2026-12-06** (escrita por Gemini 4 Neon · medium): `test/contrato/c1-archivos.test.js`, 8 pruebas, que no corren contra Manna web y quedan «pendiente en Manna rust: E8, parte N» hasta su parte. Sin esa marca, las 8 fallan contra el Manna rust de hoy (404). **La API que fijan:**
+     - `GET /api/archivos/lugares` → `{ lugares: [{ id, nombre, tipo: "carpeta" | "memoria" }] }`, sin rutas del equipo.
+     - `GET /api/archivos?lugar=&ruta=&desde=&max=&tipo=` → `{ entradas: [{ nombre, carpeta, tipo, tamano, nube }], total, siguiente }`: `ruta` relativa al lugar, carpetas primero, `max` 100 por defecto y 500 de tope.
+     - La orden `archivos.importar { lugar, rutas, destino: "medios" | "biblias" | "letras" }` → `{ tarea }`, y copia en segundo plano.
+     - Al conectar o quitar una memoria, la ventana principal recibe un `signal` con `{ archivos: "memorias" }`, y `/api/state` no lleva nada del explorador.
+     - Lo que no viene de la ventana principal da 403 «El explorador solo funciona en la ventana principal de Manna.»; una ruta no válida, 400 «Esa ruta no es válida.»; un lugar o una carpeta que no existe, 404.
+     - La pantalla nunca manda rutas del equipo: solo un lugar y una ruta dentro de él.
   1. **Lugares y memorias (servidor).** `sysinfo` 0.40.5, con una consulta cada 2 s comparada con la anterior (sección 6: empezar simple). El espacio `archivos` (lugares y memorias) solo llega a las conexiones de la ventana principal: `tiempo_real` apunta qué conexión es la ventana y le avisa solo a ella al conectar o quitar una memoria. De paso, `GET /api/system/disk` da `free` y `size` (el atajo que dejó la parte 2 de E5). Se mide: conectar y quitar se ve en menos de 3 s.
   2. **Recorrer carpetas.** `GET /api/archivos?ruta=&desde=&max=`, por páginas y con filtro por tipo (imágenes, videos, audios, Biblias, letras).
      - La ruta se resuelve y se comprueba que siga dentro de un lugar listado, sin seguir enlaces que salgan de él.

@@ -24,6 +24,7 @@ Según las secciones 4, 5, 6 y 8 de `docs/plan-escritorio-rust.md`:
   - Páginas web (hechas en la parte 7, con la capa que espera a que su dirección conteste; la página que va en su propia ventana se abre desde E7, y hasta entonces solo se ve su ficha): `web.add`, `web.rename`, `web.remove`, `POST /api/web`, `GET /paginas/:id`.
 - **E6 (presentaciones con DeckCraft):** `slides.finish`, `slides.rename`, `slides.live`, `slides.reconvert`, `slides.installFonts`, `slides.remove`, `GET /api/slides/:id/original`, `GET /api/slides/:id/fuentes`, `POST /api/slides/deckcraft`, `POST /api/slides`, `POST /api/slides/:id/pages/:n`, `POST /api/slides/powerpoint`, `POST /api/slides/letra`.
 - **E7 (navegador integrado):** `web.share`, `web.shareStop`, `POST /api/web/share/signal` (decisión 86).
+- **E8 (explorador de archivos y memorias USB):** nuevo en Manna rust (`GET /api/archivos/lugares`, `GET /api/archivos`, `archivos.importar`); sus pruebas están en `c1-archivos.test.js`, no corren contra Manna web y quedan pendientes en Manna rust hasta su parte de E8.
 - **E10 (instalador y actualizador):** `system.checkUpdate`, `system.update` (sección 12).
 
 ### Quedan fuera de esta versión (`despues`, secciones 1 y 16)
