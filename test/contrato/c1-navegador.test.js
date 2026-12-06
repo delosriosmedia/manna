@@ -113,3 +113,79 @@ test('desde 127.0.0.1 con Host de Manna sí cuenta como equipo principal y entra
     await m.parar();
   }
 });
+
+// E7, parte 1: las pestañas son de la app con ventana. Sin ella (el arnés), las órdenes revisan lo que llega y responden 409.
+const SIN_APP = 'El navegador solo funciona en la app de Manna, con su ventana.';
+const SOLO_VENTANA = 'El navegador solo funciona en la ventana principal de Manna.';
+
+test('las órdenes del navegador: solo la ventana principal, revisan lo que llega y sin app responden 409', SOLO_RUST, async () => {
+  const m = await arrancar();
+  try {
+    const cookie = await m.entrar();
+    const ventana = `${cookie}; manna-arranque=${m.clave}`;
+    const ordenes = {
+      'navegador.abrir': { url: 'https://example.org' },
+      'navegador.cerrar': { id: 1 },
+      'navegador.elegir': { id: 1 },
+      'navegador.ir': { id: 1, url: 'example.org' },
+      'navegador.atras': { id: 1 },
+      'navegador.adelante': { id: 1 },
+      'navegador.recargar': { id: 1 },
+      'navegador.hueco': { x: 0, y: 48, ancho: 1280, alto: 720 },
+      'navegador.mostrar': { visible: true },
+    };
+    for (const [tipo, datos] of Object.entries(ordenes)) {
+      assert.equal((await m.accion(null, tipo, datos)).status, 401, `${tipo} sin sesión`);
+      // El mismo equipo y administrador, pero sin la clave del arranque (otro navegador): 403.
+      const otro = await m.accion(cookie, tipo, datos);
+      assert.deepEqual([otro.status, otro.body.error], [403, SOLO_VENTANA], `${tipo} sin la ventana`);
+      const r = await m.accion(ventana, tipo, datos);
+      assert.deepEqual([r.status, r.body.error], [409, SIN_APP], `${tipo} sin app`);
+    }
+    // Lo que llega se revisa antes de mirar si hay app.
+    const malas = [
+      ['navegador.abrir', {}, 'Esa dirección no es válida: escribe una como «ejemplo.org» o «https://ejemplo.org».'],
+      ['navegador.abrir', { url: 'file:///etc/passwd' }, 'Esa dirección no es válida: escribe una como «ejemplo.org» o «https://ejemplo.org».'],
+      ['navegador.abrir', { url: `http://127.0.0.1:${m.port}/control` }, 'Las direcciones de Manna no se abren en el navegador.'],
+      ['navegador.ir', { id: 1, url: `localhost:${m.port}` }, 'Las direcciones de Manna no se abren en el navegador.'],
+      ['navegador.ir', { url: 'https://example.org' }, 'Falta la pestaña: su número.'],
+      ['navegador.cerrar', { id: 'uno' }, 'Falta la pestaña: su número.'],
+      ['navegador.hueco', { x: -1, y: 0, ancho: 10, alto: 10 }, 'El hueco del navegador no es válido: x, y, ancho y alto en píxeles, sin negativos.'],
+      ['navegador.hueco', { x: 0, y: 0, ancho: '10', alto: 10 }, 'El hueco del navegador no es válido: x, y, ancho y alto en píxeles, sin negativos.'],
+      ['navegador.mostrar', { visible: 'sí' }, 'Falta si el navegador se ve: verdadero o falso.'],
+    ];
+    for (const [tipo, datos, error] of malas) {
+      const r = await m.accion(ventana, tipo, datos);
+      assert.deepEqual([r.status, r.body.error], [400, error], `${tipo} ${JSON.stringify(datos)}`);
+    }
+  } finally {
+    await m.parar();
+  }
+});
+
+test('el estado navegador solo le llega a la ventana principal', SOLO_RUST, async () => {
+  const m = await arrancar();
+  try {
+    const cookie = await m.entrar();
+    const ventana = `${cookie}; manna-arranque=${m.clave}`;
+    const estado = async (c) => (await m.pedir('/api/state', { cookie: c })).json();
+    assert.deepEqual((await estado(ventana)).navegador, { disponible: false, visible: false, activa: null, pestanas: [] });
+    assert.equal('navegador' in (await estado(cookie)), false);
+    assert.equal('navegador' in (await estado()), false);
+    const deLaVentana = m.eventos(ventana);
+    const deOtro = m.eventos(cookie);
+    try {
+      const inicial = await deLaVentana.esperar((e) => e.event === 'state');
+      assert.equal(inicial.data.navegador.disponible, false);
+      assert.equal(typeof inicial.data._revs.navegador, 'number');
+      const otro = await deOtro.esperar((e) => e.event === 'state');
+      assert.equal('navegador' in otro.data, false);
+      assert.equal('navegador' in otro.data._revs, false);
+    } finally {
+      deLaVentana.cerrar();
+      deOtro.cerrar();
+    }
+  } finally {
+    await m.parar();
+  }
+});

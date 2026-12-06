@@ -95,10 +95,10 @@ async fn eventos(State(app): State<App>, ctx: Ctx, uri: Uri) -> Response {
     let cambios = app.estado.suscribir();
     let (tx, rx) = mpsc::channel(16);
     let hola = valor!({ "id": id, "local": ctx.local }).to_string();
-    let todo = app.estado.foto_con_revs(ctx.sesion.as_ref()).to_string();
+    let todo = app.estado.foto_con_revs(ctx.sesion.as_ref(), ctx.ventana).to_string();
     let _ = tx.try_send(format!("retry: 1500\n\n{}{}{}", evento("hello", &hola), evento("state", &todo), ping()));
     publicar_conteo(&app);
-    tokio::spawn(atender(app, id, ctx.sesion.map(|s| s.id), cambios, senales, tx));
+    tokio::spawn(atender(app, id, ctx.sesion.map(|s| s.id), ctx.ventana, cambios, senales, tx));
     let cabeceras = [
         (header::CONTENT_TYPE, "text/event-stream; charset=utf-8"),
         (header::CACHE_CONTROL, "no-store"),
@@ -108,17 +108,20 @@ async fn eventos(State(app): State<App>, ctx: Ctx, uri: Uri) -> Response {
     (cabeceras, Body::from_stream(ReceiverStream::new(rx).map(Ok::<_, Infallible>))).into_response()
 }
 
-async fn atender(app: App, id: String, sid: Option<String>, mut cambios: broadcast::Receiver<Arc<Cambio>>, mut senales: mpsc::UnboundedReceiver<Value>, tx: mpsc::Sender<String>) {
+async fn atender(app: App, id: String, sid: Option<String>, ventana: bool, mut cambios: broadcast::Receiver<Arc<Cambio>>, mut senales: mpsc::UnboundedReceiver<Value>, tx: mpsc::Sender<String>) {
     let mut latido = interval_at(Instant::now() + LATIDO, LATIDO);
     loop {
         let texto = tokio::select! {
             _ = tx.closed() => break,
             c = cambios.recv() => match c {
-                Ok(c) => para(&app, &c, sid.as_deref()),
+                Ok(c) => match para(&app, &c, sid.as_deref(), ventana) {
+                    Some(texto) => texto,
+                    None => continue,
+                },
                 // Se quedó atrás (una wifi lenta): recibe todo otra vez, como al reconectar.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     let sesion = sid.as_deref().and_then(|s| app.sesiones.de_id(s));
-                    evento("state", &app.estado.foto_con_revs(sesion.as_ref()).to_string())
+                    evento("state", &app.estado.foto_con_revs(sesion.as_ref(), ventana).to_string())
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
@@ -133,16 +136,20 @@ async fn atender(app: App, id: String, sid: Option<String>, mut cambios: broadca
     publicar_conteo(&app);
 }
 
-/// Lo de cada persona se mira en cada envío: así vale también si le cambian las funciones o cierra su sesión.
-fn para(app: &App, c: &Cambio, sid: Option<&str>) -> String {
+/// Lo de cada persona se mira en cada envío: así vale también si le cambian las funciones o cierra su sesión. Lo de la
+/// ventana principal no le llega a nadie más (`None`).
+fn para(app: &App, c: &Cambio, sid: Option<&str>, ventana: bool) -> Option<String> {
+    if c.de_ventana && !ventana {
+        return None;
+    }
     if let Some(datos) = &c.datos {
-        return evento("patch", datos);
+        return Some(evento("patch", datos));
     }
     let sesion = sid.and_then(|s| app.sesiones.de_id(s));
     if sid.is_some() && sesion.is_none() {
-        return evento("expired", "{}");
+        return Some(evento("expired", "{}"));
     }
-    evento("patch", &valor!({ "ns": c.ns, "state": app.estado.vista(&c.ns, &c.estado, sesion.as_ref()), "rev": c.rev }).to_string())
+    Some(evento("patch", &valor!({ "ns": c.ns, "state": app.estado.vista(&c.ns, &c.estado, sesion.as_ref()), "rev": c.rev }).to_string()))
 }
 
 /// El recuento se agrupa (uno cada 100 ms como mucho): con miles de conexiones a la vez, cada una lo reenviaba a todas.
@@ -207,11 +214,17 @@ mod pruebas {
         let mut cambios = app.estado.suscribir();
         app.estado.poner("orders", valor!({ "list": [2] }));
         let c = cambios.try_recv().unwrap();
-        assert_eq!(para(&app, &c, Some(&sid)), evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":"control"},"rev":1}"#));
-        assert_eq!(para(&app, &c, None), evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":null},"rev":1}"#));
+        assert_eq!(para(&app, &c, Some(&sid), false), Some(evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":"control"},"rev":1}"#)));
+        assert_eq!(para(&app, &c, None, false), Some(evento("patch", r#"{"ns":"orders","state":{"list":[2],"de":null},"rev":1}"#)));
+        // El navegador solo le llega a la ventana principal.
+        app.estado.registrar_de_ventana("navegador", valor!({}));
+        app.estado.poner("navegador", valor!({ "visible": true }));
+        let n = cambios.try_recv().unwrap();
+        assert_eq!(para(&app, &n, Some(&sid), false), None);
+        assert!(para(&app, &n, Some(&sid), true).is_some_and(|t| t.contains(r#""ns":"navegador""#)));
         let admin = app.sesiones.usuarios.primer_admin().unwrap();
         app.sesiones.cerrar_usuario(&admin.id, None);
-        assert_eq!(para(&app, &c, Some(&sid)), evento("expired", "{}"));
+        assert_eq!(para(&app, &c, Some(&sid), false), Some(evento("expired", "{}")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -224,7 +237,7 @@ mod pruebas {
         let (tx, _pantalla) = mpsc::channel(1);
         let (senales_tx, senales) = mpsc::unbounded_channel();
         bloquear(&app.tiempo_real.clientes).push(Cliente { id: "c1".into(), rol: "control".into(), local: false, puede_sonar: true, ip: "10.0.0.2".into(), senales: senales_tx });
-        tokio::spawn(atender(app.clone(), "c1".into(), None, app.estado.suscribir(), senales, tx));
+        tokio::spawn(atender(app.clone(), "c1".into(), None, false, app.estado.suscribir(), senales, tx));
         for n in 1..5 {
             app.estado.poner("prueba", valor!({ "n": n }));
         }

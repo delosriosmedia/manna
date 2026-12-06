@@ -5,6 +5,7 @@ pub mod capas;
 pub mod himnario;
 pub mod imagenes;
 pub mod medios;
+pub mod navegador;
 pub mod orden;
 pub mod paginas;
 pub mod presentaciones;

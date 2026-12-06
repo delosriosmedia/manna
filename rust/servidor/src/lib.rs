@@ -62,7 +62,7 @@ use tokio::sync::watch;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Para añadir un módulo: su archivo en `src/modulos/` y su función aquí. Las capas van al final: leen los tipos de todos.
-const MODULOS: [fn(&App) -> Router<App>; 12] = [
+const MODULOS: [fn(&App) -> Router<App>; 13] = [
     modulos::sistema::registrar,
     modulos::usuarios::registrar,
     modulos::biblia::registrar,
@@ -74,6 +74,7 @@ const MODULOS: [fn(&App) -> Router<App>; 12] = [
     modulos::paginas::registrar,
     modulos::textos::registrar,
     modulos::tiempo::registrar,
+    modulos::navegador::registrar,
     modulos::capas::registrar,
 ];
 
@@ -363,7 +364,7 @@ async fn estado_orden(State(app): State<App>, ctx: Ctx, Path(clave): Path<String
 }
 
 async fn foto(State(app): State<App>, ctx: Ctx) -> Response {
-    json(app.estado.foto(ctx.sesion.as_ref()))
+    json(app.estado.foto(ctx.sesion.as_ref(), ctx.ventana))
 }
 
 /// Arranca sin ventanas, con las variables de entorno de Manna web, y espera a que lo apaguen.

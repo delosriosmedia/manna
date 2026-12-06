@@ -4,6 +4,7 @@
 //! `--en-ventana`: una ventana normal y sin tomar el foco, para probar sin tapar el escritorio.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod navegador;
 mod pantallas;
 
 use manna_servidor::ventana::{arrancar, Arranque};
@@ -52,6 +53,7 @@ fn main() {
                             eprintln!("No se pudo abrir el control: {e}");
                         }
                         pantallas::vigilar(h.clone(), arranque.app(), arranque.puerto);
+                        navegador::iniciar(&h, &arranque.app());
                         h.manage(arranque);
                     }
                     Err(e) => {
@@ -77,15 +79,20 @@ fn main() {
 /// de un solo uso, que deja la cookie de la clave y lleva a /control (sección 4).
 fn principal(app: &AppHandle, en_ventana: bool) -> tauri::Result<WebviewWindow> {
     let mut ventana = WebviewWindowBuilder::new(app, "principal", WebviewUrl::App("index.html".into())).title("Manna");
+    // En macOS 27, con la barra de título normal la interfaz empieza 32 px más abajo que las pestañas del navegador (E1).
+    #[cfg(target_os = "macos")]
+    {
+        ventana = ventana.title_bar_style(tauri::TitleBarStyle::Transparent);
+    }
     if en_ventana {
         ventana = ventana.inner_size(1000.0, 700.0).focused(false);
     }
     let ventana = ventana.build()?;
     let h = app.clone();
-    ventana.on_window_event(move |e| {
-        if matches!(e, WindowEvent::Destroyed) {
-            apagar(&h);
-        }
+    ventana.on_window_event(move |e| match e {
+        WindowEvent::Destroyed => apagar(&h),
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => navegador::recolocar(&h),
+        _ => {}
     });
     if !en_ventana {
         // El Windows de varias pantallas puede abrirla en otra: se lleva a la principal antes de llenarla.
