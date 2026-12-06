@@ -530,9 +530,10 @@ try {
   check(`sin fallos inesperados (${paso})`, false, err.stack || err);
 } finally {
   sitio.close();
-  fs.rmSync(TMP, { recursive: true, force: true });
   chrome.close();
   await m.parar();
+  // Después de parar Manna: en Windows, con sus archivos abiertos, no se deja borrar (EPERM).
+  try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (err) { console.log(`No se pudo borrar ${TMP}: ${err.message}`); }
 }
 console.log(fallos ? `\n${fallos} comprobaciones fallaron.` : '\nTodo correcto.');
 process.exit(fallos ? 1 : 0);
