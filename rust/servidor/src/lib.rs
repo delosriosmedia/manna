@@ -47,6 +47,7 @@ use std::{
     fs,
     future::Future,
     io,
+    net::Ipv4Addr,
     ops::Deref,
     path::PathBuf,
     pin::Pin,
@@ -120,6 +121,8 @@ pub struct Nucleo {
     pub id: String,
     /// La clave de este arranque: sin su cookie, ni apagar ni reiniciar (sección 4 del plan).
     pub clave_arranque: String,
+    pub nombre_red: String,
+    pub(crate) ips_locales: watch::Sender<Vec<Ipv4Addr>>,
     pub ajustes: Almacen,
     pub estado: Estado,
     pub tiempo_real: TiempoReal,
@@ -160,6 +163,9 @@ impl App {
         // Lo que se sube desde la app se guarda aquí y se sirve por /media/.
         let subidas = datos.join("media");
         fs::create_dir_all(&subidas)?;
+        let mut ips_locales: Vec<Ipv4Addr> = manna_borde::red::interfaces_crudas(false).into_iter().map(|(_, ip, _)| ip).collect();
+        ips_locales.sort_unstable();
+        ips_locales.dedup();
         let estado = Estado::default();
         let app = App(Arc::new(Nucleo {
             tiempo_real: TiempoReal::nuevo(&estado),
@@ -172,6 +178,8 @@ impl App {
             web,
             id,
             clave_arranque,
+            nombre_red: manna_borde::nombre_red(),
+            ips_locales: watch::Sender::new(ips_locales),
             ajustes,
             contenido: watch::Sender::new(contenido),
             acciones: Mutex::default(),
@@ -245,6 +253,19 @@ impl App {
         fs::create_dir_all(&nuevo.biblias)?;
         self.contenido.send_replace(nuevo);
         Ok(())
+    }
+
+    /// Mantiene las IPv4 locales en memoria para comprobar `Host` sin bloquear cada petición.
+    pub(crate) fn poner_ips_locales(&self, mut ips: Vec<Ipv4Addr>) {
+        ips.sort_unstable();
+        ips.dedup();
+        self.ips_locales.send_if_modified(|actual| {
+            if *actual == ips {
+                return false;
+            }
+            *actual = ips;
+            true
+        });
     }
 
     /// Si otro Manna con el mismo nombre funciona en este equipo o en la red.

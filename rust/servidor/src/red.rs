@@ -166,6 +166,7 @@ pub(crate) fn armar_redes(interfaces: &[Interfaz], puerto: u16) -> Vec<Value> {
 }
 
 fn refrescar(app: &App, info: InfoServidor, anuncio: &Mutex<Option<Anuncio>>, interfaces: &[Interfaz]) {
+    app.poner_ips_locales(interfaces.iter().map(|i| i.direccion).collect());
     let direcciones: Vec<String> = interfaces.iter().map(|i| origen(&i.direccion.to_string(), info.puerto)).collect();
     let redes = armar_redes(interfaces, info.puerto);
     let hostname = bloquear(anuncio).as_ref().and_then(Anuncio::nombre);
