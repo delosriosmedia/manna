@@ -17,7 +17,7 @@ Según las secciones 4, 5, 6 y 8 de `docs/plan-escritorio-rust.md`:
 ### Entran en fases posteriores (sus pruebas C1 se añaden al empezar cada fase)
 
 - **E4 (red local robusta):** `system.recheck` («un solo Manna a la vez»), con su prueba en `c1-un-solo-manna.test.js`.
-- **E5 (himnario, medios, páginas web y programas):**
+- **E5 (himnario, medios, páginas web y programas)** — sus pruebas están en `c1-himnario`, `c1-medios`, `c1-paginas` y `c1-programas`, pendientes en Manna rust hasta su parte de E5:
   - Programas y disco: `tools.scan`, `tools.install`, `system.clean`, `GET /api/system/disk`.
   - Himnario: `hymns.favorite`, `order.setTrack` (solo aplica a elementos `song`), `GET /api/hymns`, `GET /api/hymns/search`, `GET /api/hymns/:number`, `GET /api/hymns/:number/pista.mp4`.
   - Medios: `media.rename`, `media.fit`, `media.youtube`, `media.youtubeMany`, `media.retry`, `media.subtitlesRemove`, `media.remove`, `media.categoryAdd`, `media.categoryRename`, `media.categoryRemove`, `media.categoryMove`, `media.order`, `media.categoryOrder`, `POST /api/media/images`, `POST /api/media/images/:id/thumb`, `POST /api/media/youtube/enlaces`, `POST /api/media/clips`, `POST /api/media/clips/:id/thumb`, `POST /api/media/clips/:id/subtitles`, `POST /api/media/clips/:id/original`.
