@@ -32,6 +32,8 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 const ESPERA_SONDEO: Duration = Duration::from_millis(50);
 // yt-dlp en Mac se desempaqueta en cada arranque y puede tardar ~9 s en responder su versión.
 const TIMEOUT_DETECTAR: Duration = Duration::from_secs(30);
@@ -469,6 +471,30 @@ impl Programas {
             .map_err(HttpError::interno)
     }
 
+    /// Lanza un programa con prioridad baja para no quitarle recursos a la proyección.
+    pub fn lanzar_baja_prioridad<I, S>(&self, id: &str, binario: Option<&str>, args: I) -> Result<Child, HttpError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        #[cfg(windows)]
+        {
+            let mut orden = self.comando(id, binario, args)?;
+            orden.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+            orden.spawn().map_err(HttpError::interno)
+        }
+        #[cfg(unix)]
+        {
+            let hijo = self.lanzar(id, binario, args)?;
+            bajar_prioridad(hijo.id());
+            Ok(hijo)
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            self.lanzar(id, binario, args)
+        }
+    }
+
     fn publicar(&self) {
         let encontrados = bloquear(&self.0.encontrados).clone();
         let instalando = bloquear(&self.0.instalando).clone();
@@ -611,10 +637,56 @@ fn preparar_comando(orden: &mut Command) {
     }
 }
 
-/// Cierra un proceso lanzado por `lanzar` junto con todos sus hijos.
+#[cfg(unix)]
+fn bajar_prioridad(pid: u32) {
+    const PRIO_PROCESS: std::ffi::c_int = 0;
+    const PRIO_PGRP: std::ffi::c_int = 1;
+    const PRIORIDAD_BAJA: std::ffi::c_int = 10;
+    unsafe extern "C" {
+        fn setpriority(which: std::ffi::c_int, who: std::ffi::c_uint, prio: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    if pid <= 1 {
+        return;
+    }
+    // unsafe: baja la prioridad del grupo propio sin añadir dependencias.
+    unsafe {
+        if setpriority(PRIO_PGRP, pid, PRIORIDAD_BAJA) != 0 {
+            setpriority(PRIO_PROCESS, pid, PRIORIDAD_BAJA);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn enviar_senal_grupo(pid: u32, senal: std::ffi::c_int) -> bool {
+    unsafe extern "C" {
+        fn kill(pid: std::ffi::c_int, sig: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    let Some(pgid) = std::ffi::c_int::try_from(pid).ok().filter(|&p| p > 1) else {
+        return false;
+    };
+    // unsafe: señal POSIX sobre el grupo propio del proceso lanzado sin añadir dependencias.
+    unsafe { kill(-pgid, senal) == 0 }
+}
+
+/// Congela el grupo de procesos de un hijo lanzado por `lanzar` (SIGSTOP en Mac y Linux).
+#[cfg(unix)]
+pub fn congelar_grupo(pid: u32) -> bool {
+    // En macOS SIGSTOP es 17; en Linux, 19.
+    const SIGSTOP: std::ffi::c_int = if cfg!(target_os = "macos") { 17 } else { 19 };
+    enviar_senal_grupo(pid, SIGSTOP)
+}
+
+/// Reanuda un grupo de procesos congelado (SIGCONT en Mac y Linux).
+#[cfg(unix)]
+pub fn seguir_grupo(pid: u32) -> bool {
+    // En macOS SIGCONT es 19; en Linux, 18.
+    const SIGCONT: std::ffi::c_int = if cfg!(target_os = "macos") { 19 } else { 18 };
+    enviar_senal_grupo(pid, SIGCONT)
+}
+
+/// Cierra por PID el árbol de un proceso lanzado por `lanzar`, sin bloquear al dueño de `Child`.
 #[cfg(windows)]
-pub fn cerrar_arbol(hijo: &mut Child) {
-    let pid = hijo.id();
+pub fn cerrar_arbol_pid(pid: u32) {
     let mut matar = Command::new("taskkill");
     matar
         .args(["/T", "/F", "/PID", &pid.to_string()])
@@ -625,30 +697,23 @@ pub fn cerrar_arbol(hijo: &mut Child) {
     if let Ok(mut tk) = matar.spawn() {
         let _ = tk.wait();
     }
-    let _ = hijo.kill();
-    let _ = hijo.wait();
 }
 
-/// Cierra un proceso lanzado por `lanzar` junto con todos sus hijos.
+/// Cierra por PID el grupo de un proceso lanzado por `lanzar`, descongelándolo antes si hacía falta.
 #[cfg(unix)]
-pub fn cerrar_arbol(hijo: &mut Child) {
+pub fn cerrar_arbol_pid(pid: u32) {
     const SIGKILL: std::ffi::c_int = 9;
-    unsafe extern "C" {
-        fn kill(pid: std::ffi::c_int, sig: std::ffi::c_int) -> std::ffi::c_int;
-    }
-    if let Some(pgid) = std::ffi::c_int::try_from(hijo.id()).ok().filter(|&p| p > 1) {
-        // unsafe: llamada POSIX kill(-pgid, SIGKILL) sobre el grupo propio del hijo sin añadir dependencias.
-        unsafe {
-            kill(-pgid, SIGKILL);
-        }
-    }
-    let _ = hijo.kill();
-    let _ = hijo.wait();
+    let _ = seguir_grupo(pid);
+    let _ = enviar_senal_grupo(pid, SIGKILL);
 }
 
-/// Cierra un proceso lanzado por `lanzar` junto con todos sus hijos.
+/// Cierra por PID el árbol de un proceso lanzado por `lanzar`.
 #[cfg(not(any(windows, unix)))]
+pub fn cerrar_arbol_pid(_pid: u32) {}
+
+/// Cierra un proceso lanzado por `lanzar` junto con todos sus hijos.
 pub fn cerrar_arbol(hijo: &mut Child) {
+    cerrar_arbol_pid(hijo.id());
     let _ = hijo.kill();
     let _ = hijo.wait();
 }

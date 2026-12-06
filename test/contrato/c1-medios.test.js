@@ -5,7 +5,6 @@ import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
 import { makePng } from '../../scripts/lib/png.mjs';
 
 const SIN_PERMISO = 'Esta función no tiene permiso para hacer eso.';
-const SKIP_P5 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 5' };
 const SKIP_P6 = { skip: BAJO_PRUEBA === 'rust' && 'pendiente en Manna rust: E5, parte 6' };
 
 // Cabecera JPEG mínima (SOI + SOF0 de 16 × 16 + EOI) para probar las rutas de miniatura sin dependencias.
@@ -220,7 +219,7 @@ test('categorías y orden de medios: crear, renombrar, mover, ordenar y quitar',
   }
 });
 
-test('videos y audios sin ffmpeg: subir, miniatura, subtítulos, original y reintentar', SKIP_P5, async () => {
+test('videos y audios sin ffmpeg: subir, miniatura, subtítulos, original y reintentar', async () => {
   const m = await arrancar();
   try {
     const cookie = await m.entrar();

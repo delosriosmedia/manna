@@ -338,6 +338,12 @@ impl Himnario {
         bloquear(&self.medidas).insert(numero, medidas);
         medidas
     }
+
+    /// Archivo de video del himno para generar su copia de vista previa en celulares.
+    pub fn archivo_vista_previa(&self, app: &App, datos: &Value) -> Option<PathBuf> {
+        let himno = self.buscar_himno(numero_de(&datos["number"])?)?;
+        Some(app.contenido.borrow().himnario.join("videos").join(&himno.archivo))
+    }
 }
 
 fn url_de(himno: &Himno) -> String {
@@ -932,13 +938,18 @@ impl Tipo for TipoCanto {
         let pista = pista_valida(&datos["track"]);
         let duracion = self.himnario.duracion_de(&himno);
         let sin_pista = self.himnario.por_que_sin_pista(&self.app, &himno);
+        let ruta_video = self.app.contenido.borrow().himnario.join("videos").join(&himno.archivo);
+        let previa = self
+            .app
+            .servicio::<crate::modulos::medios::vista_previa::VistasPrevias>()
+            .and_then(|vp| vp.url_para(&ruta_video));
         if pista == "instrumental" {
             if let Some(motivo) = sin_pista {
                 return Some(valor!({
                     "number": himno.numero,
                     "title": himno.titulo,
                     "duration": duracion,
-                    "preview": null,
+                    "preview": previa,
                     "unavailable": motivo,
                 }));
             }
@@ -948,7 +959,7 @@ impl Tipo for TipoCanto {
             "number": himno.numero,
             "title": himno.titulo,
             "duration": duracion,
-            "preview": null,
+            "preview": previa,
             "track": pista,
             "url": url_de(&himno),
             "instrumental": instrumental,

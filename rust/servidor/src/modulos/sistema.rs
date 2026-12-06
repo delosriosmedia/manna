@@ -55,13 +55,16 @@ pub fn registrar(app: &App) -> Router<App> {
             .map_err(HttpError::interno)?;
         let mut total = 0usize;
         let mut fallos = 0usize;
-        if grupo == "images" {
-            let ids: Vec<String> = app
-                .estado
-                .leer("media")["images"]
-                .as_array()
-                .into_iter()
-                .flatten()
+        let listas: &[&str] = match grupo.as_str() {
+            "images" => &["images"],
+            "clips" => &["videos", "audios"],
+            _ => &[],
+        };
+        if !listas.is_empty() {
+            let media = app.estado.leer("media");
+            let ids: Vec<String> = listas
+                .iter()
+                .flat_map(|clave| media[*clave].as_array().into_iter().flatten())
                 .filter(|m| m["source"] != "folder")
                 .filter_map(|m| m["id"].as_str().map(String::from))
                 .collect();
@@ -77,7 +80,7 @@ pub fn registrar(app: &App) -> Router<App> {
                 fallos = total;
             }
         }
-        // shortcut: los demás grupos no borran hasta sus partes (E5 partes 5 a 7 y E6).
+        // shortcut: los demás grupos no borran hasta sus partes (E5 partes 6 y 7, y E6).
         crate::modulos::orden::podar(&app);
         crate::modulos::proyeccion::podar(&app);
         let dir = app.datos.clone();
