@@ -8,7 +8,7 @@ mod pantallas;
 
 use manna_servidor::ventana::{arrancar, Arranque};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 // En Windows, la app y todo lo que lanza van en un «job» que Windows cierra entero cuando la app termina, de cualquier forma.
 #[cfg(windows)]
@@ -39,11 +39,27 @@ fn main() {
     let en_ventana = std::env::args().any(|a| a == "--en-ventana");
     let app = tauri::Builder::default()
         .setup(move |app| {
+            // La ventana (y WebView2, que tarda en arrancar) se crea ya, mientras el servidor busca otro Manna en la red
+            // antes de abrir su puerto (cerca de 1 s): así los dos tiempos se pisan en vez de sumarse (E5, parte 1).
+            let ventana = principal(app.handle(), en_ventana)?;
             let h = app.handle().clone();
-            let arranque = arrancar(move |_| h.exit(0))?;
-            principal(app.handle(), &arranque, en_ventana)?;
-            pantallas::vigilar(app.handle().clone(), arranque.app(), arranque.puerto);
-            app.manage(arranque);
+            std::thread::spawn(move || {
+                let salir = h.clone();
+                match arrancar(move |_| salir.exit(0)) {
+                    Ok(arranque) => {
+                        let entrada = Url::parse(&arranque.entrada).expect("el servidor da una dirección válida");
+                        if let Err(e) = ventana.navigate(entrada) {
+                            eprintln!("No se pudo abrir el control: {e}");
+                        }
+                        pantallas::vigilar(h.clone(), arranque.app(), arranque.puerto);
+                        h.manage(arranque);
+                    }
+                    Err(e) => {
+                        eprintln!("No se pudo abrir Manna: {e}");
+                        h.exit(1);
+                    }
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -57,10 +73,10 @@ fn main() {
     });
 }
 
-fn principal(app: &AppHandle, arranque: &Arranque, en_ventana: bool) -> tauri::Result<()> {
-    // La dirección de un solo uso deja la cookie de la clave y lleva a /control (sección 4).
-    let entrada = Url::parse(&arranque.entrada).expect("el servidor da una dirección válida");
-    let mut ventana = WebviewWindowBuilder::new(app, "principal", WebviewUrl::External(entrada)).title("Manna");
+/// Abre con la página propia de la app (vacía, con el fondo de Manna); cuando el servidor está listo, navega a la dirección
+/// de un solo uso, que deja la cookie de la clave y lleva a /control (sección 4).
+fn principal(app: &AppHandle, en_ventana: bool) -> tauri::Result<WebviewWindow> {
+    let mut ventana = WebviewWindowBuilder::new(app, "principal", WebviewUrl::App("index.html".into())).title("Manna");
     if en_ventana {
         ventana = ventana.inner_size(1000.0, 700.0).focused(false);
     }
@@ -82,7 +98,7 @@ fn principal(app: &AppHandle, arranque: &Arranque, en_ventana: bool) -> tauri::R
         #[cfg(not(target_os = "macos"))]
         ventana.set_fullscreen(true)?;
     }
-    Ok(())
+    Ok(ventana)
 }
 
 /// Pide apagar el servidor; cuando termina, él cierra la app. Si se atascara, la app sale sola a los 15 s.
@@ -93,5 +109,8 @@ fn apagar(app: &AppHandle) {
             std::thread::sleep(Duration::from_secs(15));
             std::process::exit(0);
         });
+    } else {
+        // Cerrada antes de que el servidor estuviera listo: no hay nada que guardar.
+        app.exit(0);
     }
 }
