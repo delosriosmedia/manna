@@ -762,3 +762,57 @@ dialog { color: var(--ink); }
 .blk .vol-amount { font-family: var(--mono); font-size: var(--t-xs); font-weight: 400; font-variant-numeric: tabular-nums; min-width: 4.2ch; text-align: right; color: var(--ink); }
 .blk .vol-nobody { display: none; } /* el aviso largo no cabe aquí: el sonido de la ventana principal lo decide el servidor */
 #ajustes a.btn { text-decoration: none; justify-self: start; }
+
+/* ---- Las piezas de Manna que se reutilizan (pensadas para app.css): las mismas fichas, en claro y en oscuro ---- */
+:root { --font: var(--sans); --canvas: var(--bg); --r-pill: 999px; --scrim: rgba(0, 0, 0, 0.75); --control: var(--h-sm); }
+.muted { color: var(--ink2); }
+.row { display: flex; gap: 8px; align-items: center; }
+/* Botón sin variante: con borde, como .btn-line; primary es la acción (azul), on lo elegido y danger, en negro */
+.btn:not(.btn-acc, .btn-ink, .btn-soft, .btn-line, .primary, .on, .danger) { background: var(--panel); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2); min-height: var(--h-sm); padding: 0 14px; font-size: var(--t-sm); }
+.btn.primary { background: var(--acc); color: var(--on-acc); }
+.btn.on { background: var(--sel); color: var(--on-sel); }
+.btn.danger { background: var(--sel); color: var(--on-sel); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+@media (hover: hover) and (pointer: fine) {
+  .btn:not(.btn-acc, .btn-ink, .btn-soft, .btn-line, .primary, .on, .danger):hover:not(:disabled) { background: var(--well); }
+  .btn.primary:hover:not(:disabled) { background: var(--acc-hover); }
+}
+.icon-btn { position: relative; width: var(--h-sm); height: var(--h-sm); border-radius: 50%; display: inline-grid; place-items: center; flex: none; color: var(--ink); background: var(--well); transition: background-color 150ms var(--ease), transform 140ms var(--ease); }
+.icon-btn.sm { width: 32px; height: 32px; }
+.icon-btn.on { background: var(--sel); color: var(--on-sel); }
+.icon-btn:disabled { opacity: 0.4; cursor: default; }
+.icon-btn:active:not(:disabled) { transform: scale(0.94); }
+@media (hover: hover) and (pointer: fine) { .icon-btn:hover:not(:disabled):not(.on) { background: var(--well2); } }
+.select { font: inherit; font-size: var(--t-sm); min-height: var(--h-sm); padding: 0 12px; border-radius: 999px; border: 0; background: var(--well); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2); }
+input[type='range']:not(.rng) { -webkit-appearance: none; appearance: none; height: 32px; background: transparent; cursor: pointer; min-width: 60px; }
+input[type='range']:not(.rng)::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--ctl); }
+input[type='range']:not(.rng)::-moz-range-track { height: 4px; border-radius: 4px; background: var(--ctl); }
+input[type='range']:not(.rng)::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18), 0 1px 4px rgba(0, 0, 0, 0.25); }
+input[type='range']:not(.rng)::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18), 0 1px 4px rgba(0, 0, 0, 0.25); }
+/* menu() de dom.js */
+.menu { position: fixed; z-index: 40; min-width: 200px; max-width: min(360px, calc(100vw - 16px)); max-height: 60vh; overflow: auto; display: grid; gap: 2px; padding: 6px; border-radius: var(--r-in); background: var(--pop-bg); box-shadow: var(--shadow-pop); color: var(--ink); }
+.menu button { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 12px; border-radius: var(--r-xs); text-align: left; font-size: var(--t-sm); }
+.menu button small { margin-left: auto; padding-left: 12px; font-size: var(--t-xs); color: var(--ink2); }
+.menu button:disabled { opacity: 0.4; }
+.menu hr { border: 0; height: 1px; margin: 4px 6px; background: var(--line2); }
+@media (hover: hover) and (pointer: fine) { .menu button:hover:not(:disabled) { background: var(--well); } }
+/* Los versículos del capítulo al aire (bible/onair.js) */
+.verse-pop { width: 320px; padding: 12px; gap: 8px; }
+.verse-pop .vp-head { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; }
+.verse-pop .vp-title { text-align: center; font-weight: 500; }
+.verse-pop .vp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; overflow: auto; }
+.verse-pop .vp-n { justify-content: center; min-height: 36px; padding: 0; border-radius: 999px; background: var(--well); font-family: var(--mono); }
+.verse-pop .vp-n.live { background: var(--live); color: #fff; }
+.verse-pop .vp-hint { font-size: var(--t-xs); color: var(--ink2); }
+/* dialog() de dom.js */
+.modal-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: var(--veil); }
+.modal { width: min(480px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 20px 24px 24px; border-radius: var(--r-panel); background: var(--pop-bg); box-shadow: var(--shadow-pop); color: var(--ink); display: grid; gap: 14px; }
+.modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.modal-header h2 { font-size: var(--t-lg); font-weight: 500; letter-spacing: -0.01em; }
+.modal-body { display: grid; gap: 12px; font-size: var(--t-sm); }
+.modal-body p { color: var(--ink2); }
+/* El aviso de guard() y de las piezas (toast de dom.js) */
+#toast { position: fixed; left: 50%; bottom: 24px; z-index: 60; transform: translate(-50%, 12px); max-width: min(560px, calc(100vw - 32px)); padding: 10px 18px; border-radius: 999px; background: var(--sel); color: var(--on-sel); font-size: var(--t-sm); box-shadow: var(--shadow-pop); opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease), transform 160ms var(--ease); }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* En la zona de 1280 o menos, los mandos del pasaje van junto a su icono, como los segmentos del prototipo */
+@container aircol (max-width: 640px) { .zctl.en-cabeza, .zctl.en-cabeza .bible-bar { margin-left: 0; justify-content: flex-start; } }

@@ -140,6 +140,43 @@ try {
   check('… y claro, y se recuerda en la dirección', await hasta("document.documentElement.dataset.theme === 'light' && location.hash.includes('tema=claro')"));
   await tecla('Escape');
 
+  // ---- T2: la zona de mandos, con las órdenes reales ----
+  paso = 'T2';
+  await pulsar('[data-modulo="orden"]');
+  await hasta("document.querySelector('.stepper')");
+  await pulsar('[data-act="step"][data-d="1"]');
+  check('› pasa al versículo siguiente (projection.step)', await hastaQue(enAire(juan.id, 1)));
+  check('en el último paso, › no salta a otro elemento del orden', await hasta("document.querySelector('[data-act=\"step\"][data-d=\"1\"]')?.getAttribute('aria-disabled') === 'true' && document.querySelector('.stepper .end')?.textContent.includes('Romanos')"));
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('ArrowRight');
+  await sleep(400);
+  check('→ tampoco salta: sigue Juan 3:17', enAire(juan.id, 1)(await estado()));
+  await tecla('ArrowLeft');
+  check('← vuelve al versículo anterior', await hastaQue(enAire(juan.id, 0)));
+  await pulsar('.srow[data-paso="1"]');
+  check('tocar una fila de los pasos la pone al aire', await hastaQue(enAire(juan.id, 1)));
+  await tecla('b', { shift: true });
+  check('Mayús+B pone la pantalla en negro', await hastaQue((s) => s.projection.mode === 'black'));
+  check('… y la vista y el estado lo dicen, sin rojo', await hasta("document.querySelector('.air-h .st-negro') && !document.querySelector('.air-h .st-aire') && document.querySelector('.mt[aria-pressed=\"true\"]')?.textContent.includes('Negro')"));
+  await tecla('b', { shift: true });
+  check('Mayús+B otra vez vuelve al aire', await hastaQue((s) => s.projection.mode === 'live'));
+  await pulsar('.mt[aria-keyshortcuts="Shift+C"]');
+  check('«Solo fondo» deja solo el fondo', await hastaQue((s) => s.projection.mode === 'clear'));
+  await tecla('c', { shift: true });
+  check('Mayús+C lo quita', await hastaQue((s) => s.projection.mode === 'live'));
+  await m.accion(cookie, 'projection.show', verso(45, 8, 28));
+  check('tras un salto, «Volver» ofrece lo de antes con su cuenta', await hasta("document.querySelector('.undo-b.on')?.textContent.includes('Volver a Juan 3:16') && /\\d s/.test(document.querySelector('.undo-b .cnt').textContent)"));
+  await pulsar('.undo-b');
+  check('«Volver» lo deshace (projection.back)', await hastaQue(enAire(juan.id, 1)));
+  await run("const r = document.querySelector('.blk .volume input[type=range]'); r.value = 40; r.dispatchEvent(new Event('input', { bubbles: true })); return true;");
+  check('el volumen de Manna cambia (projection.volume)', await hastaQue((s) => Math.abs((s.live.volume ?? 1) - 0.4) < 0.01));
+  await m.accion(cookie, 'layers.set', { n: 1, kind: 'clock', data: { type: 'hora' }, visible: true });
+  await hasta("document.querySelector('.cchip[data-capa=\"1\"]')");
+  await pulsar('.cchip[data-capa="1"]');
+  check('el interruptor de una capa la apaga (layers.visible)', await hastaQue((s) => s.layers.slots[0].visible === false));
+  check('… y lo dice', await hasta("document.querySelector('.cchip[data-capa=\"1\"]')?.getAttribute('aria-checked') === 'false'"));
+  check('los mandos del tipo al aire están en la zona (versión del pasaje)', await run("return Boolean(document.querySelector('#r-zona .live-controls .bible-bar'))"));
+
   await sleep(300);
   check('las pruebas de uso, sin errores de JavaScript', !errores().length, errores());
   limpiar();
