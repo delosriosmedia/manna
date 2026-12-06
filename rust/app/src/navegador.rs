@@ -550,17 +550,23 @@ fn sin_notificaciones(_: Webview, permiso: PermissionKind) -> PermissionResponse
 }
 
 /// WebView2 no guarda contraseñas (viene apagado, se deja dicho) ni autorrellena; en Mac, WKWebView no hace ninguna
-/// de las dos (eso es de Safari).
+/// de las dos (eso es de Safari). Y bloquea los rastreadores en modo estricto (decisión 89, E7 parte 7): en el PC de Leidy,
+/// una página de noticias con publicidad pasó de unos 1.240 a 750 MB y de 20 a 10 procesos; YouTube, igual.
 #[cfg(windows)]
 fn sin_contrasenas(wv: &Webview) {
     let _ = wv.with_webview(|w| {
-        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile3, ICoreWebView2Settings4, ICoreWebView2_13, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT};
         use windows_core::Interface;
         // unsafe: COM de WebView2 en el hilo principal, donde corre `with_webview`.
         unsafe {
-            let Ok(ajustes) = w.controller().CoreWebView2().and_then(|c| c.Settings()).and_then(|s| s.cast::<ICoreWebView2Settings4>()) else { return };
-            let _ = ajustes.SetIsPasswordAutosaveEnabled(false);
-            let _ = ajustes.SetIsGeneralAutofillEnabled(false);
+            let Ok(core) = w.controller().CoreWebView2() else { return };
+            if let Ok(ajustes) = core.Settings().and_then(|s| s.cast::<ICoreWebView2Settings4>()) {
+                let _ = ajustes.SetIsPasswordAutosaveEnabled(false);
+                let _ = ajustes.SetIsGeneralAutofillEnabled(false);
+            }
+            if let Ok(perfil) = core.cast::<ICoreWebView2_13>().and_then(|c| c.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile3>()) {
+                let _ = perfil.SetPreferredTrackingPreventionLevel(COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT);
+            }
         }
     });
 }
