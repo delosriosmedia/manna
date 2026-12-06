@@ -17,6 +17,14 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-06 · Claude Code · Claude Opus 5.5 (fase E5 de Manna rust, de la parte 0 al cierre)
+
+Rama: `app` · Commits: de `e474218` a este (merges `9827ddf`, `eed1caf`, `3bd78ef`, `4ca816e`, `a06df2a`, `1791c7c` y `64e009b`)
+
+- Hecho: E5 entera, cada parte en su rama `e5-*` juntada a `app`. Escribieron Gemini 4 Neon por `agy` (partes 2 a 6, en medium o high según la parte) y Sonnet 5.5 de Antigravity (la 8). Opus revisó, arregló y probó. La parte 7 (páginas) la hizo la sesión «Manna - Proyección para la Iglesia» y se juntó aquí. Arreglos de la revisión: el SHA-1 hecho a mano cambiado por el de `ring`; `orden::podar` borraba de todos los órdenes los elementos de tipos que Manna rust aún no tiene (se vio con un orden de Manna web); un paso de «Letras sin música» contaba como salto; la pantalla que suena ya no pasa a lo ligero. En `test/contrato/c2-datos.test.js`, el PIN en claro se busca como valor: fallaba por azar en GitHub.
+- Cierre en el PC de Leidy, con su segunda pantalla y con permiso del dueño: ver la parte 9 y el cierre de E5 en `docs/plan-escritorio-rust.md`. Por la medida, el dueño subió el umbral del fondo del control a 2 % en 10 s. El cortafuegos de Windows preguntó una vez por la app de prueba (se pulsó «Cancelar»); sus dos reglas se quitaron al limpiar, con su permiso. El PC quedó sin nada de esta sesión.
+- Para el siguiente: E6 espera la aprobación del dueño. Pendientes, en el cierre de E5. La otra sesión deja `contrato-intermitencia` y `paginas-cabeceras` para juntar.
+
 ## 2026-12-05 · Claude Code · Claude Fable 5.2 (la escucha en vivo: investigación y plan)
 
 Rama: `app` · Commits: `7ae64df` y el de los informes

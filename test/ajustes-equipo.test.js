@@ -3,44 +3,52 @@ import assert from 'node:assert/strict';
 import { rachaLenta, ventanaCuadros } from '../web/core/ajustes-equipo.js';
 
 // Una muestra por segundo, a 30 cuadros por segundo, con los perdidos que se indiquen por segundo.
-function medir(perdidosPorSegundo, { segundos = 6, porSegundo = 30 } = {}) {
+function medir(perdidosPorSegundo, { segundos = 11, porSegundo = 30 } = {}) {
   const ventana = ventanaCuadros();
   let ultimo;
   for (let s = 0; s <= segundos; s++) ultimo = ventana.muestra({ t: s * 1000, total: s * porSegundo, perdidos: Math.round(s * perdidosPorSegundo) });
   return ultimo;
 }
 
-test('menos del 1 % de cuadros perdidos no ajusta nada', () => {
-  const r = medir(0.2); // 0,67 %
+test('menos del 2 % de cuadros perdidos no ajusta nada', () => {
+  const r = medir(0.5); // 1,67 %
   assert.equal(r.decide, true);
   assert.equal(r.ajusta, false);
 });
 
-test('más del 1 % durante 5 s ajusta', () => {
-  const r = medir(0.6); // 2 %
+test('más del 2 % durante 10 s ajusta', () => {
+  const r = medir(0.9); // 3 %
   assert.equal(r.ajusta, true);
-  assert.ok(r.porcentaje > 1);
+  assert.ok(r.porcentaje > 2);
 });
 
-test('antes de cumplirse los 5 s no decide', () => {
+test('antes de cumplirse los 10 s no decide', () => {
   const ventana = ventanaCuadros();
   let r;
-  for (let s = 0; s <= 4; s++) r = ventana.muestra({ t: s * 1000, total: s * 30, perdidos: s * 3 });
+  for (let s = 0; s <= 9; s++) r = ventana.muestra({ t: s * 1000, total: s * 30, perdidos: s * 3 });
   assert.equal(r.decide, false);
   assert.equal(r.ajusta, false);
 });
 
 test('con menos de 60 cuadros en la ventana no decide', () => {
-  const r = medir(0.5, { porSegundo: 10 }); // 50 cuadros en 5 s
+  const r = medir(0.5, { porSegundo: 5 }); // 50 cuadros en 10 s
   assert.equal(r.decide, false);
   assert.equal(r.ajusta, false);
 });
 
 test('un video nuevo (contadores a cero) reinicia la ventana', () => {
   const ventana = ventanaCuadros();
-  for (let s = 0; s <= 5; s++) ventana.muestra({ t: s * 1000, total: s * 30, perdidos: s * 5 });
-  const r = ventana.muestra({ t: 6000, total: 10, perdidos: 0 });
+  for (let s = 0; s <= 10; s++) ventana.muestra({ t: s * 1000, total: s * 30, perdidos: s * 5 });
+  const r = ventana.muestra({ t: 11000, total: 10, perdidos: 0 });
   assert.equal(r.decide, false);
+});
+
+test('4 cuadros sueltos en 10 s (1,1 %), como en el PC de Leidy, no ajustan', () => {
+  const ventana = ventanaCuadros();
+  let r;
+  for (let s = 0; s <= 10; s++) r = ventana.muestra({ t: s * 1000, total: s * 35, perdidos: (s >= 4 ? 2 : 0) + (s >= 8 ? 2 : 0) });
+  assert.equal(r.decide, true);
+  assert.equal(r.ajusta, false);
 });
 
 test('9 cuadros lentos seguidos no bastan', () => {

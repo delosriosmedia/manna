@@ -6,6 +6,8 @@ import { prefs } from './prefs.js';
 const AJUSTES = ['fondo', 'cristal'];
 // Al abrir, los primeros cuadros siempre tardan (cargar y dibujar todo): no cuentan.
 const GRACIA_MS = 10_000;
+// Un video que empieza o sigue pierde cuadros mientras se pone en marcha (12 en 4 s en el PC de Leidy): no cuentan.
+const ARRANQUE_MS = 5000;
 const MODOS = ['auto', 'completo', 'ligero'];
 const AVISOS = {
   fondo: 'Este equipo va justo: el fondo del control pasó a la copia ligera. Ajustes › Este equipo.',
@@ -15,8 +17,10 @@ const AVISOS = {
 // ---- Lógica pura ----
 
 // Muestras { t (ms), total, perdidos } (los contadores de getVideoPlaybackQuality) cada segundo. Dice si en los
-// últimos 5 s se perdió más del 1 % de los cuadros; con menos de 60 cuadros en la ventana no decide.
-export function ventanaCuadros({ ventanaMs = 5000, minimo = 60, umbral = 0.01 } = {}) {
+// últimos 10 s se perdió más del 2 % de los cuadros; con menos de 60 cuadros en la ventana no decide. El PC de Leidy
+// pierde 1 o 2 sueltos cada pocos segundos (0,48 % en un minuto, hasta 1,13 % en 10 s) y el ajuste no lo mejora:
+// ahí no debe encenderse (decisión del dueño, 2026-12-06).
+export function ventanaCuadros({ ventanaMs = 10_000, minimo = 60, umbral = 0.02 } = {}) {
   let muestras = [];
   return {
     reiniciar() { muestras = []; },
@@ -112,15 +116,25 @@ export function forzar(id, modo) {
 export function vigilarProyeccion(stageEl) {
   canal();
   const ventana = ventanaCuadros();
+  const desde = new Map(); // cuándo empezó a reproducirse cada video, para dejarle su arranque
+  let medidos = '';
   setInterval(() => {
+    const ahora = performance.now();
     const reproduciendo = [...(stageEl || document).querySelectorAll('video')].filter((v) => !v.paused && !v.ended && v.readyState > 2);
+    for (const video of [...desde.keys()]) if (!reproduciendo.includes(video)) desde.delete(video);
+    for (const video of reproduciendo) if (!desde.has(video)) desde.set(video, ahora);
+    const listos = reproduciendo.filter((video) => ahora - desde.get(video) >= ARRANQUE_MS);
     // Oculta o sin video al aire no hay nada que medir, y lo anterior ya no vale.
-    if (!reproduciendo.length || document.visibilityState !== 'visible' || !necesitaMedir('fondo')) {
+    if (!listos.length || document.visibilityState !== 'visible' || !necesitaMedir('fondo')) {
       ventana.reiniciar();
+      medidos = '';
       return;
     }
-    const suma = { t: performance.now(), total: 0, perdidos: 0 };
-    for (const video of reproduciendo) {
+    // Si cambia qué videos se miden, lo contado hasta ahora ya no vale.
+    const cuales = listos.map((video) => video.currentSrc).join('|');
+    if (cuales !== medidos) { ventana.reiniciar(); medidos = cuales; }
+    const suma = { t: ahora, total: 0, perdidos: 0 };
+    for (const video of listos) {
       const calidad = video.getVideoPlaybackQuality?.();
       suma.total += calidad?.totalVideoFrames || 0;
       suma.perdidos += calidad?.droppedVideoFrames || 0;
