@@ -54,6 +54,10 @@ const TERMINAL_MAC: &str = "Abre la app Terminal (está en Aplicaciones, dentro 
 const YT_BASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const YT_LATEST: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 const NODE_BASE: &str = "https://nodejs.org/dist/latest-v24.x";
+const DECKCRAFT_CLI_BASE: &str = "https://github.com/delosriosmedia/deckcraft/releases/download/manna-cli-0.12.0-1";
+const DECKCRAFT_WEB_VERSION: &str = "manna-web-0.12.0-3";
+const DECKCRAFT_WEB_BASE: &str = "https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-3";
+const ARCHIVO_VERSION_CARPETA: &str = "version-manna.txt";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nivel {
@@ -109,6 +113,13 @@ impl Manual {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CarpetaPrograma {
+    nombre: &'static str,
+    entrada: &'static str,
+    version: &'static str,
+}
+
 struct Programa {
     id: &'static str,
     nombre: &'static str,
@@ -119,9 +130,10 @@ struct Programa {
     binarios: &'static [&'static str],
     version_args: &'static [&'static str],
     minimo: Option<u32>,
+    carpeta: Option<CarpetaPrograma>,
 }
 
-const CATALOGO: [Programa; 3] = [
+const CATALOGO: [Programa; 5] = [
     Programa {
         id: "ffmpeg",
         nombre: "ffmpeg",
@@ -132,6 +144,7 @@ const CATALOGO: [Programa; 3] = [
         binarios: &["ffmpeg", "ffprobe"],
         version_args: &["-version"],
         minimo: None,
+        carpeta: None,
     },
     Programa {
         id: "yt-dlp",
@@ -144,6 +157,7 @@ const CATALOGO: [Programa; 3] = [
         binarios: &["yt-dlp"],
         version_args: &["--version"],
         minimo: None,
+        carpeta: None,
     },
     Programa {
         id: "node",
@@ -155,6 +169,35 @@ const CATALOGO: [Programa; 3] = [
         binarios: &["node"],
         version_args: &["--version"],
         minimo: Some(22),
+        carpeta: None,
+    },
+    Programa {
+        id: "deckcraft",
+        nombre: "DeckCraft",
+        nivel: Nivel::Opcional,
+        proposito: "Convierte las presentaciones de PowerPoint y Keynote en diapositivas sin necesitar PowerPoint: un programa libre, de código abierto, que no abre ninguna ventana.",
+        actualizar: None,
+        enlace: "https://github.com/delosriosmedia/deckcraft",
+        binarios: &["deckcraft-cli"],
+        version_args: &["--version"],
+        minimo: None,
+        carpeta: None,
+    },
+    Programa {
+        id: "deckcraft-web",
+        nombre: "DeckCraft con animaciones",
+        nivel: Nivel::Opcional,
+        proposito: "Pasa las presentaciones de PowerPoint en el proyector con sus animaciones y transiciones, dentro de la ventana de Manna (debajo de las capas), en Windows y en Mac. Es la versión web de DeckCraft, en la copia de Manna.",
+        actualizar: None,
+        enlace: "https://github.com/delosriosmedia/deckcraft",
+        binarios: &[],
+        version_args: &[],
+        minimo: None,
+        carpeta: Some(CarpetaPrograma {
+            nombre: "deckcraft-web",
+            entrada: "index.html",
+            version: DECKCRAFT_WEB_VERSION,
+        }),
     },
 ];
 
@@ -184,6 +227,10 @@ fn manual_de(id: &str, plataforma: Plataforma) -> Manual {
             pasos: &["Instala el paquete \"yt-dlp\" con el gestor de programas de tu sistema."],
             orden: None,
         },
+        ("deckcraft" | "deckcraft-web", _) => Manual {
+            pasos: &["Pulsa «Instalar por mí»: Manna lo descarga de la copia de Manna en GitHub y comprueba que llegó entero."],
+            orden: None,
+        },
         _ => Manual {
             pasos: &[
                 "Descarga Node.js con el botón: elige la versión LTS e instálala normalmente.",
@@ -207,8 +254,26 @@ pub struct Descarga {
     pub pick: Option<String>,
     pub archivo: Option<String>,
     pub extraer: Vec<String>,
+    pub carpeta: Option<String>,
+    pub version: Option<String>,
     pub tamano: Option<String>,
     pub prueba: bool,
+}
+
+fn descarga_deckcraft_web() -> Descarga {
+    Descarga {
+        url: Some(format!("{DECKCRAFT_WEB_BASE}/deckcraft-web-manna.zip")),
+        sums: Some(format!("{DECKCRAFT_WEB_BASE}/SHA256SUMS.txt")),
+        sha256: None,
+        latest: None,
+        pick: None,
+        archivo: None,
+        extraer: Vec::new(),
+        carpeta: Some("deckcraft-web".into()),
+        version: Some(DECKCRAFT_WEB_VERSION.into()),
+        tamano: Some("15 MB".into()),
+        prueba: false,
+    }
 }
 
 fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Descarga> {
@@ -225,6 +290,8 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     pick: None,
                     archivo: None,
                     extraer: vec!["ffmpeg.exe".into(), "ffprobe.exe".into()],
+                    carpeta: None,
+                    version: None,
                     tamano: Some("115 MB".into()),
                     prueba: false,
                 },
@@ -239,6 +306,8 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     pick: None,
                     archivo: Some("yt-dlp.exe".into()),
                     extraer: Vec::new(),
+                    carpeta: None,
+                    version: None,
                     tamano: Some("18 MB".into()),
                     prueba: false,
                 },
@@ -253,10 +322,30 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     pick: Some(format!("node-v[0-9.]+-win-{arq}\\.zip")),
                     archivo: None,
                     extraer: vec!["node.exe".into()],
+                    carpeta: None,
+                    version: None,
                     tamano: Some("36 MB".into()),
                     prueba: false,
                 },
             );
+            // Copia de DeckCraft en versión fija para igualar conversión y proyección (decisión 93).
+            tabla.insert(
+                "deckcraft".into(),
+                Descarga {
+                    url: Some(format!("{DECKCRAFT_CLI_BASE}/deckcraft-cli-manna-windows-x64.zip")),
+                    sums: Some(format!("{DECKCRAFT_CLI_BASE}/SHA256SUMS.txt")),
+                    sha256: None,
+                    latest: None,
+                    pick: None,
+                    archivo: None,
+                    extraer: vec!["deckcraft-cli.exe".into()],
+                    carpeta: None,
+                    version: None,
+                    tamano: Some("45 MB".into()),
+                    prueba: false,
+                },
+            );
+            tabla.insert("deckcraft-web".into(), descarga_deckcraft_web());
         }
         Plataforma::Mac => {
             tabla.insert(
@@ -269,6 +358,8 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     pick: None,
                     archivo: Some("yt-dlp".into()),
                     extraer: Vec::new(),
+                    carpeta: None,
+                    version: None,
                     tamano: Some("37 MB".into()),
                     prueba: false,
                 },
@@ -284,10 +375,29 @@ fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Des
                     pick: Some(format!("node-v[0-9.]+-darwin-{arq}\\.tar\\.gz")),
                     archivo: None,
                     extraer: vec!["node".into()],
+                    carpeta: None,
+                    version: None,
                     tamano: Some("45 MB".into()),
                     prueba: false,
                 },
             );
+            tabla.insert(
+                "deckcraft".into(),
+                Descarga {
+                    url: Some(format!("{DECKCRAFT_CLI_BASE}/deckcraft-cli-manna-macos-{arq}.tar.gz")),
+                    sums: Some(format!("{DECKCRAFT_CLI_BASE}/SHA256SUMS.txt")),
+                    sha256: None,
+                    latest: None,
+                    pick: None,
+                    archivo: None,
+                    extraer: vec!["deckcraft-cli".into()],
+                    carpeta: None,
+                    version: None,
+                    tamano: Some("45 MB".into()),
+                    prueba: false,
+                },
+            );
+            tabla.insert("deckcraft-web".into(), descarga_deckcraft_web());
         }
         Plataforma::Otro => {}
     }
@@ -321,6 +431,8 @@ fn descargas_para(plataforma: Plataforma, arq: &str, sustitucion: Option<&str>) 
                 pick: val["pick"].as_str().map(String::from),
                 archivo: val["file"].as_str().map(String::from),
                 extraer,
+                carpeta: val["folder"].as_str().map(String::from),
+                version: val["version"].as_str().map(String::from),
                 tamano: val["size"].as_str().map(String::from),
                 prueba: true,
             },
@@ -709,7 +821,19 @@ fn construir_estado(
                 pendientes += 1;
             }
             let detalle = hallado.filter(|h| h.propia).map(|_| "Instalado por Manna");
-            let actualizar = descarga.and(prog.actualizar);
+            let actualizar = match (descarga, prog.actualizar) {
+                (Some(_), Some(motivo)) => Some(motivo),
+                (Some(d), None) => {
+                    let fija = d.version.as_deref().or_else(|| prog.carpeta.map(|c| c.version));
+                    match (hallado, fija) {
+                        (Some(h), Some(v)) if h.version.as_deref() != Some(v) => {
+                            Some("Esta versión de Manna usa otra versión de DeckCraft con animaciones.")
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
             valor!({
                 "id": prog.id,
                 "name": prog.nombre,
@@ -910,6 +1034,26 @@ fn detectar_programa(prog: &Programa, carpeta_propia: &Path, con_sistema: bool) 
     })
 }
 
+fn detectar_carpeta(id: &'static str, carpeta_prog: CarpetaPrograma, carpeta_propia: &Path) -> Option<Hallado> {
+    let dir = carpeta_propia.join(carpeta_prog.nombre);
+    let indice = dir.join(carpeta_prog.entrada);
+    if !fs::metadata(&indice).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let version = fs::read_to_string(dir.join(ARCHIVO_VERSION_CARPETA))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "anterior".to_string());
+    let mut archivos = HashMap::new();
+    archivos.insert(id, indice);
+    Some(Hallado {
+        archivos,
+        version: Some(version),
+        propia: true,
+    })
+}
+
 fn detectar_con<F>(
     prog: &Programa,
     carpeta_propia: &Path,
@@ -920,6 +1064,12 @@ fn detectar_con<F>(
 where
     F: FnMut(&Path, &[&str]) -> Option<String>,
 {
+    if let Some(carpeta_prog) = prog.carpeta {
+        if !con_sistema {
+            return None;
+        }
+        return detectar_carpeta(prog.id, carpeta_prog, carpeta_propia);
+    }
     let dirs = directorios_busqueda_con(carpeta_propia, con_sistema, sistema);
     let mut archivos = HashMap::new();
     for &binario in prog.binarios {
@@ -936,21 +1086,24 @@ where
     Some(Hallado { archivos, version, propia })
 }
 
+fn buscar_version_tras(salida: &str, prefijo: &str) -> Option<String> {
+    let mut resto = salida;
+    while let Some(pos) = resto.find(prefijo) {
+        let tras = &resto[pos + prefijo.len()..];
+        let token: String = tras.chars().take_while(|c| !c.is_whitespace()).collect();
+        if !token.is_empty() {
+            return Some(token);
+        }
+        resto = tras;
+    }
+    None
+}
+
 /// Lee el número de versión de la salida de cada programa del catálogo.
 pub fn leer_version(id: &str, salida: &str) -> Option<String> {
     match id {
-        "ffmpeg" => {
-            let mut resto = salida;
-            while let Some(pos) = resto.find("ffmpeg version ") {
-                let tras = &resto[pos + "ffmpeg version ".len()..];
-                let token: String = tras.chars().take_while(|c| !c.is_whitespace()).collect();
-                if !token.is_empty() {
-                    return Some(token);
-                }
-                resto = tras;
-            }
-            None
-        }
+        "ffmpeg" => buscar_version_tras(salida, "ffmpeg version "),
+        "deckcraft" => buscar_version_tras(salida, "deckcraft-cli "),
         "yt-dlp" => salida.split_whitespace().next().map(String::from),
         "node" => {
             let tras = salida.strip_prefix('v')?;
@@ -1197,6 +1350,7 @@ fn es_nombre_archivo(nombre: &str) -> bool {
         && nombre != ".."
         && !nombre.contains('/')
         && !nombre.contains('\\')
+        && !nombre.contains(':')
 }
 
 fn es_http_local(url: &str) -> bool {
@@ -1368,6 +1522,73 @@ fn buscar_adentro(dir: &Path, nombre: &str) -> Option<PathBuf> {
     None
 }
 
+fn buscar_carpeta(dir: &Path, nombre: &str) -> Option<PathBuf> {
+    let entradas = fs::read_dir(dir).ok()?;
+    for entrada in entradas.flatten() {
+        let ruta = entrada.path();
+        let Ok(tipo) = entrada.file_type() else { continue };
+        if !tipo.is_dir() {
+            continue;
+        }
+        if entrada.file_name().to_str() == Some(nombre) {
+            return Some(ruta);
+        }
+        if let Some(hallada) = buscar_carpeta(&ruta, nombre) {
+            return Some(hallada);
+        }
+    }
+    None
+}
+
+fn instalar_carpeta(
+    archivo: &Path,
+    trabajo: &Path,
+    carpeta: &Path,
+    carpeta_prog: CarpetaPrograma,
+    buscar: Option<&str>,
+    version: Option<&str>,
+) -> Result<(), String> {
+    let nombre_buscar = buscar.unwrap_or(carpeta_prog.nombre);
+    if !es_nombre_archivo(nombre_buscar)
+        || !es_nombre_archivo(carpeta_prog.nombre)
+        || !es_nombre_archivo(carpeta_prog.entrada)
+    {
+        return Err(format!("El archivo descargado no contiene {}. Vuelve a intentarlo.", carpeta_prog.nombre));
+    }
+    let abierto = trabajo.join("abierto");
+    fs::create_dir_all(&abierto)
+        .map_err(|_| "No se pudo abrir el archivo descargado. Instálalo a mano siguiendo los pasos.".to_string())?;
+    descomprimir(archivo, &abierto)?;
+    let hallada = buscar_carpeta(&abierto, nombre_buscar)
+        .ok_or_else(|| format!("El archivo descargado no contiene {nombre_buscar}. Vuelve a intentarlo."))?;
+    let indice = hallada.join(carpeta_prog.entrada);
+    if !fs::symlink_metadata(&indice).is_ok_and(|m| m.is_file()) {
+        return Err(format!(
+            "El archivo descargado no contiene {nombre_buscar}/{}. Vuelve a intentarlo.",
+            carpeta_prog.entrada
+        ));
+    }
+    if let Some(ver) = version.map(str::trim).filter(|v| !v.is_empty()) {
+        fs::write(hallada.join(ARCHIVO_VERSION_CARPETA), ver)
+            .map_err(|_| "No se pudo preparar la carpeta descargada.".to_string())?;
+    }
+    let destino = carpeta.join(carpeta_prog.nombre);
+    // Se aparta la anterior dentro de trabajo para restaurarla si falla el reemplazo.
+    let respaldo = trabajo.join("anterior");
+    let habia_anterior = fs::symlink_metadata(&destino).is_ok();
+    if habia_anterior {
+        renombrar_con_reintentos(&destino, &respaldo)
+            .map_err(|_| "No se pudo guardar el programa en su carpeta. Cierra lo que lo esté usando y vuelve a intentarlo.".to_string())?;
+    }
+    if renombrar_con_reintentos(&hallada, &destino).is_err() {
+        if habia_anterior {
+            let _ = renombrar_con_reintentos(&respaldo, &destino);
+        }
+        return Err("No se pudo guardar el programa en su carpeta. Cierra lo que lo esté usando y vuelve a intentarlo.".into());
+    }
+    Ok(())
+}
+
 fn hacer_ejecutable(ruta: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -1473,6 +1694,11 @@ fn instalar_en_disco(spec: &Descarga, carpeta: &Path, prog: &Programa) -> Result
         verificar_huella(&descarga, &esperada)?;
     }
 
+    if let Some(carpeta_prog) = prog.carpeta {
+        let version = spec.version.as_deref().or(Some(carpeta_prog.version));
+        return instalar_carpeta(&descarga, &trabajo, carpeta, carpeta_prog, spec.carpeta.as_deref(), version);
+    }
+
     let mut instalados: Vec<(PathBuf, PathBuf)> = Vec::new();
     if !spec.extraer.is_empty() {
         let abierto = trabajo.join("abierto");
@@ -1548,6 +1774,12 @@ mod pruebas {
         assert_eq!(leer_version("node", "v24.1.0\r\n"), Some("24.1.0".into()));
         assert_eq!(leer_version("node", "22.14.0\n"), None);
 
+        assert_eq!(leer_version("deckcraft", "deckcraft-cli 0.12.0\n"), Some("0.12.0".into()));
+        assert_eq!(leer_version("deckcraft", "deckcraft-cli 0.10.0 (abc123)\r\n"), Some("0.10.0".into()));
+        assert_eq!(leer_version("deckcraft", "aviso\ndeckcraft-cli 0.12.0\n"), Some("0.12.0".into()));
+        assert_eq!(leer_version("deckcraft", "salida inesperada"), None);
+        assert_eq!(leer_version("deckcraft", "deckcraft-cli   \n"), None);
+
         assert!(cumple_minimo(Some(22), Some("22.0.0")));
         assert!(cumple_minimo(Some(22), Some("24.3.1")));
         assert!(!cumple_minimo(Some(22), Some("21.9.9")));
@@ -1620,7 +1852,7 @@ mod pruebas {
         assert_eq!(estado["checked"], true);
         assert_eq!(estado["pending"], 0);
         let lista = estado["list"].as_array().unwrap();
-        assert_eq!(lista.len(), 3);
+        assert_eq!(lista.len(), 5);
         let ffmpeg = lista.iter().find(|t| t["id"] == "ffmpeg").unwrap();
         assert_eq!(ffmpeg["found"], true);
         assert_eq!(ffmpeg["version"], "7.1.1");
@@ -1635,6 +1867,14 @@ mod pruebas {
         assert_eq!(node["found"], true);
         assert_eq!(node["version"], "22.14.0");
         assert_eq!(node["installable"], true);
+        let dc = lista.iter().find(|t| t["id"] == "deckcraft").unwrap();
+        assert_eq!(dc["found"], false);
+        assert_eq!(dc["level"], "optional");
+        assert_eq!(dc["installable"], true);
+        let dcw = lista.iter().find(|t| t["id"] == "deckcraft-web").unwrap();
+        assert_eq!(dcw["found"], false);
+        assert_eq!(dcw["level"], "optional");
+        assert_eq!(dcw["installable"], true);
 
         // Con MANNA_FALTA: los del sistema desaparecen, pero yt-dlp en herramientas/ sigue contando.
         let ocultos = parsear_falta("ffmpeg, yt-dlp, node");
@@ -1695,19 +1935,204 @@ mod pruebas {
     #[test]
     fn descargas_oficiales_y_sustitucion_de_prueba() {
         let win = descargas_para(Plataforma::Windows, "x64", None);
-        assert!(win.contains_key("ffmpeg") && win.contains_key("yt-dlp") && win.contains_key("node"));
-        let mac = descargas_para(Plataforma::Mac, "arm64", None);
-        assert!(!mac.contains_key("ffmpeg") && mac.contains_key("yt-dlp") && mac.contains_key("node"));
+        assert!(
+            win.contains_key("ffmpeg")
+                && win.contains_key("yt-dlp")
+                && win.contains_key("node")
+                && win.contains_key("deckcraft")
+                && win.contains_key("deckcraft-web")
+        );
+        let dc_win = win.get("deckcraft").unwrap();
+        assert_eq!(
+            dc_win.url.as_deref(),
+            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-cli-0.12.0-1/deckcraft-cli-manna-windows-x64.zip")
+        );
+        assert_eq!(
+            dc_win.sums.as_deref(),
+            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-cli-0.12.0-1/SHA256SUMS.txt")
+        );
+        assert_eq!(dc_win.extraer, vec!["deckcraft-cli.exe"]);
+        assert_eq!(dc_win.tamano.as_deref(), Some("45 MB"));
+        assert!(dc_win.latest.is_none() && dc_win.pick.is_none());
+
+        let mac_arm = descargas_para(Plataforma::Mac, "arm64", None);
+        assert!(
+            !mac_arm.contains_key("ffmpeg")
+                && mac_arm.contains_key("yt-dlp")
+                && mac_arm.contains_key("node")
+                && mac_arm.contains_key("deckcraft")
+                && mac_arm.contains_key("deckcraft-web")
+        );
+        let dc_arm = mac_arm.get("deckcraft").unwrap();
+        assert_eq!(
+            dc_arm.url.as_deref(),
+            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-cli-0.12.0-1/deckcraft-cli-manna-macos-arm64.tar.gz")
+        );
+        assert_eq!(dc_arm.extraer, vec!["deckcraft-cli"]);
+        let mac_x64 = descargas_para(Plataforma::Mac, "x64", None);
+        assert_eq!(
+            mac_x64.get("deckcraft").unwrap().url.as_deref(),
+            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-cli-0.12.0-1/deckcraft-cli-manna-macos-x64.tar.gz")
+        );
+
+        let dcw = mac_arm.get("deckcraft-web").unwrap();
+        assert_eq!(dcw, win.get("deckcraft-web").unwrap());
+        assert_eq!(
+            dcw.url.as_deref(),
+            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-3/deckcraft-web-manna.zip")
+        );
+        assert_eq!(
+            dcw.sums.as_deref(),
+            Some("https://github.com/delosriosmedia/deckcraft/releases/download/manna-web-0.12.0-3/SHA256SUMS.txt")
+        );
+        assert_eq!(dcw.carpeta.as_deref(), Some("deckcraft-web"));
+        assert_eq!(dcw.version.as_deref(), Some(DECKCRAFT_WEB_VERSION));
+        assert_eq!(dcw.tamano.as_deref(), Some("15 MB"));
+        assert!(dcw.latest.is_none() && dcw.pick.is_none());
+
         let con_prueba = descargas_para(
             Plataforma::Otro,
             "x64",
-            Some(r#"{"yt-dlp":{"url":"http://127.0.0.1:9000/yt-dlp","latest":"http://127.0.0.1:9000/latest","file":"yt-dlp"}}"#),
+            Some(r#"{"yt-dlp":{"url":"http://127.0.0.1:9000/yt-dlp","latest":"http://127.0.0.1:9000/latest","file":"yt-dlp"},"deckcraft-web":{"url":"http://127.0.0.1:9000/dcw.tar.gz","folder":"deckcraft-web","version":"prueba-1"}}"#),
         );
         let yt = con_prueba.get("yt-dlp").unwrap();
         assert!(yt.prueba);
         assert_eq!(yt.url.as_deref(), Some("http://127.0.0.1:9000/yt-dlp"));
         assert_eq!(yt.latest.as_deref(), Some("http://127.0.0.1:9000/latest"));
         assert_eq!(yt.archivo.as_deref(), Some("yt-dlp"));
+        let dcw_prueba = con_prueba.get("deckcraft-web").unwrap();
+        assert!(dcw_prueba.prueba);
+        assert_eq!(dcw_prueba.carpeta.as_deref(), Some("deckcraft-web"));
+        assert_eq!(dcw_prueba.version.as_deref(), Some("prueba-1"));
+    }
+
+    #[test]
+    fn detecta_deckcraft_web_y_ofrece_actualizar_si_cambia_version() {
+        let (base, _limpiar) = dir_temporal("dcw-detectar");
+        let propia = base.join("herramientas");
+        let dcw_dir = propia.join("deckcraft-web");
+        fs::create_dir_all(&dcw_dir).unwrap();
+        let prog = buscar_catalogo("deckcraft-web").unwrap();
+        let descargas = descargas_para(Plataforma::Mac, "arm64", None);
+
+        // Sin index.html no se da por encontrado.
+        fs::write(dcw_dir.join("app.js"), b"// sin indice").unwrap();
+        assert!(detectar_con(prog, &propia, true, &[], |_, _| None).is_none());
+
+        // Con index.html y sin version-manna.txt: versión "anterior" y ofrece actualizar.
+        fs::write(dcw_dir.join("index.html"), b"<!doctype html>").unwrap();
+        let sin_ver = detectar_con(prog, &propia, true, &[], |_, _| None).unwrap();
+        assert_eq!(sin_ver.version.as_deref(), Some("anterior"));
+        assert_eq!(
+            sin_ver.archivos.get("deckcraft-web").map(PathBuf::as_path),
+            Some(dcw_dir.join("index.html").as_path())
+        );
+        let mut encontrados = HashMap::new();
+        encontrados.insert(prog.id, sin_ver);
+        let estado = construir_estado(&encontrados, &descargas, &HashSet::new(), Plataforma::Mac);
+        let item = estado["list"].as_array().unwrap().iter().find(|t| t["id"] == "deckcraft-web").unwrap();
+        assert_eq!(item["found"], true);
+        assert_eq!(item["version"], "anterior");
+        assert!(item["update"].as_str().is_some());
+
+        // Con otra versión en version-manna.txt: la informa y sigue ofreciendo actualizar.
+        fs::write(dcw_dir.join(ARCHIVO_VERSION_CARPETA), "manna-web-0.12.0-2\n").unwrap();
+        let otra = detectar_con(prog, &propia, true, &[], |_, _| None).unwrap();
+        assert_eq!(otra.version.as_deref(), Some("manna-web-0.12.0-2"));
+        encontrados.insert(prog.id, otra);
+        let estado = construir_estado(&encontrados, &descargas, &HashSet::new(), Plataforma::Mac);
+        let item = estado["list"].as_array().unwrap().iter().find(|t| t["id"] == "deckcraft-web").unwrap();
+        assert_eq!(item["found"], true);
+        assert_eq!(item["version"], "manna-web-0.12.0-2");
+        assert!(item["update"].as_str().is_some());
+
+        // Con la versión fija: encontrado y sin aviso de actualizar.
+        fs::write(dcw_dir.join(ARCHIVO_VERSION_CARPETA), format!("{DECKCRAFT_WEB_VERSION}\n")).unwrap();
+        let fija = detectar_con(prog, &propia, true, &[], |_, _| None).unwrap();
+        assert_eq!(fija.version.as_deref(), Some(DECKCRAFT_WEB_VERSION));
+        encontrados.insert(prog.id, fija);
+        let estado = construir_estado(&encontrados, &descargas, &HashSet::new(), Plataforma::Mac);
+        let item = estado["list"].as_array().unwrap().iter().find(|t| t["id"] == "deckcraft-web").unwrap();
+        assert_eq!(item["found"], true);
+        assert_eq!(item["version"], DECKCRAFT_WEB_VERSION);
+        assert!(item["update"].is_null());
+
+        // MANNA_FALTA oculta la carpeta incluso si está en herramientas/.
+        assert!(detectar_con(prog, &propia, false, &[], |_, _| None).is_none());
+    }
+
+    fn empaquetar_tar_gz(origen: &Path, entrada: &str, salida: &Path) {
+        let mut orden = Command::new(if cfg!(windows) { "tar.exe" } else { "tar" });
+        orden.arg("-czf").arg(salida).arg("-C").arg(origen).arg(entrada);
+        let res = ejecutar_proceso(orden, TIMEOUT_DESCOMPRIMIR).unwrap();
+        assert!(res.exito, "tar no pudo crear el paquete de prueba: {}", res.texto);
+    }
+
+    #[test]
+    fn instalar_carpeta_reemplaza_y_conserva_la_anterior_si_falta_index() {
+        let (base, _limpiar) = dir_temporal("dcw-instalar");
+        let herramientas = base.join("herramientas");
+        fs::create_dir_all(&herramientas).unwrap();
+        let prog = buscar_catalogo("deckcraft-web").unwrap();
+        let carpeta_prog = prog.carpeta.unwrap();
+
+        let instalar = |paquete: &Path, version: &str| -> Result<(), String> {
+            let trabajo = herramientas.join(format!(".descarga-{}", azar_hex(6)));
+            fs::create_dir_all(&trabajo).unwrap();
+            let _limpiar_trabajo = LimpiarDir(trabajo.clone());
+            instalar_carpeta(paquete, &trabajo, &herramientas, carpeta_prog, None, Some(version))
+        };
+
+        // Primera instalación: deja la carpeta completa y su archivo de versión.
+        let origen1 = base.join("origen1");
+        fs::create_dir_all(origen1.join("deckcraft-web").join("assets")).unwrap();
+        fs::write(origen1.join("deckcraft-web").join("index.html"), "<title>v1</title>").unwrap();
+        fs::write(origen1.join("deckcraft-web").join("assets").join("app.js"), "v1").unwrap();
+        fs::write(origen1.join("deckcraft-web").join("viejo.txt"), "solo-v1").unwrap();
+        let pkg1 = base.join("v1.tar.gz");
+        empaquetar_tar_gz(&origen1, "deckcraft-web", &pkg1);
+
+        instalar(&pkg1, "manna-web-prueba-1").unwrap();
+        let destino = herramientas.join("deckcraft-web");
+        assert_eq!(fs::read_to_string(destino.join("index.html")).unwrap(), "<title>v1</title>");
+        assert_eq!(fs::read_to_string(destino.join("assets").join("app.js")).unwrap(), "v1");
+        assert_eq!(fs::read_to_string(destino.join("viejo.txt")).unwrap(), "solo-v1");
+        assert_eq!(fs::read_to_string(destino.join(ARCHIVO_VERSION_CARPETA)).unwrap(), "manna-web-prueba-1");
+
+        // Un paquete sin index.html falla y deja la carpeta anterior intacta.
+        let origen_roto = base.join("origen-roto");
+        fs::create_dir_all(origen_roto.join("deckcraft-web")).unwrap();
+        fs::write(origen_roto.join("deckcraft-web").join("solo.js"), "roto").unwrap();
+        let pkg_roto = base.join("roto.tar.gz");
+        empaquetar_tar_gz(&origen_roto, "deckcraft-web", &pkg_roto);
+
+        let err = instalar(&pkg_roto, "manna-web-rota").unwrap_err();
+        assert!(err.contains("index.html"), "error inesperado: {err}");
+        assert_eq!(fs::read_to_string(destino.join("index.html")).unwrap(), "<title>v1</title>");
+        assert_eq!(fs::read_to_string(destino.join("viejo.txt")).unwrap(), "solo-v1");
+        assert_eq!(fs::read_to_string(destino.join(ARCHIVO_VERSION_CARPETA)).unwrap(), "manna-web-prueba-1");
+        assert!(!destino.join("solo.js").exists());
+
+        // Un paquete válido reemplaza la carpeta entera (sin restos de la anterior).
+        let origen2 = base.join("origen2");
+        fs::create_dir_all(origen2.join("deckcraft-web").join("assets")).unwrap();
+        fs::write(origen2.join("deckcraft-web").join("index.html"), "<title>v2</title>").unwrap();
+        fs::write(origen2.join("deckcraft-web").join("assets").join("nuevo.js"), "v2").unwrap();
+        let pkg2 = base.join("v2.tar.gz");
+        empaquetar_tar_gz(&origen2, "deckcraft-web", &pkg2);
+
+        instalar(&pkg2, DECKCRAFT_WEB_VERSION).unwrap();
+        assert_eq!(fs::read_to_string(destino.join("index.html")).unwrap(), "<title>v2</title>");
+        assert_eq!(fs::read_to_string(destino.join("assets").join("nuevo.js")).unwrap(), "v2");
+        assert!(!destino.join("viejo.txt").exists());
+        assert_eq!(fs::read_to_string(destino.join(ARCHIVO_VERSION_CARPETA)).unwrap(), DECKCRAFT_WEB_VERSION);
+
+        let restantes: Vec<String> = fs::read_dir(&herramientas)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(restantes, vec!["deckcraft-web"]);
     }
 
     #[test]
