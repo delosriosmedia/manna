@@ -17,7 +17,7 @@ test('un segundo Manna con el mismo nombre queda bloqueado, rechaza órdenes con
     const estadoA = await (await a.pedir('/api/state')).json();
     const estadoB = await (await b.pedir('/api/state')).json();
     assert.equal(estadoA.system.blocked, null);
-    assert.notEqual(estadoB.system.blocked, null);
+    assert.notEqual(estadoB.system.blocked, null, `B no vio a A al arrancar. Lo último que dijo B:\n${b.salida().slice(-800)}`);
     assert.equal(estadoB.system.blocked.here, true);
     assert.ok(String(estadoB.system.blocked.where).includes(String(a.port)), `where debe llevar el puerto de A: ${estadoB.system.blocked.where}`);
 
