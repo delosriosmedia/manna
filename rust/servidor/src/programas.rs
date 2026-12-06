@@ -1,0 +1,1353 @@
+//! Programas externos del equipo principal (`server/core/tools.js` e `install.js`): catálogo, detección,
+//! instalación con huella SHA-256 y puerta única para lanzarlos y cerrar todo su árbol de procesos.
+use crate::{
+    azar_hex, bloquear,
+    estado::Estado,
+    http::HttpError,
+    iguales, texto_js, App,
+};
+use ring::digest::{Context, SHA256};
+use serde_json::{json as valor, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsStr,
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const ESPERA_SONDEO: Duration = Duration::from_millis(50);
+// yt-dlp en Mac se desempaqueta en cada arranque y puede tardar ~9 s en responder su versión.
+const TIMEOUT_DETECTAR: Duration = Duration::from_secs(30);
+// Un binario recién bajado tarda en arrancar la primera vez en Windows mientras el antivirus lo revisa.
+const TIMEOUT_PROBAR: Duration = Duration::from_secs(60);
+const TIMEOUT_DESCOMPRIMIR: Duration = Duration::from_secs(120);
+const TOPE_SALIDA: u64 = 1024 * 1024;
+const SEGUNDOS_HUELLA: u64 = 30;
+const SEGUNDOS_DESCARGA: u64 = 600;
+
+const SIN_INTERNET: &str = "No se pudo descargar. Comprueba que el equipo principal tiene internet y vuelve a intentarlo.";
+const NO_ARRANCA: &str = "se descargó, pero este equipo no lo dejó abrir (a veces el antivirus lo revisa la primera vez). El que había sigue igual. Vuelve a intentarlo en un minuto; si se repite, en Ajustes pulsa «Revisar el equipo» y sigue «Prefiero instalarlo a mano».";
+const TRAS_ORDEN: &str = "Cuando termine, vuelve aquí y pulsa \"Volver a comprobar\".";
+const TERMINAL_WIN: &str = "Abre el menú Inicio, escribe \"PowerShell\" y ábrelo.";
+const TERMINAL_MAC: &str = "Abre la app Terminal (está en Aplicaciones, dentro de Utilidades).";
+const YT_BASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
+const NODE_BASE: &str = "https://nodejs.org/dist/latest-v24.x";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nivel {
+    Funcion,
+    Opcional,
+}
+
+impl Nivel {
+    pub fn como_texto(self) -> &'static str {
+        match self {
+            Nivel::Funcion => "feature",
+            Nivel::Opcional => "optional",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plataforma {
+    Windows,
+    Mac,
+    Otro,
+}
+
+fn plataforma_actual() -> Plataforma {
+    if cfg!(windows) {
+        Plataforma::Windows
+    } else if cfg!(target_os = "macos") {
+        Plataforma::Mac
+    } else {
+        Plataforma::Otro
+    }
+}
+
+fn arquitectura_actual() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    }
+}
+
+struct Manual {
+    pasos: &'static [&'static str],
+    orden: Option<&'static str>,
+}
+
+impl Manual {
+    fn como_json(&self) -> Value {
+        match self.orden {
+            Some(orden) => valor!({ "steps": self.pasos, "command": orden }),
+            None => valor!({ "steps": self.pasos }),
+        }
+    }
+}
+
+struct Programa {
+    id: &'static str,
+    nombre: &'static str,
+    nivel: Nivel,
+    proposito: &'static str,
+    actualizar: Option<&'static str>,
+    enlace: &'static str,
+    binarios: &'static [&'static str],
+    version_args: &'static [&'static str],
+    minimo: Option<u32>,
+}
+
+const CATALOGO: [Programa; 3] = [
+    Programa {
+        id: "ffmpeg",
+        nombre: "ffmpeg",
+        nivel: Nivel::Funcion,
+        proposito: "Convierte los videos y audios que el navegador no reproduce, une la imagen y el sonido de YouTube y permite elegir la pista de los himnos.",
+        actualizar: None,
+        enlace: "https://ffmpeg.org/download.html",
+        binarios: &["ffmpeg", "ffprobe"],
+        version_args: &["-version"],
+        minimo: None,
+    },
+    Programa {
+        id: "yt-dlp",
+        nombre: "yt-dlp",
+        nivel: Nivel::Funcion,
+        proposito: "Descarga los videos de YouTube para proyectarlos sin anuncios ni cortes.",
+        // YouTube cambia a menudo y yt-dlp se queda atrás: conviene poder ponerlo al día con un botón.
+        actualizar: Some("Si las descargas de YouTube empiezan a fallar, actualízalo."),
+        enlace: "https://github.com/yt-dlp/yt-dlp#installation",
+        binarios: &["yt-dlp"],
+        version_args: &["--version"],
+        minimo: None,
+    },
+    Programa {
+        id: "node",
+        nombre: "Node.js para YouTube",
+        nivel: Nivel::Funcion,
+        proposito: "YouTube pide resolver un acertijo en JavaScript antes de dejar descargar, y yt-dlp lo resuelve con Node.js 22 o más nuevo. Manna usa uno propio, solo para eso.",
+        actualizar: None,
+        enlace: "https://nodejs.org/es/download",
+        binarios: &["node"],
+        version_args: &["--version"],
+        minimo: Some(22),
+    },
+];
+
+fn manual_de(id: &str, plataforma: Plataforma) -> Manual {
+    match (id, plataforma) {
+        ("ffmpeg", Plataforma::Windows) => Manual {
+            pasos: &[TERMINAL_WIN, "Copia esta orden, pégala y pulsa Enter:", TRAS_ORDEN],
+            orden: Some("winget install --id Gyan.FFmpeg -e"),
+        },
+        ("ffmpeg", Plataforma::Mac) => Manual {
+            pasos: &[TERMINAL_MAC, "Copia esta orden, pégala y pulsa Enter (necesita Homebrew, de brew.sh):", TRAS_ORDEN],
+            orden: Some("brew install ffmpeg"),
+        },
+        ("ffmpeg", Plataforma::Otro) => Manual {
+            pasos: &["Instala el paquete \"ffmpeg\" con el gestor de programas de tu sistema."],
+            orden: None,
+        },
+        ("yt-dlp", Plataforma::Windows) => Manual {
+            pasos: &[TERMINAL_WIN, "Copia esta orden, pégala y pulsa Enter:", TRAS_ORDEN],
+            orden: Some("winget install --id yt-dlp.yt-dlp -e"),
+        },
+        ("yt-dlp", Plataforma::Mac) => Manual {
+            pasos: &[TERMINAL_MAC, "Copia esta orden, pégala y pulsa Enter (necesita Homebrew, de brew.sh):", TRAS_ORDEN],
+            orden: Some("brew install yt-dlp"),
+        },
+        ("yt-dlp", Plataforma::Otro) => Manual {
+            pasos: &["Instala el paquete \"yt-dlp\" con el gestor de programas de tu sistema."],
+            orden: None,
+        },
+        _ => Manual {
+            pasos: &[
+                "Descarga Node.js con el botón: elige la versión LTS e instálala normalmente.",
+                "Cierra Manna y vuelve a abrirlo con su icono.",
+            ],
+            orden: None,
+        },
+    }
+}
+
+fn buscar_catalogo(id: &str) -> Option<&'static Programa> {
+    CATALOGO.iter().find(|p| p.id == id)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Descarga {
+    pub url: Option<String>,
+    pub sums: Option<String>,
+    pub sha256: Option<String>,
+    pub pick: Option<String>,
+    pub archivo: Option<String>,
+    pub extraer: Vec<String>,
+    pub tamano: Option<String>,
+    pub prueba: bool,
+}
+
+fn descargas_oficiales(plataforma: Plataforma, arq: &str) -> HashMap<String, Descarga> {
+    let mut tabla = HashMap::new();
+    match plataforma {
+        Plataforma::Windows => {
+            tabla.insert(
+                "ffmpeg".into(),
+                Descarga {
+                    url: Some("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip".into()),
+                    sums: None,
+                    sha256: Some("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256".into()),
+                    pick: None,
+                    archivo: None,
+                    extraer: vec!["ffmpeg.exe".into(), "ffprobe.exe".into()],
+                    tamano: Some("115 MB".into()),
+                    prueba: false,
+                },
+            );
+            tabla.insert(
+                "yt-dlp".into(),
+                Descarga {
+                    url: Some(format!("{YT_BASE}/yt-dlp.exe")),
+                    sums: Some(format!("{YT_BASE}/SHA2-256SUMS")),
+                    sha256: None,
+                    pick: None,
+                    archivo: Some("yt-dlp.exe".into()),
+                    extraer: Vec::new(),
+                    tamano: Some("18 MB".into()),
+                    prueba: false,
+                },
+            );
+            tabla.insert(
+                "node".into(),
+                Descarga {
+                    url: None,
+                    sums: Some(format!("{NODE_BASE}/SHASUMS256.txt")),
+                    sha256: None,
+                    pick: Some(format!("node-v[0-9.]+-win-{arq}\\.zip")),
+                    archivo: None,
+                    extraer: vec!["node.exe".into()],
+                    tamano: Some("36 MB".into()),
+                    prueba: false,
+                },
+            );
+        }
+        Plataforma::Mac => {
+            tabla.insert(
+                "yt-dlp".into(),
+                Descarga {
+                    url: Some(format!("{YT_BASE}/yt-dlp_macos")),
+                    sums: Some(format!("{YT_BASE}/SHA2-256SUMS")),
+                    sha256: None,
+                    pick: None,
+                    archivo: Some("yt-dlp".into()),
+                    extraer: Vec::new(),
+                    tamano: Some("37 MB".into()),
+                    prueba: false,
+                },
+            );
+            // Manna rust no trae Node: también en Mac se baja el Node.js oficial con su huella.
+            tabla.insert(
+                "node".into(),
+                Descarga {
+                    url: None,
+                    sums: Some(format!("{NODE_BASE}/SHASUMS256.txt")),
+                    sha256: None,
+                    pick: Some(format!("node-v[0-9.]+-darwin-{arq}\\.tar\\.gz")),
+                    archivo: None,
+                    extraer: vec!["node".into()],
+                    tamano: Some("45 MB".into()),
+                    prueba: false,
+                },
+            );
+        }
+        Plataforma::Otro => {}
+    }
+    tabla
+}
+
+fn descargas_para(plataforma: Plataforma, arq: &str, sustitucion: Option<&str>) -> HashMap<String, Descarga> {
+    let mut tabla = descargas_oficiales(plataforma, arq);
+    // Solo para pruebas: MANNA_DESCARGAS sustituye direcciones por un servidor local sin internet.
+    let Some(raw) = sustitucion.filter(|s| !s.trim().is_empty()) else {
+        return tabla;
+    };
+    let Ok(Value::Object(mapa)) = serde_json::from_str::<Value>(raw) else {
+        return tabla;
+    };
+    for (id, val) in mapa {
+        if !val.is_object() {
+            continue;
+        }
+        let extraer = val["extract"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        tabla.insert(
+            id,
+            Descarga {
+                url: val["url"].as_str().map(String::from),
+                sums: val["sums"].as_str().map(String::from),
+                sha256: val["sha256"].as_str().map(String::from),
+                pick: val["pick"].as_str().map(String::from),
+                archivo: val["file"].as_str().map(String::from),
+                extraer,
+                tamano: val["size"].as_str().map(String::from),
+                prueba: true,
+            },
+        );
+    }
+    tabla
+}
+
+fn parsear_falta(texto: &str) -> HashSet<String> {
+    texto
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+struct Hallado {
+    archivos: HashMap<&'static str, PathBuf>,
+    version: Option<String>,
+    propia: bool,
+}
+
+#[derive(Clone)]
+pub struct Programas(Arc<Interior>);
+
+struct Interior {
+    carpeta: PathBuf,
+    ocultos: HashSet<String>,
+    descargas: HashMap<String, Descarga>,
+    plataforma: Plataforma,
+    encontrados: Mutex<HashMap<&'static str, Hallado>>,
+    instalando: Mutex<HashSet<String>>,
+    estado: Estado,
+    escaneo_lanzado: AtomicBool,
+    comprobado: watch::Sender<bool>,
+}
+
+impl Programas {
+    pub fn nuevo(datos: &Path, estado: Estado) -> Programas {
+        estado.registrar("tools", valor!({ "list": [], "pending": 0, "checked": false }));
+        let plataforma = plataforma_actual();
+        let arq = arquitectura_actual();
+        let ocultos = parsear_falta(&std::env::var("MANNA_FALTA").unwrap_or_default());
+        let descargas = descargas_para(plataforma, arq, std::env::var("MANNA_DESCARGAS").ok().as_deref());
+        let (comprobado, _) = watch::channel(false);
+        Programas(Arc::new(Interior {
+            carpeta: datos.join("herramientas"),
+            ocultos,
+            descargas,
+            plataforma,
+            encontrados: Mutex::default(),
+            instalando: Mutex::default(),
+            estado,
+            escaneo_lanzado: AtomicBool::new(false),
+            comprobado,
+        }))
+    }
+
+    pub fn iniciar_escaneo_inicial(&self) {
+        if self.0.escaneo_lanzado.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let p = self.clone();
+            rt.spawn(async move {
+                p.escanear().await;
+            });
+        } else {
+            self.0.escaneo_lanzado.store(false, Ordering::SeqCst);
+        }
+    }
+
+    pub async fn esperar_escaneo_inicial(&self) {
+        if *self.0.comprobado.borrow() {
+            return;
+        }
+        self.iniciar_escaneo_inicial();
+        let mut rx = self.0.comprobado.subscribe();
+        let _ = rx.wait_for(|&listo| listo).await;
+    }
+
+    pub async fn escanear(&self) {
+        let carpeta = self.0.carpeta.clone();
+        let ocultos = self.0.ocultos.clone();
+        let mut tareas = Vec::with_capacity(CATALOGO.len());
+        for prog in &CATALOGO {
+            let carpeta = carpeta.clone();
+            let con_sistema = !ocultos.contains(prog.id);
+            tareas.push((
+                prog.id,
+                tokio::task::spawn_blocking(move || detectar_programa(prog, &carpeta, con_sistema)),
+            ));
+        }
+        let mut nuevos = HashMap::new();
+        for (id, tarea) in tareas {
+            if let Ok(Some(hallado)) = tarea.await {
+                nuevos.insert(id, hallado);
+            }
+        }
+        *bloquear(&self.0.encontrados) = nuevos;
+        self.publicar();
+        let _ = self.0.comprobado.send_replace(true);
+    }
+
+    pub fn tiene(&self, id: &str) -> bool {
+        bloquear(&self.0.encontrados).contains_key(id)
+    }
+
+    pub fn ruta(&self, id: &str, binario: Option<&str>) -> Option<PathBuf> {
+        let clave = binario.unwrap_or(id);
+        bloquear(&self.0.encontrados)
+            .get(id)
+            .and_then(|h| h.archivos.get(clave))
+            .cloned()
+    }
+
+    pub fn entrada(&self) -> &'static str {
+        if self.0.estado.leer("tools")["pending"].as_u64().unwrap_or(0) > 0 {
+            "/requisitos"
+        } else {
+            "/control"
+        }
+    }
+
+    /// Prepara una orden de un programa del catálogo con lista de argumentos, sin intérprete ni ventana en Windows.
+    pub fn comando<I, S>(&self, id: &str, binario: Option<&str>, args: I) -> Result<Command, HttpError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let Some(ruta) = self.ruta(id, binario) else {
+            let nombre = buscar_catalogo(id).map_or(id, |p| p.nombre);
+            return Err(HttpError::new(
+                409,
+                format!("Falta {nombre} en el equipo principal. Se instala desde Ajustes, en \"Programas del equipo principal\"."),
+            ));
+        };
+        let mut orden = Command::new(ruta);
+        orden
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        preparar_comando(&mut orden);
+        Ok(orden)
+    }
+
+    /// Única puerta para lanzar programas del catálogo; cerrar con `cerrar_arbol`.
+    pub fn lanzar<I, S>(&self, id: &str, binario: Option<&str>, args: I) -> Result<Child, HttpError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.comando(id, binario, args)?
+            .spawn()
+            .map_err(HttpError::interno)
+    }
+
+    fn publicar(&self) {
+        let encontrados = bloquear(&self.0.encontrados).clone();
+        let instalando = bloquear(&self.0.instalando).clone();
+        let estado = construir_estado(&encontrados, &self.0.descargas, &instalando, self.0.plataforma);
+        self.0.estado.poner("tools", estado);
+    }
+
+    fn instalar(&self, app: &App, prog: &'static Programa) {
+        let Some(spec) = self.0.descargas.get(prog.id).cloned() else {
+            return;
+        };
+        if !bloquear(&self.0.instalando).insert(prog.id.to_string()) {
+            return;
+        }
+        self.publicar();
+        // Un intento anterior que falló deja su aviso: se retira al volver a intentarlo.
+        for vieja in app.tareas.lista() {
+            if vieja["owner"] != "tools" || vieja["ref"] != prog.id {
+                continue;
+            }
+            if let Some(id_vieja) = vieja["id"].as_str() {
+                app.tareas.descartar(id_vieja);
+            }
+        }
+        let tarea = app.tareas.iniciar(
+            &format!("Descargando {}", prog.nombre),
+            spec.tamano.as_deref().unwrap_or(""),
+            Some("tools"),
+            Some(prog.id),
+            false,
+        );
+        let programas = self.clone();
+        let carpeta = self.0.carpeta.clone();
+        tokio::spawn(async move {
+            let resultado = tokio::task::spawn_blocking(move || instalar_en_disco(&spec, &carpeta, prog)).await;
+            bloquear(&programas.0.instalando).remove(prog.id);
+            match resultado {
+                Ok(Ok(())) => {
+                    programas.escanear().await;
+                    if programas.tiene(prog.id) {
+                        tarea.terminar(Some("Instalado"));
+                    } else {
+                        let msg = format!("{} {NO_ARRANCA}", prog.nombre);
+                        eprintln!("{}: no se pudo instalar: {msg}", prog.id);
+                        tarea.fallar(&msg);
+                    }
+                }
+                Ok(Err(msg)) => {
+                    programas.publicar();
+                    eprintln!("{}: no se pudo instalar: {msg}", prog.id);
+                    tarea.fallar(&msg);
+                }
+                Err(e) => {
+                    programas.publicar();
+                    eprintln!("{}: no se pudo instalar: {e}", prog.id);
+                    tarea.fallar("No se pudo completar.");
+                }
+            }
+        });
+    }
+}
+
+pub fn registrar(app: &App) {
+    app.accion("tools.scan", Some("system.admin"), |app, _, _| async move {
+        app.programas.escanear().await;
+        Ok(Value::Null)
+    });
+    app.accion("tools.install", Some("system.admin"), |app, ctx, datos| async move {
+        if !ctx.local {
+            return Err(HttpError::new(403, "Los programas solo se instalan desde el equipo principal."));
+        }
+        let clave = texto_js(&datos["id"]);
+        let Some(prog) = buscar_catalogo(&clave) else {
+            return Err(HttpError::new(
+                400,
+                "Ese programa no se puede instalar automáticamente en este equipo. Sigue los pasos para instalarlo a mano.",
+            ));
+        };
+        if !app.programas.0.descargas.contains_key(prog.id) {
+            return Err(HttpError::new(
+                400,
+                "Ese programa no se puede instalar automáticamente en este equipo. Sigue los pasos para instalarlo a mano.",
+            ));
+        }
+        // No se espera a que termine: el avance se ve en las tareas.
+        app.programas.instalar(&app, prog);
+        Ok(Value::Null)
+    });
+    app.programas.iniciar_escaneo_inicial();
+}
+
+fn construir_estado(
+    encontrados: &HashMap<&'static str, Hallado>,
+    descargas: &HashMap<String, Descarga>,
+    instalando: &HashSet<String>,
+    plataforma: Plataforma,
+) -> Value {
+    let mut pendientes = 0usize;
+    let lista: Vec<Value> = CATALOGO
+        .iter()
+        .map(|prog| {
+            let hallado = encontrados.get(prog.id);
+            let descarga = descargas.get(prog.id);
+            let esta = hallado.is_some();
+            if prog.nivel == Nivel::Funcion && !esta {
+                pendientes += 1;
+            }
+            let detalle = hallado.filter(|h| h.propia).map(|_| "Instalado por Manna");
+            let actualizar = descarga.and(prog.actualizar);
+            valor!({
+                "id": prog.id,
+                "name": prog.nombre,
+                "level": prog.nivel.como_texto(),
+                "purpose": prog.proposito,
+                "link": prog.enlace,
+                "found": esta,
+                "version": hallado.and_then(|h| h.version.as_deref()),
+                "detail": detalle,
+                "manual": manual_de(prog.id, plataforma).como_json(),
+                "installable": descarga.is_some(),
+                "update": actualizar,
+                "downloadSize": descarga.and_then(|d| d.tamano.as_deref()),
+                "installing": instalando.contains(prog.id),
+            })
+        })
+        .collect();
+    valor!({ "list": lista, "pending": pendientes, "checked": true })
+}
+
+fn preparar_comando(orden: &mut Command) {
+    #[cfg(windows)]
+    {
+        orden.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        // Cada proceso externo va en su propio grupo para poder cerrarlo entero con sus hijos.
+        // shortcut: si Manna se cierra de golpe en Mac o Linux, lo lanzado puede quedar vivo (en Windows lo cierra el job de la app).
+        orden.process_group(0);
+    }
+}
+
+/// Cierra un proceso lanzado por `lanzar` junto con todos sus hijos.
+#[cfg(windows)]
+pub fn cerrar_arbol(hijo: &mut Child) {
+    let pid = hijo.id();
+    let mut matar = Command::new("taskkill");
+    matar
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+    if let Ok(mut tk) = matar.spawn() {
+        let _ = tk.wait();
+    }
+    let _ = hijo.kill();
+    let _ = hijo.wait();
+}
+
+/// Cierra un proceso lanzado por `lanzar` junto con todos sus hijos.
+#[cfg(unix)]
+pub fn cerrar_arbol(hijo: &mut Child) {
+    const SIGKILL: std::ffi::c_int = 9;
+    unsafe extern "C" {
+        fn kill(pid: std::ffi::c_int, sig: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    if let Some(pgid) = std::ffi::c_int::try_from(hijo.id()).ok().filter(|&p| p > 1) {
+        // unsafe: llamada POSIX kill(-pgid, SIGKILL) sobre el grupo propio del hijo sin añadir dependencias.
+        unsafe {
+            kill(-pgid, SIGKILL);
+        }
+    }
+    let _ = hijo.kill();
+    let _ = hijo.wait();
+}
+
+/// Cierra un proceso lanzado por `lanzar` junto con todos sus hijos.
+#[cfg(not(any(windows, unix)))]
+pub fn cerrar_arbol(hijo: &mut Child) {
+    let _ = hijo.kill();
+    let _ = hijo.wait();
+}
+
+#[cfg(windows)]
+fn carpeta_usuario() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let disco = std::env::var("HOMEDRIVE").ok()?;
+            let ruta = std::env::var("HOMEPATH").ok()?;
+            (!disco.is_empty() && !ruta.is_empty()).then(|| PathBuf::from(format!("{disco}{ruta}")))
+        })
+}
+
+#[cfg(not(windows))]
+fn carpeta_usuario() -> Option<PathBuf> {
+    std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+fn directorios_sistema() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(path_var) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_var).filter(|p| !p.as_os_str().is_empty()));
+    }
+    // Al abrir Manna desde el icono, el sistema no siempre entrega el PATH completo.
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(local).join("Microsoft").join("WinGet").join("Links"));
+        }
+        if let Some(pf) = std::env::var_os("PROGRAMFILES").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(pf).join("ffmpeg").join("bin"));
+        }
+        dirs.push(PathBuf::from(r"C:\ffmpeg\bin"));
+        if let Some(pd) = std::env::var_os("PROGRAMDATA").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(pd).join("chocolatey").join("bin"));
+        }
+        if let Some(home) = carpeta_usuario() {
+            dirs.push(home.join("scoop").join("shims"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.push(PathBuf::from("/usr/bin"));
+        if let Some(home) = carpeta_usuario() {
+            dirs.push(home.join(".local").join("bin"));
+        }
+    }
+    dirs
+}
+
+fn directorios_busqueda_con(carpeta_propia: &Path, con_sistema: bool, sistema: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = Vec::with_capacity(1 + if con_sistema { sistema.len() } else { 0 });
+    dirs.push(carpeta_propia.to_path_buf());
+    if con_sistema {
+        dirs.extend(sistema.iter().cloned());
+    }
+    let mut vistos = HashSet::new();
+    dirs.retain(|d| !d.as_os_str().is_empty() && vistos.insert(d.clone()));
+    dirs
+}
+
+fn nombre_ejecutable(nombre: &str) -> String {
+    // En Windows solo .exe: los .cmd y .bat no se pueden ejecutar sin pasar por una consola.
+    if cfg!(windows) {
+        format!("{nombre}.exe")
+    } else {
+        nombre.to_string()
+    }
+}
+
+fn buscar_binario(nombre: &str, carpetas: &[PathBuf]) -> Option<PathBuf> {
+    let archivo = nombre_ejecutable(nombre);
+    carpetas
+        .iter()
+        .map(|d| d.join(&archivo))
+        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file()))
+}
+
+fn detectar_programa(prog: &Programa, carpeta_propia: &Path, con_sistema: bool) -> Option<Hallado> {
+    let sistema = if con_sistema { directorios_sistema() } else { Vec::new() };
+    detectar_con(prog, carpeta_propia, con_sistema, &sistema, |ruta, args| {
+        ejecutar_salida(ruta, args, TIMEOUT_DETECTAR)
+    })
+}
+
+fn detectar_con<F>(
+    prog: &Programa,
+    carpeta_propia: &Path,
+    con_sistema: bool,
+    sistema: &[PathBuf],
+    mut probar: F,
+) -> Option<Hallado>
+where
+    F: FnMut(&Path, &[&str]) -> Option<String>,
+{
+    let dirs = directorios_busqueda_con(carpeta_propia, con_sistema, sistema);
+    let mut archivos = HashMap::new();
+    for &binario in prog.binarios {
+        let ruta = buscar_binario(binario, &dirs)?;
+        archivos.insert(binario, ruta);
+    }
+    let principal = archivos.get(prog.binarios.first()?)?;
+    let salida = probar(principal, prog.version_args)?;
+    let version = leer_version(prog.id, &salida);
+    if !cumple_minimo(prog.minimo, version.as_deref()) {
+        return None;
+    }
+    let propia = principal.starts_with(carpeta_propia);
+    Some(Hallado { archivos, version, propia })
+}
+
+/// Lee el número de versión de la salida de cada programa del catálogo.
+pub fn leer_version(id: &str, salida: &str) -> Option<String> {
+    match id {
+        "ffmpeg" => {
+            let mut resto = salida;
+            while let Some(pos) = resto.find("ffmpeg version ") {
+                let tras = &resto[pos + "ffmpeg version ".len()..];
+                let token: String = tras.chars().take_while(|c| !c.is_whitespace()).collect();
+                if !token.is_empty() {
+                    return Some(token);
+                }
+                resto = tras;
+            }
+            None
+        }
+        "yt-dlp" => salida.split_whitespace().next().map(String::from),
+        "node" => {
+            let tras = salida.strip_prefix('v')?;
+            let token: String = tras.chars().take_while(|c| !c.is_whitespace()).collect();
+            (!token.is_empty()).then_some(token)
+        }
+        _ => None,
+    }
+}
+
+fn cumple_minimo(minimo: Option<u32>, version: Option<&str>) -> bool {
+    match minimo {
+        None => true,
+        Some(min) => version
+            .and_then(|v| v.split('.').next())
+            .and_then(|mayor| mayor.parse::<u32>().ok())
+            .is_some_and(|mayor| mayor >= min),
+    }
+}
+
+struct SalidaProceso {
+    exito: bool,
+    codigo: Option<i32>,
+    texto: String,
+}
+
+fn ejecutar_proceso(mut orden: Command, timeout: Duration) -> io::Result<SalidaProceso> {
+    preparar_comando(&mut orden);
+    orden.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut hijo = orden.spawn()?;
+    let stdout = hijo.stdout.take();
+    let stderr = hijo.stderr.take();
+    // Se leen ambas salidas en paralelo para evitar bloqueos cuando la tubería se llena.
+    let leer_salida = std::thread::spawn(move || leer_tuberia(stdout));
+    let leer_error = std::thread::spawn(move || leer_tuberia(stderr));
+
+    let limite = Instant::now() + timeout;
+    let estado = loop {
+        match hijo.try_wait() {
+            Ok(Some(estado)) => break estado,
+            Ok(None) => {
+                if Instant::now() >= limite {
+                    cerrar_arbol(&mut hijo);
+                    let _ = leer_salida.join();
+                    let _ = leer_error.join();
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "el programa tardó demasiado"));
+                }
+                std::thread::sleep(ESPERA_SONDEO);
+            }
+            Err(e) => {
+                cerrar_arbol(&mut hijo);
+                let _ = leer_salida.join();
+                let _ = leer_error.join();
+                return Err(e);
+            }
+        }
+    };
+
+    let salida = leer_salida.join().unwrap_or_default();
+    let error = leer_error.join().unwrap_or_default();
+    let mut texto = String::from_utf8_lossy(&salida).into_owned();
+    texto.push_str(&String::from_utf8_lossy(&error));
+    Ok(SalidaProceso { exito: estado.success(), codigo: estado.code(), texto })
+}
+
+fn ejecutar_salida(ruta: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+    let mut orden = Command::new(ruta);
+    orden.args(args);
+    let resultado = ejecutar_proceso(orden, timeout).ok()?;
+    resultado.exito.then_some(resultado.texto)
+}
+
+fn leer_tuberia<R: Read>(tuberia: Option<R>) -> Vec<u8> {
+    let Some(tuberia) = tuberia else { return Vec::new() };
+    let mut buf = Vec::new();
+    let _ = tuberia.take(TOPE_SALIDA).read_to_end(&mut buf);
+    buf
+}
+
+/// Calcula la huella SHA-256 en hexadecimal minúsculas de un archivo en disco.
+pub fn sha256_archivo(ruta: &Path) -> io::Result<String> {
+    let mut archivo = fs::File::open(ruta)?;
+    let mut ctx = Context::new(&SHA256);
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = archivo.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        ctx.update(&buf[..n]);
+    }
+    let digest = ctx.finish();
+    Ok(digest.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Comprueba que el archivo en `ruta` coincide con la huella SHA-256 esperada.
+pub fn verificar_huella(ruta: &Path, esperada: &str) -> Result<(), String> {
+    let calculada = sha256_archivo(ruta)
+        .map_err(|_| "La descarga llegó incompleta o dañada. Vuelve a intentarlo.".to_string())?;
+    let limpia = esperada.trim().to_ascii_lowercase();
+    if limpia.len() == 64 && iguales(calculada.as_bytes(), limpia.as_bytes()) {
+        Ok(())
+    } else {
+        Err("La descarga llegó incompleta o dañada. Vuelve a intentarlo.".into())
+    }
+}
+
+fn extraer_sha256(texto: &str) -> Option<String> {
+    texto
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .find(|tok| tok.len() == 64 && tok.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+}
+
+fn extraer_huella_de_lista(texto: &str, nombre: &str) -> Option<String> {
+    let linea = texto.lines().find(|l| {
+        l.split_whitespace()
+            .last()
+            .is_some_and(|ultimo| ultimo.strip_prefix('*').unwrap_or(ultimo) == nombre)
+    })?;
+    extraer_sha256(linea)
+}
+
+fn cuadra_pick(patron: &str, nombre: &str) -> bool {
+    let limpio = patron.replace("\\.", ".");
+    if let Some((antes, despues)) = limpio.split_once("[0-9.]+") {
+        nombre
+            .strip_prefix(antes)
+            .and_then(|s| s.strip_suffix(despues))
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+    } else {
+        nombre == limpio
+    }
+}
+
+fn elegir_nombre(lista: &str, patron: &str) -> Option<String> {
+    lista.lines().find_map(|linea| {
+        let ultimo = linea.split_whitespace().last()?;
+        let nombre = ultimo.strip_prefix('*').unwrap_or(ultimo);
+        (es_nombre_archivo(nombre) && cuadra_pick(patron, nombre)).then(|| nombre.to_string())
+    })
+}
+
+fn nombre_en_url(url: &str) -> Option<&str> {
+    let sin_fragmento = url.split('#').next().unwrap_or(url);
+    let sin_consulta = sin_fragmento.split('?').next().unwrap_or(sin_fragmento);
+    let nombre = sin_consulta.rsplit('/').next()?;
+    (!nombre.is_empty()).then_some(nombre)
+}
+
+fn resolver_url_relativa(base: &str, nombre: &str) -> Option<String> {
+    if !es_nombre_archivo(nombre) {
+        return None;
+    }
+    let sin_fragmento = base.split('#').next().unwrap_or(base);
+    let sin_consulta = sin_fragmento.split('?').next().unwrap_or(sin_fragmento);
+    let barra = sin_consulta.rfind('/')?;
+    Some(format!("{}/{nombre}", &sin_consulta[..barra]))
+}
+
+fn es_nombre_archivo(nombre: &str) -> bool {
+    !nombre.is_empty()
+        && nombre != "."
+        && nombre != ".."
+        && !nombre.contains('/')
+        && !nombre.contains('\\')
+}
+
+fn es_http_local(url: &str) -> bool {
+    [
+        "http://127.0.0.1:",
+        "http://127.0.0.1/",
+        "http://localhost:",
+        "http://localhost/",
+        "http://[::1]:",
+        "http://[::1]/",
+    ]
+    .iter()
+    .any(|p| url.starts_with(p))
+}
+
+fn descargar_archivo(url: &str, destino: &Path, max_segundos: u64, permitir_http_local: bool) -> Result<(), String> {
+    let proto = if url.starts_with("https://") {
+        "=https"
+    } else if permitir_http_local && es_http_local(url) {
+        "=http,https"
+    } else {
+        return Err("La dirección de descarga no está permitida.".into());
+    };
+    let mut orden = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    orden
+        .args(["-fsSL", "--proto", proto, "--max-time", &max_segundos.to_string()])
+        .arg("-o")
+        .arg(destino)
+        .arg(url);
+    match ejecutar_proceso(orden, Duration::from_secs(max_segundos + 15)) {
+        Ok(salida) if salida.exito => Ok(()),
+        Ok(salida) if salida.codigo == Some(22) => {
+            Err("La descarga no está disponible en este momento. Inténtalo más tarde o instálalo a mano.".into())
+        }
+        _ => Err(SIN_INTERNET.into()),
+    }
+}
+
+fn descomprimir(archivo: &Path, destino: &Path) -> Result<(), String> {
+    // tar viene con Windows 10 y 11 y con macOS, y abre .zip y .tar.gz.
+    let mut orden = Command::new(if cfg!(windows) { "tar.exe" } else { "tar" });
+    orden.arg("-xf").arg(archivo).arg("-C").arg(destino);
+    match ejecutar_proceso(orden, TIMEOUT_DESCOMPRIMIR) {
+        Ok(salida) if salida.exito => Ok(()),
+        _ => Err("No se pudo abrir el archivo descargado. Instálalo a mano siguiendo los pasos.".into()),
+    }
+}
+
+fn buscar_adentro(dir: &Path, nombre: &str) -> Option<PathBuf> {
+    let entradas = fs::read_dir(dir).ok()?;
+    for entrada in entradas.flatten() {
+        let ruta = entrada.path();
+        let Ok(tipo) = entrada.file_type() else { continue };
+        if tipo.is_dir() {
+            if let Some(hallado) = buscar_adentro(&ruta, nombre) {
+                return Some(hallado);
+            }
+        } else if tipo.is_file() && entrada.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case(nombre)) {
+            return Some(ruta);
+        }
+    }
+    None
+}
+
+fn hacer_ejecutable(ruta: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::set_permissions(ruta, fs::Permissions::from_mode(0o755))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ruta;
+        Ok(())
+    }
+}
+
+fn renombrar_con_reintentos(origen: &Path, destino: &Path) -> io::Result<()> {
+    let mut ultimo = None;
+    for intento in 0..3 {
+        match fs::rename(origen, destino) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                ultimo = Some(e);
+                if intento < 2 {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+        }
+    }
+    Err(ultimo.unwrap_or_else(|| io::Error::other("no se pudo reemplazar el archivo")))
+}
+
+struct LimpiarDir(PathBuf);
+
+impl Drop for LimpiarDir {
+    fn drop(&mut self) {
+        for intento in 0..3 {
+            match fs::remove_dir_all(&self.0) {
+                Ok(()) => return,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+                Err(_) if intento < 2 => std::thread::sleep(Duration::from_millis(150)),
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+fn instalar_en_disco(spec: &Descarga, carpeta: &Path, prog: &Programa) -> Result<(), String> {
+    fs::create_dir_all(carpeta).map_err(|_| "No se pudo preparar la carpeta de programas.".to_string())?;
+    // Dentro de la misma carpeta de destino para que mover el archivo ya comprobado no cambie de disco.
+    let trabajo = carpeta.join(format!(".descarga-{}", azar_hex(6)));
+    fs::create_dir_all(&trabajo).map_err(|_| "No se pudo preparar la carpeta temporal.".to_string())?;
+    let _limpiar = LimpiarDir(trabajo.clone());
+
+    let mut texto_sums: Option<String> = None;
+    let url = if let Some(patron) = spec.pick.as_deref() {
+        let sums_url = spec
+            .sums
+            .as_deref()
+            .ok_or_else(|| "No se pudo comprobar la descarga: falta su huella de verificación. Instálalo a mano.".to_string())?;
+        let ruta_sums = trabajo.join("huellas.txt");
+        descargar_archivo(sums_url, &ruta_sums, SEGUNDOS_HUELLA, spec.prueba)?;
+        let contenido = fs::read_to_string(&ruta_sums).map_err(|_| SIN_INTERNET.to_string())?;
+        let elegido = elegir_nombre(&contenido, patron)
+            .ok_or_else(|| "No se encontró la descarga en la lista oficial. Instálalo a mano siguiendo los pasos.".to_string())?;
+        let resuelta = resolver_url_relativa(sums_url, &elegido)
+            .ok_or_else(|| "No se encontró la descarga en la lista oficial. Instálalo a mano siguiendo los pasos.".to_string())?;
+        texto_sums = Some(contenido);
+        resuelta
+    } else {
+        spec.url
+            .clone()
+            .ok_or_else(|| "No se encontró la descarga en la lista oficial. Instálalo a mano siguiendo los pasos.".to_string())?
+    };
+
+    let descarga = trabajo.join("descarga");
+    descargar_archivo(&url, &descarga, SEGUNDOS_DESCARGA, spec.prueba)?;
+
+    let esperada = if let Some(sums_url) = spec.sums.as_deref() {
+        let contenido = match texto_sums {
+            Some(c) => c,
+            None => {
+                let ruta_sums = trabajo.join("huellas.txt");
+                descargar_archivo(sums_url, &ruta_sums, SEGUNDOS_HUELLA, spec.prueba)?;
+                fs::read_to_string(&ruta_sums).map_err(|_| SIN_INTERNET.to_string())?
+            }
+        };
+        let nombre = nombre_en_url(&url)
+            .ok_or_else(|| "No se pudo comprobar la descarga: falta su huella de verificación. Instálalo a mano.".to_string())?;
+        let hash = extraer_huella_de_lista(&contenido, nombre)
+            .ok_or_else(|| "No se pudo comprobar la descarga: falta su huella de verificación. Instálalo a mano.".to_string())?;
+        Some(hash)
+    } else if let Some(sha_url) = spec.sha256.as_deref() {
+        let ruta_sha = trabajo.join("huella.sha256");
+        descargar_archivo(sha_url, &ruta_sha, SEGUNDOS_HUELLA, spec.prueba)?;
+        let contenido = fs::read_to_string(&ruta_sha).map_err(|_| SIN_INTERNET.to_string())?;
+        let hash = extraer_sha256(&contenido)
+            .ok_or_else(|| "No se pudo comprobar la descarga: falta su huella de verificación. Instálalo a mano.".to_string())?;
+        Some(hash)
+    } else if !spec.prueba {
+        return Err("No se pudo comprobar la descarga: falta su huella de verificación. Instálalo a mano.".into());
+    } else {
+        None
+    };
+
+    if let Some(esperada) = esperada {
+        verificar_huella(&descarga, &esperada)?;
+    }
+
+    let mut instalados: Vec<(PathBuf, PathBuf)> = Vec::new();
+    if !spec.extraer.is_empty() {
+        let abierto = trabajo.join("abierto");
+        fs::create_dir_all(&abierto).map_err(|_| "No se pudo abrir el archivo descargado. Instálalo a mano siguiendo los pasos.".to_string())?;
+        descomprimir(&descarga, &abierto)?;
+        for nombre in &spec.extraer {
+            if !es_nombre_archivo(nombre) {
+                return Err(format!("El archivo descargado no contiene {nombre}. Instálalo a mano siguiendo los pasos."));
+            }
+            let hallado = buscar_adentro(&abierto, nombre)
+                .ok_or_else(|| format!("El archivo descargado no contiene {nombre}. Instálalo a mano siguiendo los pasos."))?;
+            instalados.push((hallado, carpeta.join(nombre)));
+        }
+    } else if let Some(archivo) = spec.archivo.as_deref().filter(|n| es_nombre_archivo(n)) {
+        // Con su nombre antes de probarlo: en Windows sin «.exe» no se ejecuta.
+        let candidato = trabajo.join(archivo);
+        fs::rename(&descarga, &candidato).map_err(|_| "No se pudo preparar el programa descargado.".to_string())?;
+        instalados.push((candidato, carpeta.join(archivo)));
+    } else {
+        return Err("No se encontró el archivo de destino para la descarga.".into());
+    }
+
+    for (origen, _) in &instalados {
+        hacer_ejecutable(origen).map_err(|_| "No se pudo dar permiso de ejecución al programa descargado.".to_string())?;
+    }
+
+    // Se prueba el binario nuevo antes de reemplazar al que había para no dejar sin programa si falla.
+    if let Some((primero, _)) = instalados.first() {
+        let salida = ejecutar_salida(primero, prog.version_args, TIMEOUT_PROBAR);
+        let valido = salida.as_deref().is_some_and(|texto| {
+            let version = leer_version(prog.id, texto);
+            cumple_minimo(prog.minimo, version.as_deref())
+        });
+        if !valido {
+            return Err(format!("{} {NO_ARRANCA}", prog.nombre));
+        }
+    }
+
+    for (origen, destino) in &instalados {
+        renombrar_con_reintentos(origen, destino)
+            .map_err(|_| "No se pudo guardar el programa en su carpeta. Cierra lo que lo esté usando y vuelve a intentarlo.".to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn dir_temporal(etiqueta: &str) -> (PathBuf, LimpiarDir) {
+        let ruta = std::env::temp_dir().join(format!("manna-prog-{etiqueta}-{}", azar_hex(6)));
+        fs::create_dir_all(&ruta).unwrap();
+        (ruta.clone(), LimpiarDir(ruta))
+    }
+
+    #[test]
+    fn lee_version_de_cada_programa() {
+        assert_eq!(
+            leer_version("ffmpeg", "ffmpeg version 7.1.1 Copyright (c) 2000-2024 the FFmpeg developers\nbuilt with clang"),
+            Some("7.1.1".into())
+        );
+        assert_eq!(
+            leer_version("ffmpeg", "ffmpeg version N-118000-g1234abcd-20250101 ..."),
+            Some("N-118000-g1234abcd-20250101".into())
+        );
+        assert_eq!(leer_version("ffmpeg", "salida inesperada"), None);
+
+        assert_eq!(leer_version("yt-dlp", "2025.02.19\n"), Some("2025.02.19".into()));
+        assert_eq!(leer_version("yt-dlp", "  2099.01.01 \r\n"), Some("2099.01.01".into()));
+        assert_eq!(leer_version("yt-dlp", "   \n"), None);
+
+        assert_eq!(leer_version("node", "v22.14.0\n"), Some("22.14.0".into()));
+        assert_eq!(leer_version("node", "v24.1.0\r\n"), Some("24.1.0".into()));
+        assert_eq!(leer_version("node", "22.14.0\n"), None);
+
+        assert!(cumple_minimo(Some(22), Some("22.0.0")));
+        assert!(cumple_minimo(Some(22), Some("24.3.1")));
+        assert!(!cumple_minimo(Some(22), Some("21.9.9")));
+        assert!(!cumple_minimo(Some(22), Some("18.20.4")));
+        assert!(!cumple_minimo(Some(22), None));
+    }
+
+    #[test]
+    fn orden_de_busqueda_prioriza_la_copia_propia() {
+        let (base, _limpiar) = dir_temporal("orden");
+        let propia = base.join("herramientas");
+        let sistema = base.join("sistema");
+        fs::create_dir_all(&propia).unwrap();
+        fs::create_dir_all(&sistema).unwrap();
+
+        let nombre = nombre_ejecutable("yt-dlp");
+        let en_propia = propia.join(&nombre);
+        let en_sistema = sistema.join(&nombre);
+        fs::write(&en_propia, b"propia").unwrap();
+        fs::write(&en_sistema, b"sistema").unwrap();
+
+        let dirs = directorios_busqueda_con(&propia, true, std::slice::from_ref(&sistema));
+        assert_eq!(dirs[0], propia);
+        assert_eq!(buscar_binario("yt-dlp", &dirs), Some(en_propia.clone()));
+
+        fs::remove_file(&en_propia).unwrap();
+        assert_eq!(buscar_binario("yt-dlp", &dirs), Some(en_sistema));
+
+        let solo_propia = directorios_busqueda_con(&propia, false, std::slice::from_ref(&sistema));
+        assert_eq!(solo_propia, [propia]);
+        assert_eq!(buscar_binario("yt-dlp", &solo_propia), None);
+    }
+
+    #[test]
+    fn estado_con_y_sin_manna_falta() {
+        let (base, _limpiar) = dir_temporal("estado");
+        let propia = base.join("herramientas");
+        let sistema = base.join("sistema");
+        fs::create_dir_all(&propia).unwrap();
+        fs::create_dir_all(&sistema).unwrap();
+
+        for bin in ["ffmpeg", "ffprobe", "node"] {
+            fs::write(sistema.join(nombre_ejecutable(bin)), b"sys").unwrap();
+        }
+        fs::write(propia.join(nombre_ejecutable("yt-dlp")), b"own").unwrap();
+
+        let probar_falso = |ruta: &Path, _args: &[&str]| -> Option<String> {
+            let nombre = ruta.file_name()?.to_str()?;
+            if nombre.starts_with("ffmpeg") {
+                Some("ffmpeg version 7.1.1 Copyright".into())
+            } else if nombre.starts_with("yt-dlp") {
+                Some("2099.01.01\n".into())
+            } else if nombre.starts_with("node") {
+                Some("v22.14.0\n".into())
+            } else {
+                None
+            }
+        };
+
+        // Sin MANNA_FALTA: se encuentran los tres (ffmpeg y node del sistema, yt-dlp propio).
+        let ocultos_vacios = parsear_falta("");
+        let mut sin_falta = HashMap::new();
+        for prog in &CATALOGO {
+            if let Some(h) = detectar_con(prog, &propia, !ocultos_vacios.contains(prog.id), std::slice::from_ref(&sistema), probar_falso) {
+                sin_falta.insert(prog.id, h);
+            }
+        }
+        let descargas = descargas_para(Plataforma::Mac, "arm64", None);
+        let estado = construir_estado(&sin_falta, &descargas, &HashSet::new(), Plataforma::Mac);
+        assert_eq!(estado["checked"], true);
+        assert_eq!(estado["pending"], 0);
+        let lista = estado["list"].as_array().unwrap();
+        assert_eq!(lista.len(), 3);
+        let ffmpeg = lista.iter().find(|t| t["id"] == "ffmpeg").unwrap();
+        assert_eq!(ffmpeg["found"], true);
+        assert_eq!(ffmpeg["version"], "7.1.1");
+        assert!(ffmpeg["detail"].is_null());
+        assert_eq!(ffmpeg["installable"], false);
+        let ytdlp = lista.iter().find(|t| t["id"] == "yt-dlp").unwrap();
+        assert_eq!(ytdlp["found"], true);
+        assert_eq!(ytdlp["version"], "2099.01.01");
+        assert_eq!(ytdlp["detail"], "Instalado por Manna");
+        assert_eq!(ytdlp["installable"], true);
+        let node = lista.iter().find(|t| t["id"] == "node").unwrap();
+        assert_eq!(node["found"], true);
+        assert_eq!(node["version"], "22.14.0");
+        assert_eq!(node["installable"], true);
+
+        // Con MANNA_FALTA: los del sistema desaparecen, pero yt-dlp en herramientas/ sigue contando.
+        let ocultos = parsear_falta("ffmpeg, yt-dlp, node");
+        let mut con_falta = HashMap::new();
+        for prog in &CATALOGO {
+            if let Some(h) = detectar_con(prog, &propia, !ocultos.contains(prog.id), std::slice::from_ref(&sistema), probar_falso) {
+                con_falta.insert(prog.id, h);
+            }
+        }
+        let estado_falta = construir_estado(&con_falta, &descargas, &HashSet::new(), Plataforma::Mac);
+        assert_eq!(estado_falta["pending"], 2);
+        let lista_falta = estado_falta["list"].as_array().unwrap();
+        assert_eq!(lista_falta.iter().find(|t| t["id"] == "ffmpeg").unwrap()["found"], false);
+        assert_eq!(lista_falta.iter().find(|t| t["id"] == "node").unwrap()["found"], false);
+        let ytdlp_falta = lista_falta.iter().find(|t| t["id"] == "yt-dlp").unwrap();
+        assert_eq!(ytdlp_falta["found"], true);
+        assert_eq!(ytdlp_falta["detail"], "Instalado por Manna");
+
+        // Un Node anterior al 22 cuenta como que falta incluso sin MANNA_FALTA.
+        let prog_node = buscar_catalogo("node").unwrap();
+        let node_viejo = detectar_con(prog_node, &propia, true, std::slice::from_ref(&sistema), |_, _| Some("v20.11.0\n".into()));
+        assert!(node_viejo.is_none());
+    }
+
+    #[test]
+    fn comprueba_huella_buena_y_mala() {
+        let (base, _limpiar) = dir_temporal("huella");
+        let archivo = base.join("muestra.bin");
+        fs::write(&archivo, b"abc").unwrap();
+
+        let buena = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let mala = "0000000000000000000000000000000000000000000000000000000000000000";
+
+        assert_eq!(sha256_archivo(&archivo).unwrap(), buena);
+        assert!(verificar_huella(&archivo, buena).is_ok());
+        assert!(verificar_huella(&archivo, &buena.to_ascii_uppercase()).is_ok());
+        assert!(verificar_huella(&archivo, mala).is_err());
+
+        let lista_sums = format!(
+            "{mala}  node-v24.1.0-win-x64.zip\n{buena}  node-v24.1.0-darwin-arm64.tar.gz\n{buena} *yt-dlp_macos\n"
+        );
+        assert_eq!(
+            elegir_nombre(&lista_sums, "node-v[0-9.]+-darwin-arm64\\.tar\\.gz"),
+            Some("node-v24.1.0-darwin-arm64.tar.gz".into())
+        );
+        assert_eq!(
+            extraer_huella_de_lista(&lista_sums, "node-v24.1.0-darwin-arm64.tar.gz"),
+            Some(buena.into())
+        );
+        assert_eq!(extraer_huella_de_lista(&lista_sums, "yt-dlp_macos"), Some(buena.into()));
+        assert_eq!(extraer_huella_de_lista(&lista_sums, "otro"), None);
+        assert_eq!(
+            resolver_url_relativa("https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt", "node-v24.1.0-darwin-arm64.tar.gz"),
+            Some("https://nodejs.org/dist/latest-v24.x/node-v24.1.0-darwin-arm64.tar.gz".into())
+        );
+    }
+
+    #[test]
+    fn descargas_oficiales_y_sustitucion_de_prueba() {
+        let win = descargas_para(Plataforma::Windows, "x64", None);
+        assert!(win.contains_key("ffmpeg") && win.contains_key("yt-dlp") && win.contains_key("node"));
+        let mac = descargas_para(Plataforma::Mac, "arm64", None);
+        assert!(!mac.contains_key("ffmpeg") && mac.contains_key("yt-dlp") && mac.contains_key("node"));
+        let con_prueba = descargas_para(
+            Plataforma::Otro,
+            "x64",
+            Some(r#"{"yt-dlp":{"url":"http://127.0.0.1:9000/yt-dlp","file":"yt-dlp"}}"#),
+        );
+        let yt = con_prueba.get("yt-dlp").unwrap();
+        assert!(yt.prueba);
+        assert_eq!(yt.url.as_deref(), Some("http://127.0.0.1:9000/yt-dlp"));
+        assert_eq!(yt.archivo.as_deref(), Some("yt-dlp"));
+    }
+}

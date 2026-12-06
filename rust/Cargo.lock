@@ -2088,6 +2088,7 @@ dependencies = [
  "manna-borde",
  "manna-datos",
  "percent-encoding",
+ "ring",
  "scrypt",
  "serde",
  "serde_json",

@@ -5,7 +5,7 @@ use crate::{
     funciones::FUNCIONES,
     http::{json, Ctx, Cuerpo, HttpError},
     red::{self, Revisor},
-    verdadero, App, Fin, VERSION,
+    texto_js, verdadero, App, Fin, VERSION,
 };
 use axum::{
     extract::State,
@@ -41,6 +41,17 @@ pub fn registrar(app: &App) -> Router<App> {
         app.terminar(Fin::Reiniciar);
         Ok(Value::Null)
     });
+    app.accion("system.clean", Some("system.admin"), |_, _, datos| async move {
+        let grupo = texto_js(&datos["group"]);
+        if !GRUPOS_LIMPIABLES.contains(&grupo.as_str()) {
+            return Err(HttpError::new(
+                400,
+                "Elige qué borrar: YouTube, videos y audios, imágenes, presentaciones o páginas web.",
+            ));
+        }
+        // shortcut: no borra nada hasta que Medios, presentaciones y páginas lleguen a Manna rust (E5, partes 4 a 7).
+        Ok(valor!({ "removed": 0, "failed": 0, "freed": 0 }))
+    });
     app.accion("system.contentSet", Some("system.admin"), |app, ctx, datos| async move {
         if !ctx.local {
             return Err(HttpError::new(403, "Cambiar la carpeta de contenido solo se puede desde el equipo principal."));
@@ -49,7 +60,10 @@ pub fn registrar(app: &App) -> Router<App> {
         Ok(contenido(&app))
     });
 
-    let mut rutas = Router::new().route("/api/session", get(sesion).post(entrar)).route("/api/ping", get(ping));
+    let mut rutas = Router::new()
+        .route("/api/session", get(sesion).post(entrar))
+        .route("/api/ping", get(ping))
+        .route("/api/system/disk", get(disco));
     // Los marcadores de las funciones que cambiaron siguen llegando.
     for (de, a) in [("/presentador", "/orador"), ("/orden", "/"), ("/guion", "/")] {
         rutas = rutas.route(de, get(move || async move { (StatusCode::FOUND, [(header::LOCATION, a)]) }));
@@ -142,4 +156,86 @@ fn usar_contenido(app: &App, dir: &Value) -> Result<(), HttpError> {
     app.poner_contenido(dir.into()).map_err(HttpError::interno)?;
     app.estado.poner("system", valor!({ "content": contenido(app) }));
     Ok(())
+}
+
+struct GrupoDisco {
+    id: &'static str,
+    etiqueta: &'static str,
+    medios: &'static [&'static str],
+    datos: &'static [&'static str],
+}
+
+const GRUPOS_DISCO: [GrupoDisco; 6] = [
+    GrupoDisco { id: "youtube", etiqueta: "Videos de YouTube", medios: &["youtube"], datos: &[] },
+    GrupoDisco { id: "clips", etiqueta: "Videos y audios subidos", medios: &["videos", "audios"], datos: &[] },
+    GrupoDisco {
+        id: "copies",
+        etiqueta: "Copias para celulares, imágenes de los videos y subtítulos",
+        medios: &["convertidos", "miniaturas", "subtitulos", "vista-previa"],
+        datos: &[],
+    },
+    GrupoDisco { id: "images", etiqueta: "Imágenes", medios: &["imagenes"], datos: &[] },
+    GrupoDisco { id: "slides", etiqueta: "Presentaciones", medios: &["diapositivas"], datos: &["presentaciones"] },
+    GrupoDisco { id: "pages", etiqueta: "Páginas web (archivos)", medios: &[], datos: &["paginas"] },
+];
+
+const GRUPOS_LIMPIABLES: [&str; 5] = ["youtube", "clips", "images", "slides", "pages"];
+
+struct UsoDisco {
+    grupos: Vec<(&'static str, &'static str, u64)>,
+    total: u64,
+}
+
+impl UsoDisco {
+    fn como_json(&self) -> Value {
+        let grupos: Vec<Value> = self
+            .grupos
+            .iter()
+            .map(|(id, etiqueta, bytes)| valor!({ "id": id, "label": etiqueta, "bytes": bytes }))
+            .collect();
+        // shortcut: free y size quedan en null hasta sumar sysinfo en E8.
+        valor!({ "groups": grupos, "total": self.total, "free": null, "size": null })
+    }
+}
+
+async fn disco(State(app): State<App>, ctx: Ctx) -> Result<Response, HttpError> {
+    ctx.exigir(Some("system.admin"))?;
+    let dir = app.datos.clone();
+    let uso = tokio::task::spawn_blocking(move || uso_disco(&dir))
+        .await
+        .map_err(HttpError::interno)?;
+    Ok(json(uso.como_json()))
+}
+
+fn bytes_carpeta(dir: &Path) -> u64 {
+    let Ok(entradas) = fs::read_dir(dir) else { return 0 };
+    let mut total: u64 = 0;
+    for entrada in entradas.flatten() {
+        let ruta = entrada.path();
+        if entrada.file_type().is_ok_and(|t| t.is_dir()) {
+            total = total.saturating_add(bytes_carpeta(&ruta));
+        } else if let Ok(meta) = fs::metadata(&ruta) {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
+}
+
+fn uso_disco(datos: &Path) -> UsoDisco {
+    let medios = datos.join("media");
+    let mut total: u64 = 0;
+    let grupos = GRUPOS_DISCO
+        .iter()
+        .map(|g| {
+            let bytes = g
+                .medios
+                .iter()
+                .map(|d| bytes_carpeta(&medios.join(d)))
+                .chain(g.datos.iter().map(|d| bytes_carpeta(&datos.join(d))))
+                .fold(0u64, u64::saturating_add);
+            total = total.saturating_add(bytes);
+            (g.id, g.etiqueta, bytes)
+        })
+        .collect();
+    UsoDisco { grupos, total }
 }
