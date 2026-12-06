@@ -726,6 +726,7 @@ Las fases llevan la letra E. Cada una se aprueba aparte, antes de empezar. Al ce
   - Al arrancar, Manna rust espera la revisión de los programas antes de abrir el servidor (lo pide el contrato, como Manna web; en el PC, 2,8 a 4,3 s hasta contestar): conciliarlo con «la ventana no espera» en E10.
   - `paginas::pedir` baja la página entera en vez de cortar tras las cabeceras (en Google Docs, 1,3 s contra 0,7 s): la otra sesión lo prepara, con su prueba en `c1-paginas` marcada pendiente.
   - Las flechas de una página en su propia ventana pasan a E7.
+  - En el contrato completo en este Mac, `node --test` corre todos los archivos a la vez y a veces fallan `c1-un-solo-manna` (B espera el puerto siguiente al de A, que otra prueba puede tomar) e `intermediario` (una espera de unos 200 ms): solas pasan siempre (9 de 9, el 2026-12-06), y en GitHub, 15 vueltas con el doble de procesos que núcleos no fallaron. Lo arregla la otra sesión.
 - **Ruta ODD:** grande (varias sesiones) · riesgo medio (programas externos y archivos grandes) · ramas `e5-*` juntadas a `app` · `git revert` del merge de cada parte · cerrada.
 - **Reparto propuesto** (antes de cada encargo se pregunta el modelo, como pide el enrutador):
 
