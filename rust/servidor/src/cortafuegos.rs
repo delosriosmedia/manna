@@ -119,6 +119,11 @@ fn ruta_programa() -> Result<OsString, String> {
 
 #[cfg(windows)]
 fn ejecutar_guion() -> Result<String, String> {
+    ejecutar_guion_con(TIMEOUT)
+}
+
+#[cfg(windows)]
+fn ejecutar_guion_con(tope: Duration) -> Result<String, String> {
     let programa = ruta_programa()?;
     let mut orden = Command::new("powershell");
     orden
@@ -143,7 +148,7 @@ fn ejecutar_guion() -> Result<String, String> {
     let leer_salida = std::thread::spawn(move || leer_tuberia(stdout));
     let leer_error = std::thread::spawn(move || leer_tuberia(stderr));
 
-    let limite = Instant::now() + TIMEOUT;
+    let limite = Instant::now() + tope;
     let estado = loop {
         match hijo.try_wait() {
             Ok(Some(estado)) => break estado,
@@ -151,7 +156,7 @@ fn ejecutar_guion() -> Result<String, String> {
                 if Instant::now() >= limite {
                     let _ = hijo.kill();
                     let _ = hijo.wait();
-                    return Err("PowerShell tardó más de 15 s".into());
+                    return Err(format!("PowerShell tardó más de {} s", tope.as_secs()));
                 }
                 std::thread::sleep(ESPERA_SONDEO);
             }
@@ -458,7 +463,8 @@ mod pruebas {
     #[cfg(windows)]
     #[test]
     fn guion_real_en_windows_se_lee() {
-        let salida = ejecutar_guion().unwrap();
+        // En el Windows de GitHub, con las demás pruebas a la vez, PowerShell llegó a tardar más de 15 s en arrancar.
+        let salida = ejecutar_guion_con(Duration::from_secs(90)).unwrap();
         let estado = analizar_json(&salida).unwrap();
         assert!(estado["rule"].is_boolean());
         assert!(estado["enabled"].is_boolean());
