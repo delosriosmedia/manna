@@ -102,6 +102,7 @@ struct Abierta {
 impl Abierta {
     fn cerrar(self, app: &AppHandle) {
         self.propia.store(true, Ordering::Relaxed);
+        crate::navegador::soltar_proyeccion(app);
         if let Some(v) = app.get_webview_window(VENTANA) {
             let _ = v.destroy();
         }

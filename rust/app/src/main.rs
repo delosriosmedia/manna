@@ -4,6 +4,7 @@
 //! `--en-ventana`: una ventana normal y sin tomar el foco, para probar sin tapar el escritorio.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod compartir;
 mod navegador;
 mod pantallas;
 

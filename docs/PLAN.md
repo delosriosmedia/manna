@@ -1986,6 +1986,7 @@ Desde el 2026-10-25 **todo lo pendiente de Manna está aquí**, en cuatro grupos
 | --- | --- |
 | S62 · **Los manuales de `manna-iglesia.es` con las funciones y las pantallas de hoy** | También falta decir que se pueden subir presentaciones de Keynote (1.67.0). Se hicieron el 2026-10-29 (decisión 67) y las fases 42 a 48 los dejaron atrás: dicen «cola del culto» y el control en el celular sale con la pantalla de «Historias». Hay que poner al día `sitio/manuales/usuarios.html` e `instalacion.html`, rehacer las capturas (`node scripts/sitio.mjs`) y volver a publicarlo. Espera el visto bueno del dueño: es una página pública |
 | S63 · **Keynote: las tablas** | Hecho el 2026-10-31: las animaciones (un clic por paso, con un fundido) y los gráficos sencillos, con formas. Falta dibujar las tablas: su formato guarda las celdas en binario y no hay ninguna presentación real con tablas para comprobarlo; hasta tenerla siguen saliendo de la miniatura. Las animaciones tampoco se han visto con un Keynote real que las traiga |
+| **Prueba intermitente: citas por el servidor** | `test/citas.test.js`, «por el servidor: buscar las citas de un texto y añadirlas al orden», falla a veces en el Mac con «fetch failed» (2 de 4 corridas en `app`, 2026-12-06; también sin los cambios de E7). Buscar la causa antes de que tape un fallo real. |
 
 ### 3. Tareas del dueño
 

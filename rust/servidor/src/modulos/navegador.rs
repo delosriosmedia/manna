@@ -6,13 +6,18 @@
 //! nunca se abren y se llevan a Medios con `navegador.importar` por el mismo camino que una subida.
 //! Parte 4 (decisión 98, Q10): las sesiones se quedan hasta que alguien las cierra (`navegador.cerrarSesiones` vacía el
 //! perfil entero); `sesiones` dice si hay, y si Manna se cerró sin que nadie eligiera, al abrir `recordarSesiones` lo avisa.
+//! Parte 5 (decisión 86): compartir una pestaña al aire con el tipo `share` (`nativa: true`); la app pone la imagen.
 use crate::{
     ahora_ms,
     almacen::Almacen,
     bloquear, entero_js,
     estado::Estado,
     http::{es_host_de_manna, json as responder, Ctx, HttpError},
-    modulos::medios,
+    modulos::{
+        medios,
+        proyeccion::{self, Fuente},
+        tipos::Tipo,
+    },
     tareas::{Tarea, Tareas},
     tiempo_real::parametro,
     App,
@@ -33,7 +38,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{broadcast::error::RecvError, oneshot, watch};
 use url::{Host, Url};
 
 const NS: &str = "navegador";
@@ -53,6 +58,7 @@ const YA_IMPORTADA: &str = "Esa descarga ya está en Medios.";
 const VACIANDO: &str = "Se están cerrando las sesiones del navegador: espera un momento.";
 const ELECCION_MALA: &str = "Elige qué hacer con las sesiones del navegador al apagar: «cerrar» o «dejar».";
 const PAGINA_MALA: &str = "La página del historial no es válida: «desde» desde 0 y «max» de 1 a 200.";
+const SIN_PROYECCION: &str = "Para compartir una pestaña, enciende la proyección.";
 const MAX_HISTORIAL: usize = 1000;
 const MAX_DIRECCION: usize = 8192;
 const MAX_PIXELES: f64 = 100_000.0;
@@ -106,6 +112,8 @@ struct Interior {
     bajando: HashMap<u64, Tarea>,
     lista: Vec<Pestana>,
     activa: Option<u64>,
+    compartida: Option<u64>,
+    uid_compartida: Option<Value>,
     siguiente: u64,
     siguiente_descarga: u64,
     /// Sin área es como no tener hueco: las vistas, ocultas.
@@ -133,7 +141,7 @@ impl Interior {
             .collect();
         let emergentes: Vec<Value> = self.emergentes.iter().map(|(_, de, titulo)| json!({ "de": de, "titulo": titulo })).collect();
         json!({
-            "disponible": self.motor.is_ok(), "visible": self.visible, "activa": self.activa, "pestanas": pestanas, "descargas": descargas,
+            "disponible": self.motor.is_ok(), "visible": self.visible, "activa": self.activa, "compartida": self.compartida, "pestanas": pestanas, "descargas": descargas,
             "emergentes": emergentes, "sesiones": self.sesiones, "recordarSesiones": self.recordar,
         })
     }
@@ -147,6 +155,11 @@ impl Interior {
         Some((self.activa.filter(|_| self.visible)?, self.hueco?))
     }
 
+    /// La pestaña compartida solo cuando ya se conoce el `uid` de su `share` al aire.
+    fn compartida_lista(&self) -> Option<u64> {
+        self.compartida.filter(|_| self.uid_compartida.is_some())
+    }
+
     fn existe(&self, id: u64) -> Result<(), HttpError> {
         if self.lista.iter().any(|p| p.id == id) { Ok(()) } else { Err(HttpError::new(404, SIN_PESTANA)) }
     }
@@ -157,6 +170,10 @@ impl Interior {
         if self.activa == Some(id) {
             // Queda delante la de al lado: la siguiente o, si era la última, la anterior.
             self.activa = self.lista.get(n).or(self.lista.last()).map(|p| p.id);
+        }
+        if self.compartida == Some(id) {
+            self.compartida = None;
+            self.uid_compartida = None;
         }
     }
 }
@@ -176,9 +193,8 @@ pub struct Navegador {
 type Orden = fn(&Navegador, &Value) -> Result<Value, HttpError>;
 
 // Todas piden la ventana principal y un administrador; las que nombran una pestaña llevan su `id`.
-const ORDENES: [(&str, Orden); 13] = [
+const ORDENES: [(&str, Orden); 12] = [
     ("navegador.abrir", Navegador::abrir),
-    ("navegador.cerrar", Navegador::cerrar),
     ("navegador.elegir", Navegador::elegir),
     ("navegador.ir", Navegador::ir),
     ("navegador.atras", |n, d| n.mover(d, Paso::Atras)),
@@ -202,15 +218,53 @@ fn de_la_ventana(app: &App, ctx: &Ctx) -> Result<Arc<Navegador>, HttpError> {
 pub fn registrar(app: &App) -> Router<App> {
     let guardado = app.almacen("navegador", json!({ "historial": [], "descargas": [] }));
     let carpeta = app.datos.join("navegador").join("descargas");
-    let nav = Navegador::nuevo(app.estado.clone(), app.nombre_red.clone(), app.ips_locales.subscribe(), guardado, app.tareas.clone(), carpeta, crate::activa("MANNA_REINICIO"));
+    let nav = Arc::new(Navegador::nuevo(app.estado.clone(), app.nombre_red.clone(), app.ips_locales.subscribe(), guardado, app.tareas.clone(), carpeta, crate::activa("MANNA_REINICIO")));
     app.estado.registrar_de_ventana(NS, bloquear(&nav.interior).json());
-    app.dar_servicio(Arc::new(nav));
+    app.dar_servicio(nav.clone());
+    app.tipo("share", Arc::new(TipoCompartida(nav.clone())));
+    vigilar_proyeccion(app.clone(), nav);
     for (tipo, orden) in ORDENES {
         app.accion(tipo, Some("system.admin"), move |app, ctx, d| async move { orden(&*de_la_ventana(&app, &ctx)?, &d) });
     }
+    app.accion("navegador.cerrar", Some("system.admin"), |app, ctx, d| async move { de_la_ventana(&app, &ctx)?.cerrar(Some(&app), &d) });
+    app.accion("navegador.compartir", Some("system.admin"), |app, ctx, d| async move { de_la_ventana(&app, &ctx)?.compartir(&app, &d) });
+    app.accion("navegador.dejarDeCompartir", Some("system.admin"), |app, ctx, _| async move { de_la_ventana(&app, &ctx)?.dejar_de_compartir(&app) });
     app.accion("navegador.importar", Some("system.admin"), |app, ctx, d| async move { de_la_ventana(&app, &ctx)?.importar(&app, &d).await });
-    app.accion("navegador.cerrarSesiones", Some("system.admin"), |app, ctx, _| async move { de_la_ventana(&app, &ctx)?.cerrar_sesiones().await });
+    app.accion("navegador.cerrarSesiones", Some("system.admin"), |app, ctx, _| async move { de_la_ventana(&app, &ctx)?.cerrar_sesiones_en(Some(&app)).await });
     Router::new().route("/api/navegador/historial", get(leer_historial))
+}
+
+struct TipoCompartida(Arc<Navegador>);
+
+impl Tipo for TipoCompartida {
+    fn etiqueta(&self) -> &'static str {
+        "Pestaña compartida"
+    }
+
+    fn describir(&self, _: &Value) -> Option<Value> {
+        None
+    }
+
+    fn resolver(&self, datos: &Value, _: Option<i64>) -> Option<Value> {
+        let id = entero_js(&datos["id"]).filter(|n| *n > 0)? as u64;
+        (bloquear(&self.0.interior).compartida == Some(id)).then(|| json!({ "title": "Pestaña compartida", "id": id, "nativa": true }))
+    }
+}
+
+/// Sigue el espacio `projection`: deja de compartir si cambia lo proyectado o se cierra la proyección, y avisa al motor si cambia el modo.
+fn vigilar_proyeccion(app: App, nav: Arc<Navegador>) {
+    let mut rx = app.estado.suscribir();
+    tokio::spawn(async move {
+        let mut ultimo: Option<(Value, String)> = None;
+        loop {
+            match rx.recv().await {
+                Ok(c) if c.ns != "projection" => continue,
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            }
+            nav.revisar_proyeccion(&app, &mut ultimo);
+        }
+    });
 }
 
 /// `GET /api/navegador/historial?desde=&max=`: lo más nuevo primero, por páginas.
@@ -262,7 +316,7 @@ impl Navegador {
             Ok::<_, ()>(())
         });
         let interior = Interior {
-            motor: Err(SIN_APP.into()), descargas: vivas, bajando: HashMap::new(), siguiente_descarga, lista: Vec::new(), activa: None, siguiente: 0,
+            motor: Err(SIN_APP.into()), descargas: vivas, bajando: HashMap::new(), siguiente_descarga, lista: Vec::new(), activa: None, compartida: None, uid_compartida: None, siguiente: 0,
             hueco: None, visible: false, emergentes: Vec::new(), sesiones, recordar, vaciando: false,
         };
         Navegador { interior: Mutex::new(interior), estado, guardado, tareas, carpeta, nombre_red, ips }
@@ -285,6 +339,21 @@ impl Navegador {
     /// La pestaña que se ve y su hueco; `None` si no se ve ninguna.
     pub fn delante(&self) -> Option<(u64, Hueco)> {
         bloquear(&self.interior).delante()
+    }
+
+    /// La pestaña compartida y si la proyección la está mostrando ahora: lo que está al aire es su `share` y el modo es `live`
+    /// (con «Negro» o «Solo fondo», `false`). `None` si no se comparte nada.
+    pub fn compartida(&self) -> Option<(u64, bool)> {
+        let (id, uid) = {
+            let i = bloquear(&self.interior);
+            (i.compartida?, i.uid_compartida.clone())
+        };
+        let p = self.estado.leer("projection");
+        let mostrando = p["mode"] == "live"
+            && p["item"]["kind"] == "share"
+            && p["item"]["id"] == id
+            && uid.as_ref().is_some_and(|u| p["item"]["uid"] == *u);
+        Some((id, mostrando))
     }
 
     /// Regla 3: una vista del navegador nunca carga Manna ni nada de este equipo.
@@ -449,17 +518,17 @@ impl Navegador {
     }
 
     /// Cambia con el candado puesto y publica si cambió; si cambió lo que se ve, avisa al motor ya sin candado (en el
-    /// hilo principal, `colocar` corre en el momento y vuelve a leer `delante`).
+    /// hilo principal, `colocar` corre en el momento y vuelve a leer `delante` y `compartida`).
     fn cambiar<T>(&self, f: impl FnOnce(&mut Interior) -> T) -> T {
         let (r, colocar) = {
             let mut i = bloquear(&self.interior);
-            let (antes, delante) = (i.json(), i.delante());
+            let (antes, delante, compartida) = (i.json(), i.delante(), i.compartida_lista());
             let r = f(&mut i);
             let ahora = i.json();
             if ahora != antes {
                 self.estado.poner(NS, ahora);
             }
-            (r, i.motor.clone().ok().filter(|_| i.delante() != delante))
+            (r, i.motor.clone().ok().filter(|_| i.delante() != delante || i.compartida_lista() != compartida))
         };
         if let Some(m) = colocar {
             m.colocar();
@@ -482,15 +551,26 @@ impl Navegador {
     /// «Cerrar todas las sesiones»: cierra pestañas y emergentes, la app vacía el perfil entero y comprueba que quedó
     /// vacío; después, el historial y las descargas de Manna (lo ya importado sigue en Medios). Espera a que termine.
     pub async fn cerrar_sesiones(&self) -> Result<Value, HttpError> {
+        self.cerrar_sesiones_en(None).await
+    }
+
+    async fn cerrar_sesiones_en(&self, app: Option<&App>) -> Result<Value, HttpError> {
         let (hecho, listo) = oneshot::channel();
-        self.ordenar(|i, m| {
+        let era_compartida = self.ordenar(|i, m| {
             i.lista.clear();
             i.activa = None;
+            let era = i.compartida.take().is_some();
+            i.uid_compartida = None;
             i.emergentes.clear();
             i.vaciando = true;
             m.vaciar(hecho);
-            Ok(())
+            Ok(era)
         })?;
+        if era_compartida {
+            if let Some(app) = app {
+                proyeccion::podar(app);
+            }
+        }
         let vaciado = match tokio::time::timeout(Duration::from_secs(60), listo).await {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => Err("la app no contestó".into()),
@@ -599,14 +679,123 @@ impl Navegador {
         })
     }
 
-    fn cerrar(&self, d: &Value) -> Result<Value, HttpError> {
+    fn cerrar(&self, app: Option<&App>, d: &Value) -> Result<Value, HttpError> {
         let id = id(d)?;
-        self.ordenar(|i, m| {
+        let era_compartida = self.ordenar(|i, m| {
             i.existe(id)?;
+            let era = i.compartida == Some(id);
             i.quitar(id);
             m.hacer(id, Paso::Cerrar);
-            Ok(Value::Null)
-        })
+            Ok(era)
+        })?;
+        if era_compartida {
+            if let Some(app) = app {
+                proyeccion::podar(app);
+            }
+        }
+        Ok(Value::Null)
+    }
+
+    fn compartir(&self, app: &App, d: &Value) -> Result<Value, HttpError> {
+        let id = id(d)?;
+        self.ordenar(|i, _| {
+            i.existe(id)?;
+            if self.estado.leer("projection")["display"]["open"] != true {
+                return Err(HttpError::new(409, SIN_PROYECCION));
+            }
+            i.compartida = Some(id);
+            i.uid_compartida = None;
+            Ok(())
+        })?;
+        // Ya sin el candado: el resolvedor del tipo `share` lee `compartida`.
+        let fuente = Fuente { kind: "share".into(), data: json!({ "id": id }), step: None, order_id: None, por: None };
+        let mostrado = match proyeccion::mostrar(app, fuente) {
+            Ok(item) => item,
+            Err(e) => {
+                self.cambiar(|i| if i.compartida == Some(id) && i.uid_compartida.is_none() { i.compartida = None; });
+                return Err(e);
+            }
+        };
+        let uid = mostrado["uid"].clone();
+        let mut podar = false;
+        self.cambiar(|i| {
+            let p = self.estado.leer("projection");
+            if i.compartida == Some(id) && i.uid_compartida.is_none() {
+                if p["item"]["uid"] != uid {
+                    i.compartida = None;
+                } else if p["display"]["open"] != true {
+                    i.compartida = None;
+                    podar = true;
+                } else {
+                    i.uid_compartida = Some(uid);
+                }
+            } else if p["item"]["uid"] == uid {
+                podar = true;
+            }
+        });
+        if podar {
+            proyeccion::podar(app);
+        }
+        Ok(Value::Null)
+    }
+
+    fn dejar_de_compartir(&self, app: &App) -> Result<Value, HttpError> {
+        self.soltar_si(app, None, true);
+        Ok(Value::Null)
+    }
+
+    fn soltar_si(&self, app: &App, uid: Option<&Value>, podar: bool) {
+        let solto = self.cambiar(|i| {
+            if let Some(u) = uid {
+                if i.uid_compartida.as_ref() != Some(u) {
+                    return false;
+                }
+            }
+            i.uid_compartida = None;
+            i.compartida.take().is_some()
+        });
+        if solto && podar {
+            proyeccion::podar(app);
+        }
+    }
+
+    fn revisar_proyeccion(&self, app: &App, ultimo: &mut Option<(Value, String)>) {
+        let uid = {
+            let i = bloquear(&self.interior);
+            match (i.compartida, &i.uid_compartida) {
+                (Some(_), Some(u)) => u.clone(),
+                _ => {
+                    *ultimo = None;
+                    return;
+                }
+            }
+        };
+        let p = app.estado.leer("projection");
+        if p["item"]["uid"] != uid {
+            *ultimo = None;
+            self.soltar_si(app, Some(&uid), false);
+            return;
+        }
+        if p["display"]["open"] != true {
+            *ultimo = None;
+            self.soltar_si(app, Some(&uid), true);
+            return;
+        }
+        let modo = p["mode"].as_str().unwrap_or_default();
+        let antes = match ultimo.as_ref() {
+            Some((u, m)) if *u == uid => m.as_str(),
+            // `proyeccion::mostrar` siempre pone `live` al empezar a compartir.
+            _ => "live",
+        };
+        if modo != antes {
+            *ultimo = Some((uid, modo.into()));
+            let motor = bloquear(&self.interior).motor.clone().ok();
+            if let Some(m) = motor {
+                m.colocar();
+            }
+        } else if ultimo.as_ref().is_none_or(|(u, _)| *u != uid) {
+            *ultimo = Some((uid, modo.into()));
+        }
     }
 
     fn elegir(&self, d: &Value) -> Result<Value, HttpError> {
@@ -827,10 +1016,10 @@ mod pruebas {
     #[test]
     fn sin_app_responde_409_pero_revisa_antes_lo_que_llega() {
         let (nav, estado) = navegador();
-        assert_eq!(estado.leer(NS), json!({ "disponible": false, "visible": false, "activa": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
+        assert_eq!(estado.leer(NS), json!({ "disponible": false, "visible": false, "activa": null, "compartida": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
         let e = nav.abrir(&json!({ "url": "https://example.org" })).unwrap_err();
         assert_eq!((e.0.as_u16(), e.1.as_str()), (409, SIN_APP));
-        assert_eq!(nav.cerrar(&json!({ "id": 1 })).unwrap_err().0.as_u16(), 409);
+        assert_eq!(nav.cerrar(None, &json!({ "id": 1 })).unwrap_err().0.as_u16(), 409);
         assert_eq!(nav.hueco(&json!({ "x": 0, "y": 0, "ancho": 10, "alto": 10 })).unwrap_err().0.as_u16(), 409);
         assert_eq!(nav.abrir(&json!({ "url": "ftp://x" })).unwrap_err().0.as_u16(), 400);
         assert_eq!(nav.mostrar(&json!({ "visible": "si" })).unwrap_err().0.as_u16(), 400);
@@ -841,7 +1030,7 @@ mod pruebas {
     #[test]
     fn abrir_elegir_cerrar_y_lo_que_se_ve() {
         let (nav, estado, motor) = con_motor();
-        assert_eq!(estado.leer(NS), json!({ "disponible": true, "visible": false, "activa": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
+        assert_eq!(estado.leer(NS), json!({ "disponible": true, "visible": false, "activa": null, "compartida": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
         assert_eq!(nav.abrir(&json!({ "url": "https://example.org" })).unwrap(), json!({ "id": 1 }));
         assert_eq!(nav.abrir(&json!({ "url": "example.com" })).unwrap(), json!({ "id": 2 }));
         let e = estado.leer(NS);
@@ -865,9 +1054,9 @@ mod pruebas {
         nav.ir(&json!({ "id": 1, "url": "https://example.net/" })).unwrap();
         nav.mover(&json!({ "id": 1 }), Paso::Atras).unwrap();
         // Cerrar la de delante deja delante la de al lado.
-        nav.cerrar(&json!({ "id": 1 })).unwrap();
+        nav.cerrar(None, &json!({ "id": 1 })).unwrap();
         assert_eq!(nav.delante().map(|d| d.0), Some(2));
-        nav.cerrar(&json!({ "id": 2 })).unwrap();
+        nav.cerrar(None, &json!({ "id": 2 })).unwrap();
         assert_eq!((nav.delante(), estado.leer(NS)["activa"].clone()), (None, Value::Null));
         let pasos: Vec<(u64, Paso)> = std::mem::take(&mut *bloquear(&motor.pasos));
         assert_eq!(pasos, [
@@ -1063,6 +1252,110 @@ mod pruebas {
         assert_eq!(sin.cerrar_sesiones().await.unwrap_err().0.as_u16(), 409);
         assert_eq!(sin.antes_de_apagar(&json!("cerrar")).await.unwrap_err().0.as_u16(), 409);
         assert!(sin.antes_de_apagar(&Value::Null).await.is_ok());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    async fn esperar(condicion: impl Fn() -> bool) -> bool {
+        for _ in 0..50 {
+            if condicion() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        condicion()
+    }
+
+    #[tokio::test]
+    async fn compartir_pestana_en_proyeccion_y_vigia() {
+        let dir = carpeta();
+        let app = App::nuevo(dir.clone(), dir.join("Contenido"), dir.join("web"), "clave".into()).unwrap();
+        let _ = proyeccion::registrar(&app);
+        let _ = registrar(&app);
+        let nav = app.servicio::<Navegador>().unwrap();
+        // Sin motor: compartir da 409, dejarDeCompartir responde bien.
+        assert_eq!(nav.compartir(&app, &json!({ "id": 1 })).unwrap_err().0.as_u16(), 409);
+        assert_eq!(nav.compartir(&app, &json!({ "id": 0 })).unwrap_err().1, PESTANA_MALA);
+        assert_eq!(nav.dejar_de_compartir(&app).unwrap(), Value::Null);
+
+        let motor = Arc::new(Falso::default());
+        nav.conectar(motor.clone());
+        nav.abrir(&json!({ "url": "https://example.org" })).unwrap();
+        nav.abrir(&json!({ "url": "https://example.com" })).unwrap();
+        assert_eq!(nav.compartir(&app, &json!({ "id": 9 })).unwrap_err().0.as_u16(), 404);
+        // Sin display.open da 409.
+        let err = nav.compartir(&app, &json!({ "id": 1 })).unwrap_err();
+        assert_eq!((err.0.as_u16(), err.1.as_str()), (409, SIN_PROYECCION));
+        assert_eq!(nav.compartida(), None);
+
+        // Con display.open, pone al aire el share y avisa al motor.
+        app.estado.poner("projection", json!({ "display": { "open": true } }));
+        let colocadas = motor.colocadas.load(SeqCst);
+        assert_eq!(nav.compartir(&app, &json!({ "id": 1 })).unwrap(), Value::Null);
+        assert_eq!(nav.compartida(), Some((1, true)));
+        assert_eq!(app.estado.leer(NS)["compartida"], 1);
+        assert!(motor.colocadas.load(SeqCst) > colocadas);
+        let p = app.estado.leer("projection");
+        assert_eq!((p["mode"].as_str(), p["item"]["kind"].as_str(), p["item"]["id"].as_u64(), p["item"]["nativa"].as_bool()), (Some("live"), Some("share"), Some(1), Some(true)));
+        let tipo = app.tipo_de("share").unwrap();
+        assert_eq!(tipo.etiqueta(), "Pestaña compartida");
+        assert_eq!(tipo.describir(&json!({ "id": 1 })), None);
+        assert_eq!(tipo.resolver(&json!({ "id": 1 }), None), Some(json!({ "title": "Pestaña compartida", "id": 1, "nativa": true })));
+        assert_eq!(tipo.resolver(&json!({ "id": 2 }), None), None);
+
+        // Con modo «black», compartida() da false y el vigía llama a colocar.
+        let colocadas = motor.colocadas.load(SeqCst);
+        app.estado.poner("projection", json!({ "mode": "black" }));
+        assert_eq!(nav.compartida(), Some((1, false)));
+        assert!(esperar(|| motor.colocadas.load(SeqCst) > colocadas).await);
+
+        // Compartir otra pestaña la cambia y vuelve a poner el share al aire.
+        let colocadas = motor.colocadas.load(SeqCst);
+        assert_eq!(nav.compartir(&app, &json!({ "id": 2 })).unwrap(), Value::Null);
+        assert_eq!(nav.compartida(), Some((2, true)));
+        assert_eq!(app.estado.leer("projection")["item"]["id"], 2);
+        assert!(motor.colocadas.load(SeqCst) > colocadas);
+
+        // Poner otra cosa al aire deja de compartir sin podar lo nuevo.
+        let colocadas = motor.colocadas.load(SeqCst);
+        proyeccion::mostrar(&app, Fuente { kind: "testcard".into(), data: json!({}), step: None, order_id: None, por: None }).unwrap();
+        assert!(esperar(|| nav.compartida().is_none()).await);
+        assert_eq!(app.estado.leer(NS)["compartida"], Value::Null);
+        assert!(motor.colocadas.load(SeqCst) > colocadas);
+        assert_eq!(app.estado.leer("projection")["item"]["kind"], "testcard");
+
+        // Cerrar la pestaña compartida deja de compartir y deja «Solo fondo».
+        nav.compartir(&app, &json!({ "id": 1 })).unwrap();
+        let colocadas = motor.colocadas.load(SeqCst);
+        nav.cerrar(Some(&app), &json!({ "id": 1 })).unwrap();
+        assert_eq!(nav.compartida(), None);
+        assert_eq!(app.estado.leer(NS)["compartida"], Value::Null);
+        assert!(motor.colocadas.load(SeqCst) > colocadas);
+        let p = app.estado.leer("projection");
+        assert_eq!((p["item"].clone(), p["mode"].as_str()), (Value::Null, Some("clear")));
+
+        // dejarDeCompartir con algo compartido limpia y avisa; sin nada compartido no hace nada.
+        nav.compartir(&app, &json!({ "id": 2 })).unwrap();
+        let colocadas = motor.colocadas.load(SeqCst);
+        assert_eq!(nav.dejar_de_compartir(&app).unwrap(), Value::Null);
+        assert_eq!(nav.compartida(), None);
+        assert!(motor.colocadas.load(SeqCst) > colocadas);
+        assert_eq!(app.estado.leer("projection")["item"], Value::Null);
+        let colocadas = motor.colocadas.load(SeqCst);
+        assert_eq!(nav.dejar_de_compartir(&app).unwrap(), Value::Null);
+        assert_eq!(motor.colocadas.load(SeqCst), colocadas);
+
+        // Si se apaga la proyección, el vigía deja de compartir y poda.
+        nav.compartir(&app, &json!({ "id": 2 })).unwrap();
+        app.estado.poner("projection", json!({ "display": { "open": false } }));
+        assert!(esperar(|| nav.compartida().is_none() && app.estado.leer("projection")["item"].is_null()).await);
+
+        // cerrarSesiones también deja de compartir y deja «Solo fondo».
+        app.estado.poner("projection", json!({ "display": { "open": true } }));
+        nav.compartir(&app, &json!({ "id": 2 })).unwrap();
+        nav.cerrar_sesiones_en(Some(&app)).await.unwrap();
+        assert_eq!(nav.compartida(), None);
+        assert_eq!(app.estado.leer("projection")["item"], Value::Null);
+
         let _ = fs::remove_dir_all(dir);
     }
 }
