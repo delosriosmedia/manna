@@ -4,6 +4,8 @@
 //! Todo es de la ventana principal: las órdenes la exigen y el espacio `navegador` solo le llega a ella.
 //! Parte 3: el historial (lo lleva Manna, con tope, en `navegador.json`) y las descargas, que van a `data/navegador/descargas/`,
 //! nunca se abren y se llevan a Medios con `navegador.importar` por el mismo camino que una subida.
+//! Parte 4 (decisión 98, Q10): las sesiones se quedan hasta que alguien las cierra (`navegador.cerrarSesiones` vacía el
+//! perfil entero); `sesiones` dice si hay, y si Manna se cerró sin que nadie eligiera, al abrir `recordarSesiones` lo avisa.
 use crate::{
     ahora_ms,
     almacen::Almacen,
@@ -29,8 +31,9 @@ use std::{
     net::Ipv4Addr,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use url::{Host, Url};
 
 const NS: &str = "navegador";
@@ -47,6 +50,8 @@ const SIN_DESCARGA: &str = "Esa descarga ya no está.";
 const BAJANDO: &str = "Esa descarga todavía se está bajando.";
 const NO_LISTA: &str = "Esa descarga no terminó bien: vuelve a bajarla.";
 const YA_IMPORTADA: &str = "Esa descarga ya está en Medios.";
+const VACIANDO: &str = "Se están cerrando las sesiones del navegador: espera un momento.";
+const ELECCION_MALA: &str = "Elige qué hacer con las sesiones del navegador al apagar: «cerrar» o «dejar».";
 const PAGINA_MALA: &str = "La página del historial no es válida: «desde» desde 0 y «max» de 1 a 200.";
 const MAX_HISTORIAL: usize = 1000;
 const MAX_DIRECCION: usize = 8192;
@@ -70,6 +75,8 @@ pub enum Paso {
     Adelante,
     Recargar,
     Cerrar,
+    /// Las ventanas emergentes que abrió esa pestaña.
+    CerrarEmergentes,
 }
 
 /// La parte nativa, que pone la app. Vuelve enseguida: la app lo hace en su hilo principal, en el orden en que llega.
@@ -77,6 +84,8 @@ pub trait Motor: Send + Sync {
     fn hacer(&self, id: u64, paso: Paso);
     /// Cambió lo que se ve: la app lee `Navegador::delante` y coloca (una ráfaga se junta en una sola vez).
     fn colocar(&self);
+    /// Cierra todas las vistas y vacía el perfil entero; avisa por `hecho` cuando comprobó que quedó vacío.
+    fn vaciar(&self, hecho: oneshot::Sender<Result<(), String>>);
 }
 
 /// Una pestaña, como la ve la barra.
@@ -102,6 +111,12 @@ struct Interior {
     /// Sin área es como no tener hueco: las vistas, ocultas.
     hueco: Option<Hueco>,
     visible: bool,
+    /// Las ventanas emergentes abiertas: `(etiqueta, pestaña que la abrió, título)`.
+    emergentes: Vec<(String, u64, String)>,
+    /// El perfil tiene datos de sitios: se cargó alguna página desde la última vez que se vació.
+    sesiones: bool,
+    recordar: bool,
+    vaciando: bool,
 }
 
 impl Interior {
@@ -116,7 +131,11 @@ impl Interior {
             .iter()
             .map(|d| json!({ "id": d["id"], "nombre": d["nombre"], "estado": d["estado"], "bytes": d["bytes"], "tarea": d["tarea"], "medio": d["medio"] }))
             .collect();
-        json!({ "disponible": self.motor.is_ok(), "visible": self.visible, "activa": self.activa, "pestanas": pestanas, "descargas": descargas })
+        let emergentes: Vec<Value> = self.emergentes.iter().map(|(_, de, titulo)| json!({ "de": de, "titulo": titulo })).collect();
+        json!({
+            "disponible": self.motor.is_ok(), "visible": self.visible, "activa": self.activa, "pestanas": pestanas, "descargas": descargas,
+            "emergentes": emergentes, "sesiones": self.sesiones, "recordarSesiones": self.recordar,
+        })
     }
 
     fn descarga(&mut self, d: &Value) -> Result<&mut Value, HttpError> {
@@ -157,7 +176,7 @@ pub struct Navegador {
 type Orden = fn(&Navegador, &Value) -> Result<Value, HttpError>;
 
 // Todas piden la ventana principal y un administrador; las que nombran una pestaña llevan su `id`.
-const ORDENES: [(&str, Orden); 11] = [
+const ORDENES: [(&str, Orden); 13] = [
     ("navegador.abrir", Navegador::abrir),
     ("navegador.cerrar", Navegador::cerrar),
     ("navegador.elegir", Navegador::elegir),
@@ -169,6 +188,8 @@ const ORDENES: [(&str, Orden); 11] = [
     ("navegador.mostrar", Navegador::mostrar),
     ("navegador.quitarDescarga", Navegador::quitar_descarga),
     ("navegador.borrarHistorial", Navegador::borrar_historial),
+    ("navegador.dejarSesiones", Navegador::dejar_sesiones),
+    ("navegador.cerrarEmergente", Navegador::cerrar_emergente),
 ];
 
 fn de_la_ventana(app: &App, ctx: &Ctx) -> Result<Arc<Navegador>, HttpError> {
@@ -181,13 +202,14 @@ fn de_la_ventana(app: &App, ctx: &Ctx) -> Result<Arc<Navegador>, HttpError> {
 pub fn registrar(app: &App) -> Router<App> {
     let guardado = app.almacen("navegador", json!({ "historial": [], "descargas": [] }));
     let carpeta = app.datos.join("navegador").join("descargas");
-    let nav = Navegador::nuevo(app.estado.clone(), app.nombre_red.clone(), app.ips_locales.subscribe(), guardado, app.tareas.clone(), carpeta);
+    let nav = Navegador::nuevo(app.estado.clone(), app.nombre_red.clone(), app.ips_locales.subscribe(), guardado, app.tareas.clone(), carpeta, crate::activa("MANNA_REINICIO"));
     app.estado.registrar_de_ventana(NS, bloquear(&nav.interior).json());
     app.dar_servicio(Arc::new(nav));
     for (tipo, orden) in ORDENES {
         app.accion(tipo, Some("system.admin"), move |app, ctx, d| async move { orden(&*de_la_ventana(&app, &ctx)?, &d) });
     }
     app.accion("navegador.importar", Some("system.admin"), |app, ctx, d| async move { de_la_ventana(&app, &ctx)?.importar(&app, &d).await });
+    app.accion("navegador.cerrarSesiones", Some("system.admin"), |app, ctx, _| async move { de_la_ventana(&app, &ctx)?.cerrar_sesiones().await });
     Router::new().route("/api/navegador/historial", get(leer_historial))
 }
 
@@ -204,7 +226,8 @@ async fn leer_historial(State(app): State<App>, ctx: Ctx, uri: Uri) -> Result<Re
 }
 
 impl Navegador {
-    pub fn nuevo(estado: Estado, nombre_red: String, ips: watch::Receiver<Vec<Ipv4Addr>>, guardado: Arc<Almacen>, tareas: Tareas, carpeta: PathBuf) -> Navegador {
+    /// `reinicio`: Manna se reinicia solo (una actualización); las sesiones siguen y no hay nada que recordar.
+    pub fn nuevo(estado: Estado, nombre_red: String, ips: watch::Receiver<Vec<Ipv4Addr>>, guardado: Arc<Almacen>, tareas: Tareas, carpeta: PathBuf, reinicio: bool) -> Navegador {
         // Lo que se cortó al apagar no sirve; lo que ya no está en disco, tampoco.
         let descargas: Vec<Value> = guardado.con(|d| d["descargas"].as_array().cloned().unwrap_or_default());
         let (mut vivas, mut cambio) = (Vec::new(), false);
@@ -231,7 +254,17 @@ impl Navegador {
             });
         }
         let siguiente_descarga = vivas.iter().filter_map(|d| d["id"].as_u64()).max().unwrap_or(0);
-        let interior = Interior { motor: Err(SIN_APP.into()), descargas: vivas, bajando: HashMap::new(), siguiente_descarga, lista: Vec::new(), activa: None, siguiente: 0, hueco: None, visible: false };
+        // La elección de la vez pasada vale solo para ese apagado.
+        let (sesiones, recordar) = guardado.con(|d| (d["sesiones"] == true, recordar_al_abrir(d["sesiones"] == true, d["elegido"] == true, d["recordar"] == true, reinicio)));
+        let _ = guardado.cambiar(|d| {
+            d["recordar"] = json!(recordar);
+            d["elegido"] = json!(false);
+            Ok::<_, ()>(())
+        });
+        let interior = Interior {
+            motor: Err(SIN_APP.into()), descargas: vivas, bajando: HashMap::new(), siguiente_descarga, lista: Vec::new(), activa: None, siguiente: 0,
+            hueco: None, visible: false, emergentes: Vec::new(), sesiones, recordar, vaciando: false,
+        };
         Navegador { interior: Mutex::new(interior), estado, guardado, tareas, carpeta, nombre_red, ips }
     }
 
@@ -267,7 +300,11 @@ impl Navegador {
             let (cargaba, titulo) = (p.cargando, p.titulo.clone());
             f(p);
             let termino = cargaba && !p.cargando;
-            (termino || titulo != p.titulo).then(|| (termino, p.url.clone(), p.titulo.clone()))
+            let r = (termino || titulo != p.titulo).then(|| (termino, p.url.clone(), p.titulo.clone()));
+            if termino && es_web(&p.url) {
+                i.sesiones = true;
+            }
+            r
         });
         if let Some((nueva, url, titulo)) = visita {
             self.apuntar(nueva, &url, &titulo, ahora_ms());
@@ -275,10 +312,13 @@ impl Navegador {
     }
 
     fn apuntar(&self, nueva: bool, url: &str, titulo: &str, hora: u64) {
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
+        if !es_web(url) {
             return;
         }
         let _ = self.guardado.cambiar(|d| {
+            if nueva {
+                d["sesiones"] = json!(true);
+            }
             let l = d["historial"].as_array_mut().ok_or(())?;
             match l.last_mut() {
                 // Recargar o un título que llega después no suman otra visita.
@@ -432,8 +472,110 @@ impl Navegador {
     fn ordenar<T>(&self, f: impl FnOnce(&mut Interior, &dyn Motor) -> Result<T, HttpError>) -> Result<T, HttpError> {
         self.cambiar(|i| {
             let motor = i.motor.clone().map_err(|e| HttpError::new(409, e))?;
+            if i.vaciando {
+                return Err(HttpError::new(409, VACIANDO));
+            }
             f(i, &*motor)
         })
+    }
+
+    /// «Cerrar todas las sesiones»: cierra pestañas y emergentes, la app vacía el perfil entero y comprueba que quedó
+    /// vacío; después, el historial y las descargas de Manna (lo ya importado sigue en Medios). Espera a que termine.
+    pub async fn cerrar_sesiones(&self) -> Result<Value, HttpError> {
+        let (hecho, listo) = oneshot::channel();
+        self.ordenar(|i, m| {
+            i.lista.clear();
+            i.activa = None;
+            i.emergentes.clear();
+            i.vaciando = true;
+            m.vaciar(hecho);
+            Ok(())
+        })?;
+        let vaciado = match tokio::time::timeout(Duration::from_secs(60), listo).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err("la app no contestó".into()),
+            Err(_) => Err("tardó más de un minuto".into()),
+        };
+        self.cambiar(|i| {
+            i.vaciando = false;
+            if vaciado.is_ok() {
+                i.descargas.clear();
+                for (_, t) in i.bajando.drain() {
+                    t.fallar("Se cerraron las sesiones del navegador.");
+                }
+                i.sesiones = false;
+                i.recordar = false;
+            }
+        });
+        if let Err(e) = vaciado {
+            return Err(HttpError::new(500, format!("No se pudieron cerrar todas las sesiones del navegador ({e}). Vuelve a intentarlo.")));
+        }
+        // shortcut: una descarga que el motor termine después de esto puede dejar su archivo; se va en el siguiente cierre.
+        let _ = fs::remove_dir_all(&self.carpeta);
+        let _ = self.guardado.cambiar(|d| {
+            for (k, v) in [("historial", json!([])), ("descargas", json!([])), ("sesiones", json!(false)), ("recordar", json!(false))] {
+                d[k] = v;
+            }
+            Ok::<_, ()>(())
+        });
+        Ok(Value::Null)
+    }
+
+    /// Alguien eligió dejar las sesiones como están: se quita el aviso.
+    fn dejar_sesiones(&self, _: &Value) -> Result<Value, HttpError> {
+        self.cambiar(|i| i.recordar = false);
+        let _ = self.guardado.cambiar(|d| {
+            d["recordar"] = json!(false);
+            Ok::<_, ()>(())
+        });
+        Ok(Value::Null)
+    }
+
+    /// `system.shutdown { sesiones }`: sin nada, se apaga como siempre (y al abrir se recuerda si hay sesiones);
+    /// `cerrar` las cierra antes; `dejar` apunta que alguien eligió dejarlas.
+    pub async fn antes_de_apagar(&self, eleccion: &Value) -> Result<(), HttpError> {
+        match eleccion.as_str() {
+            None if eleccion.is_null() => Ok(()),
+            Some("cerrar") => self.cerrar_sesiones().await.map(drop),
+            Some("dejar") => {
+                self.cambiar(|i| i.recordar = false);
+                let _ = self.guardado.cambiar(|d| {
+                    d["elegido"] = json!(true);
+                    d["recordar"] = json!(false);
+                    Ok::<_, ()>(())
+                });
+                self.guardado.vaciar();
+                Ok(())
+            }
+            _ => Err(HttpError::new(400, ELECCION_MALA)),
+        }
+    }
+
+    fn cerrar_emergente(&self, d: &Value) -> Result<Value, HttpError> {
+        let de = id(&json!({ "id": d["de"] }))?;
+        self.ordenar(|i, m| {
+            i.existe(de)?;
+            m.hacer(de, Paso::CerrarEmergentes);
+            Ok(Value::Null)
+        })
+    }
+
+    /// La app abrió una ventana emergente para la pestaña `de`.
+    pub fn emergente_abierta(&self, etiqueta: &str, de: u64) {
+        self.cambiar(|i| i.emergentes.push((etiqueta.into(), de, String::new())));
+    }
+
+    pub fn emergente_titulada(&self, etiqueta: &str, titulo: String) {
+        self.cambiar(|i| i.emergentes.iter_mut().filter(|e| e.0 == etiqueta).for_each(|e| e.2 = titulo.clone()));
+    }
+
+    pub fn emergente_cerrada(&self, etiqueta: &str) {
+        self.cambiar(|i| i.emergentes.retain(|e| e.0 != etiqueta));
+    }
+
+    /// Las emergentes abiertas, como `(pestaña que la abrió, etiqueta)`.
+    pub fn emergentes(&self) -> Vec<(u64, String)> {
+        bloquear(&self.interior).emergentes.iter().map(|(et, de, _)| (*de, et.clone())).collect()
     }
 
     fn abrir(&self, d: &Value) -> Result<Value, HttpError> {
@@ -528,6 +670,16 @@ impl Navegador {
     }
 }
 
+fn es_web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+/// Si al abrir hay que recordar las sesiones: las hay y Manna se cerró sin que nadie eligiera (un corte de luz, apagar
+/// el equipo, la ventana cerrada a mano); un aviso que nadie atendió sigue.
+fn recordar_al_abrir(sesiones: bool, elegido: bool, recordaba: bool, reinicio: bool) -> bool {
+    sesiones && (recordaba || (!elegido && !reinicio))
+}
+
 /// El nombre con que se guarda una descarga: sin rutas ni caracteres raros, ni un punto delante.
 fn nombre_archivo(sugerido: &str) -> String {
     let limpio: String = sugerido.chars().map(|c| if c.is_alphanumeric() || " .-_()[]".contains(c) { c } else { '_' }).collect();
@@ -572,6 +724,7 @@ mod pruebas {
     struct Falso {
         pasos: Mutex<Vec<(u64, Paso)>>,
         colocadas: AtomicUsize,
+        no_vacia: std::sync::atomic::AtomicBool,
     }
 
     impl Motor for Falso {
@@ -581,16 +734,21 @@ mod pruebas {
         fn colocar(&self) {
             self.colocadas.fetch_add(1, SeqCst);
         }
+        fn vaciar(&self, hecho: oneshot::Sender<Result<(), String>>) {
+            let _ = hecho.send(if self.no_vacia.load(SeqCst) { Err("el perfil sigue en el disco".into()) } else { Ok(()) });
+        }
     }
 
     fn carpeta() -> PathBuf {
-        std::env::temp_dir().join(format!("manna-navegador-{}", crate::azar_hex(6)))
+        let dir = std::env::temp_dir().join(format!("manna-navegador-{}", crate::azar_hex(6)));
+        fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     fn en(dir: &std::path::Path) -> Navegador {
         let estado = Estado::default();
         let guardado = Arc::new(Almacen::abrir(dir, "navegador", json!({ "historial": [], "descargas": [] })));
-        let nav = Navegador::nuevo(estado.clone(), "manna".into(), watch::Sender::new(IPS.to_vec()).subscribe(), guardado, Tareas::nuevo(estado.clone()), dir.join("descargas"));
+        let nav = Navegador::nuevo(estado.clone(), "manna".into(), watch::Sender::new(IPS.to_vec()).subscribe(), guardado, Tareas::nuevo(estado.clone()), dir.join("descargas"), false);
         // Como `registrar`.
         estado.registrar_de_ventana(NS, bloquear(&nav.interior).json());
         nav
@@ -669,7 +827,7 @@ mod pruebas {
     #[test]
     fn sin_app_responde_409_pero_revisa_antes_lo_que_llega() {
         let (nav, estado) = navegador();
-        assert_eq!(estado.leer(NS), json!({ "disponible": false, "visible": false, "activa": null, "pestanas": [], "descargas": [] }));
+        assert_eq!(estado.leer(NS), json!({ "disponible": false, "visible": false, "activa": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
         let e = nav.abrir(&json!({ "url": "https://example.org" })).unwrap_err();
         assert_eq!((e.0.as_u16(), e.1.as_str()), (409, SIN_APP));
         assert_eq!(nav.cerrar(&json!({ "id": 1 })).unwrap_err().0.as_u16(), 409);
@@ -683,7 +841,7 @@ mod pruebas {
     #[test]
     fn abrir_elegir_cerrar_y_lo_que_se_ve() {
         let (nav, estado, motor) = con_motor();
-        assert_eq!(estado.leer(NS), json!({ "disponible": true, "visible": false, "activa": null, "pestanas": [], "descargas": [] }));
+        assert_eq!(estado.leer(NS), json!({ "disponible": true, "visible": false, "activa": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
         assert_eq!(nav.abrir(&json!({ "url": "https://example.org" })).unwrap(), json!({ "id": 1 }));
         assert_eq!(nav.abrir(&json!({ "url": "example.com" })).unwrap(), json!({ "id": 2 }));
         let e = estado.leer(NS);
@@ -839,6 +997,72 @@ mod pruebas {
         assert_eq!(otra.quitar_descarga(&json!({ "id": a })).unwrap_err().0.as_u16(), 404);
         assert_eq!(otra.quitar_descarga(&json!({ "id": "uno" })).unwrap_err().1, DESCARGA_MALA);
         assert_eq!(otra.descarga_pedida("nueva").map(|d| d.0), Some(4));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn se_recuerda_si_hay_sesiones_y_nadie_eligio_al_cerrar() {
+        // (sesiones, elegido, recordaba, reinicio) → recordar
+        for (caso, esperado) in [
+            ((true, false, false, false), true),
+            ((true, true, false, false), false),
+            ((true, false, false, true), false),
+            ((true, true, true, true), true),
+            ((false, false, true, false), false),
+            ((false, false, false, false), false),
+        ] {
+            assert_eq!(recordar_al_abrir(caso.0, caso.1, caso.2, caso.3), esperado, "{caso:?}");
+        }
+    }
+
+    // `cerrar_sesiones` espera a la app y `fallar` de una tarea usa tokio.
+    #[tokio::test]
+    async fn cerrar_sesiones_vacia_todo_y_al_apagar_se_elige() {
+        let dir = carpeta();
+        let nav = en(&dir);
+        let motor = Arc::new(Falso::default());
+        nav.conectar(motor.clone());
+        assert_eq!(nav.antes_de_apagar(&json!("quizas")).await.unwrap_err().1, ELECCION_MALA);
+        nav.abrir(&json!({ "url": "https://example.org" })).unwrap();
+        nav.pestana(1, |t| t.cargando = false);
+        nav.emergente_abierta("nav-1-1", 1);
+        nav.emergente_titulada("nav-1-1", "Ingresar".into());
+        let e = nav.estado.leer(NS);
+        assert_eq!((e["sesiones"].as_bool(), e["emergentes"].clone()), (Some(true), json!([{ "de": 1, "titulo": "Ingresar" }])));
+        nav.cerrar_emergente(&json!({ "de": 1 })).unwrap();
+        assert_eq!(nav.cerrar_emergente(&json!({ "de": 7 })).unwrap_err().0.as_u16(), 404);
+        assert_eq!(nav.cerrar_emergente(&json!({})).unwrap_err().1, PESTANA_MALA);
+        assert_eq!(bloquear(&motor.pasos).last(), Some(&(1, Paso::CerrarEmergentes)));
+        // Se cerró sin elegir: al abrir, se recuerda; dejarlas quita el aviso.
+        nav.guardado.vaciar();
+        let otra = en(&dir);
+        assert_eq!(otra.estado.leer(NS)["recordarSesiones"], true);
+        otra.dejar_sesiones(&json!({})).unwrap();
+        assert_eq!(otra.estado.leer(NS)["recordarSesiones"], false);
+        // Al apagar se eligió dejarlas: al abrir no se recuerda, pero la vez siguiente sin elegir, sí.
+        otra.antes_de_apagar(&json!("dejar")).await.unwrap();
+        assert_eq!(en(&dir).estado.leer(NS)["recordarSesiones"], false);
+        assert_eq!(en(&dir).estado.leer(NS)["recordarSesiones"], true);
+        // Sin poder vaciar el perfil, nada cambia y se dice.
+        let (a, ruta) = nav.descarga_pedida("foto.png").unwrap();
+        fs::write(&ruta, b"1").unwrap();
+        nav.descarga_terminada(a, true);
+        motor.no_vacia.store(true, SeqCst);
+        let e = nav.cerrar_sesiones().await.unwrap_err();
+        assert_eq!(e.0.as_u16(), 500);
+        assert_eq!((nav.estado.leer(NS)["sesiones"].as_bool(), ruta.exists()), (Some(true), true));
+        motor.no_vacia.store(false, SeqCst);
+        nav.cerrar_sesiones().await.unwrap();
+        let e = nav.estado.leer(NS);
+        assert_eq!((e["pestanas"].clone(), e["descargas"].clone(), e["emergentes"].clone(), e["sesiones"].as_bool()), (json!([]), json!([]), json!([]), Some(false)));
+        assert_eq!((nav.historial(0, 10)["total"].as_u64(), ruta.exists()), (Some(0), false));
+        nav.guardado.vaciar();
+        assert_eq!(en(&dir).estado.leer(NS)["sesiones"], false);
+        // Sin app, 409; apagar con «cerrar» también.
+        let (sin, _) = navegador();
+        assert_eq!(sin.cerrar_sesiones().await.unwrap_err().0.as_u16(), 409);
+        assert_eq!(sin.antes_de_apagar(&json!("cerrar")).await.unwrap_err().0.as_u16(), 409);
+        assert!(sin.antes_de_apagar(&Value::Null).await.is_ok());
         let _ = fs::remove_dir_all(dir);
     }
 }
