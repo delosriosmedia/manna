@@ -4,7 +4,8 @@
 //! oculta y se duerme: en Mac la suspende WebKit; en Windows, `TrySuspend` de WebView2, que Tauri 2.13 no da.
 //! Parte 2: una ventana emergente con tamaño (la de ingreso de Google) va en una ventana sin bordes del mismo perfil, que
 //! se ve solo con su pestaña delante; lo demás (`target=_blank`) es una pestaña nueva. Parte 3: las descargas, a la
-//! carpeta que da el servidor.
+//! carpeta que da el servidor. Parte 4: vaciar el perfil entero («Cerrar todas las sesiones»), sin autorrelleno, sin
+//! guardar contraseñas y sin notificaciones de los sitios.
 use manna_app::PREFIJO_NAVEGADOR;
 use manna_servidor::{
     bloquear,
@@ -17,9 +18,10 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
         Arc, Mutex,
     },
+    time::Duration,
 };
 use tauri::{
-    webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PlatformWebview, WebviewBuilder},
+    webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, PlatformWebview, WebviewBuilder},
     AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Rect, Url, Webview, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -49,8 +51,6 @@ pub struct Vistas {
     nav: Arc<Navegador>,
     puesta: Arc<Mutex<Option<(u64, Fisico)>>>,
     pendiente: Arc<AtomicBool>,
-    /// Las emergentes abiertas: `(pestaña dueña, etiqueta)`.
-    emergentes: Arc<Mutex<Vec<(u64, String)>>>,
     serie: Arc<AtomicU64>,
     /// Lo que se está bajando: dirección → número de la descarga (en Mac, al terminar no llega la ruta).
     bajando: Arc<Mutex<HashMap<String, u64>>>,
@@ -69,7 +69,7 @@ pub fn iniciar(app: &AppHandle, servidor: &App, foco: bool) {
         // unsafe: `inner()` es el WKWebView de la ventana principal, vivo durante `with_webview`.
         let _ = wv.with_webview(|w| unsafe { objc::atender_cierre(w.inner()) });
     }
-    let vistas = Vistas { app: app.clone(), nav: nav.clone(), puesta: Arc::default(), pendiente: Arc::default(), emergentes: Arc::default(), serie: Arc::default(), bajando: Arc::default(), foco };
+    let vistas = Vistas { app: app.clone(), nav: nav.clone(), puesta: Arc::default(), pendiente: Arc::default(), serie: Arc::default(), bajando: Arc::default(), foco };
     app.manage(vistas.clone());
     nav.conectar(Arc::new(vistas));
 }
@@ -100,6 +100,13 @@ impl Motor for Vistas {
             v.aplicar();
         });
     }
+
+    fn vaciar(&self, hecho: tokio::sync::oneshot::Sender<Result<(), String>>) {
+        let v = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = hecho.send(v.vaciar_perfil().await);
+        });
+    }
 }
 
 impl Vistas {
@@ -121,6 +128,10 @@ impl Vistas {
                 // Sus emergentes se van con ella.
                 self.cerrar_emergentes(|d| d == id);
                 wv.close()
+            }
+            Paso::CerrarEmergentes => {
+                self.cerrar_emergentes(|d| d == id);
+                Ok(())
             }
             Paso::Abrir(_) => Ok(()),
         };
@@ -155,7 +166,9 @@ impl Vistas {
                 historial(&wv, id, &n3);
             })
             .on_new_window(move |u, f| v1.emergente(id, u, f))
-            .on_download(move |_, e| v2.descarga(e));
+            .on_download(move |_, e| v2.descarga(e))
+            .general_autofill_enabled(false)
+            .on_permission_request(sin_notificaciones);
         #[cfg(target_os = "macos")]
         let b = b.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Suspend);
         let creada = match self.app.get_window(VENTANA) {
@@ -165,6 +178,7 @@ impl Vistas {
         match creada {
             Ok(wv) => {
                 let _ = wv.hide();
+                sin_contrasenas(&wv);
                 self.aplicar();
             }
             Err(e) => {
@@ -202,8 +216,7 @@ impl Vistas {
         if !self.nav.visible() {
             self.cerrar_emergentes(|_| true);
         } else if delante != antes.map(|a| a.0) {
-            let emergentes = bloquear(&self.emergentes).clone();
-            for (dueña, etiqueta) in emergentes {
+            for (dueña, etiqueta) in self.nav.emergentes() {
                 if let Some(w) = self.app.get_webview_window(&etiqueta) {
                     let _ = if Some(dueña) == delante { w.show() } else { w.hide() };
                 }
@@ -212,7 +225,7 @@ impl Vistas {
     }
 
     fn cerrar_emergentes(&self, de: impl Fn(u64) -> bool) {
-        let cuales: Vec<String> = bloquear(&self.emergentes).iter().filter(|(d, _)| de(*d)).map(|(_, e)| e.clone()).collect();
+        let cuales: Vec<String> = self.nav.emergentes().into_iter().filter(|(d, _)| de(*d)).map(|(_, e)| e).collect();
         for etiqueta in cuales {
             if let Some(w) = self.app.get_webview_window(&etiqueta) {
                 let _ = w.destroy();
@@ -245,7 +258,8 @@ impl Vistas {
     fn crear_emergente(&self, dueña: u64, rasgos: NewWindowFeatures) -> tauri::Result<WebviewWindow> {
         let etiqueta = format!("{PREFIJO_NAVEGADOR}{dueña}-{}", self.serie.fetch_add(1, SeqCst) + 1);
         let vacia = Url::parse("about:blank").map_err(tauri::Error::InvalidUrl)?;
-        let (n, v1, v2) = (self.nav.clone(), self.clone(), self.clone());
+        let (n, n2, v1, v2) = (self.nav.clone(), self.nav.clone(), self.clone(), self.clone());
+        let titulada = etiqueta.clone();
         let b = WebviewWindowBuilder::new(&self.app, &etiqueta, WebviewUrl::External(vacia))
             .window_features(rasgos)
             .profile_identifier(PERFIL)
@@ -255,7 +269,10 @@ impl Vistas {
             .focused(self.foco)
             .on_navigation(move |u| !n.de_manna(u))
             .on_new_window(move |u, f| v1.emergente(dueña, u, f))
-            .on_download(move |_, e| v2.descarga(e));
+            .on_download(move |_, e| v2.descarga(e))
+            .on_document_title_changed(move |_, t| n2.emergente_titulada(&titulada, t))
+            .general_autofill_enabled(false)
+            .on_permission_request(sin_notificaciones);
         // Encima de la ventana principal, también a pantalla completa, y se va con ella.
         let principal = self.app.get_window(VENTANA);
         #[cfg(target_os = "macos")]
@@ -271,13 +288,14 @@ impl Vistas {
         #[cfg(not(any(target_os = "macos", windows)))]
         let _ = principal;
         let ventana = b.build()?;
-        let (lista, quitar) = (self.emergentes.clone(), etiqueta.clone());
+        sin_contrasenas(ventana.as_ref());
+        let (nav, quitar) = (self.nav.clone(), etiqueta.clone());
         ventana.on_window_event(move |e| {
             if matches!(e, WindowEvent::Destroyed) {
-                bloquear(&lista).retain(|(_, et)| *et != quitar);
+                nav.emergente_cerrada(&quitar);
             }
         });
-        bloquear(&self.emergentes).push((dueña, etiqueta));
+        self.nav.emergente_abierta(&etiqueta, dueña);
         Ok(ventana)
     }
 
@@ -322,6 +340,102 @@ fn dormir(wv: &Webview) {
 
 #[cfg(not(windows))]
 fn dormir(_: &Webview) {}
+
+impl Vistas {
+    /// «Cerrar todas las sesiones». Con una vista oculta del perfil, el motor borra todo lo de los sitios (en Mac, la API
+    /// del almacén: borrar solo su carpeta dejaba las cookies en la memoria de WebKit; en Windows, `ClearBrowsingDataAll`)
+    /// y se comprueba leyendo sus cookies hasta que no queda ninguna. Después se cierran todas las vistas y se borra la
+    /// carpeta del perfil, con reintentos porque el motor la suelta un poco después de cerrar la última vista.
+    async fn vaciar_perfil(&self) -> Result<(), String> {
+        let vista = self.en_principal(|v| v.vista_para_vaciar()).await?.ok_or("no se pudo abrir una vista del perfil")?;
+        vista.clear_all_browsing_data().map_err(|e| e.to_string())?;
+        let mut sin_cookies = false;
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if vista.cookies().is_ok_and(|c| c.is_empty()) {
+                sin_cookies = true;
+                break;
+            }
+        }
+        self.en_principal(|v| v.cerrar_todas()).await?;
+        if !sin_cookies {
+            return Err("quedaron cookies".into());
+        }
+        let mut error = String::from("el perfil sigue en el disco");
+        for _ in 0..30 {
+            if !self.app.fetch_profile_identifiers().await.map_err(|e| e.to_string())?.contains(&PERFIL) {
+                return Ok(());
+            }
+            if let Err(e) = self.app.remove_profile(PERFIL).await {
+                error = e.to_string();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        // En Windows la carpeta puede quedar ocupada mientras viva el proceso de WebView2, que comparte la interfaz: lo
+        // de los sitios ya lo borró `ClearBrowsingDataAll`.
+        if cfg!(windows) {
+            eprintln!("El perfil del navegador se vació, pero su carpeta no se pudo borrar ({error}).");
+            return Ok(());
+        }
+        Err(error)
+    }
+
+    async fn en_principal<T: Send + 'static>(&self, f: impl FnOnce(&Vistas) -> T + Send + 'static) -> Result<T, String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let v = self.clone();
+        self.app.run_on_main_thread(move || drop(tx.send(f(&v)))).map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())
+    }
+
+    fn vista_para_vaciar(&self) -> Option<Webview> {
+        let b = WebviewBuilder::new(format!("{PREFIJO_NAVEGADOR}vaciar"), WebviewUrl::External(Url::parse("about:blank").ok()?))
+            .profile_identifier(PERFIL)
+            .devtools(false)
+            .focused(false);
+        let vista = self.app.get_window(VENTANA)?.add_child(b, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).ok()?;
+        let _ = vista.hide();
+        Some(vista)
+    }
+
+    /// Cierra todas las vistas del navegador: las pestañas y las emergentes, que son ventanas.
+    fn cerrar_todas(&self) {
+        *bloquear(&self.puesta) = None;
+        bloquear(&self.bajando).clear();
+        for (etiqueta, wv) in self.app.webviews() {
+            if !etiqueta.starts_with(PREFIJO_NAVEGADOR) {
+                continue;
+            }
+            let _ = match self.app.get_webview_window(&etiqueta) {
+                Some(ventana) => ventana.destroy(),
+                None => wv.close(),
+            };
+        }
+    }
+}
+
+/// Los sitios no muestran notificaciones (en Mac, WKWebView no las ofrece); lo demás, como decida el motor.
+fn sin_notificaciones(_: Webview, permiso: PermissionKind) -> PermissionResponse {
+    if matches!(permiso, PermissionKind::Notifications) { PermissionResponse::Deny } else { PermissionResponse::Default }
+}
+
+/// WebView2 no guarda contraseñas (viene apagado, se deja dicho) ni autorrellena; en Mac, WKWebView no hace ninguna
+/// de las dos (eso es de Safari).
+#[cfg(windows)]
+fn sin_contrasenas(wv: &Webview) {
+    let _ = wv.with_webview(|w| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
+        use windows_core::Interface;
+        // unsafe: COM de WebView2 en el hilo principal, donde corre `with_webview`.
+        unsafe {
+            let Ok(ajustes) = w.controller().CoreWebView2().and_then(|c| c.Settings()).and_then(|s| s.cast::<ICoreWebView2Settings4>()) else { return };
+            let _ = ajustes.SetIsPasswordAutosaveEnabled(false);
+            let _ = ajustes.SetIsGeneralAutofillEnabled(false);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn sin_contrasenas(_: &Webview) {}
 
 /// Si la pestaña puede ir atrás o adelante, preguntado al motor: la página no puede mentir sobre eso.
 fn historial(wv: &Webview, id: u64, nav: &Arc<Navegador>) {
