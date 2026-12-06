@@ -71,7 +71,8 @@ async function clocks(q) {
   return byName(q, [{ kind: 'clock', data: { type: 'hora' }, title: 'Hora', subtitle: 'Reloj' },
     ...(state.time?.timers || []).map((t) => ({ kind: 'clock', data: { id: t.id }, title: t.title, subtitle: t.type === 'timer' ? 'Temporizador' : 'Cronómetro' }))]);
 }
-const SOURCES = [['Biblia', bible], ['Himnario', hymns], ['Videos', videos], ['Medios', media], ['Diapositivas', slides], ['Textos', texts], ['Tiempo', clocks], ['Páginas web', pages]];
+// La ventana principal de Manna rust (web/ventana/buscar.js) busca en las mismas fuentes con su propio diseño.
+export const SOURCES = [['Biblia', bible], ['Himnario', hymns], ['Videos', videos], ['Medios', media], ['Diapositivas', slides], ['Textos', texts], ['Tiempo', clocks], ['Páginas web', pages]];
 // Los grupos principales: con sitio (860 px o más), en columnas, uno al lado de otro; los demás, debajo, en filas.
 const MAIN = ['Biblia', 'Himnario', 'Videos'];
 

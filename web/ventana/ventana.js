@@ -10,6 +10,9 @@ import { prefs } from '/core/prefs.js';
 import { ensureRole } from '/core/session.js';
 import { createDisplayToggle, toggleMode } from '/modules/projection/controls.js';
 import { aviso, createAire, modo, pasar, volver, volverQueda } from './aire.js';
+import { createBiblia } from './biblia.js';
+import { createBuscar } from './buscar.js';
+import { createOrden } from './orden.js';
 import { cortados, ic, repintar, rove } from './piezas.js';
 
 const me = await ensureRole('control');
@@ -35,9 +38,10 @@ if (!MODULES.some((m) => m.id === S.module)) S.module = 'orden';
 // ---- Las piezas ----
 const abrir = (m) => openModule(m);
 const aire = createAire({ isLocal: me.isLocal });
-// Orden, Biblia y «Buscar en todo» llegan en la parte 3.
-const LISTOS = {};
-const buscar = { abrir() {}, cerrar() {}, abierto: () => false };
+const orden = createOrden({ abrir });
+const biblia = createBiblia({ abrir });
+const LISTOS = { orden, biblia };
+const buscar = createBuscar({ abrir, preparar: (id) => orden.preparar(id), irBiblia: (ref, versionId) => biblia.ir(ref, versionId) });
 // Una capa a la vez (D-13): Buscar cierra Ajustes.
 const abrirBuscar = () => { if (ajustes.matches(':popover-open')) ajustes.hidePopover(); buscar.abrir(); };
 

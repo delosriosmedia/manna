@@ -177,6 +177,51 @@ try {
   check('… y lo dice', await hasta("document.querySelector('.cchip[data-capa=\"1\"]')?.getAttribute('aria-checked') === 'false'"));
   check('los mandos del tipo al aire están en la zona (versión del pasaje)', await run("return Boolean(document.querySelector('#r-zona .live-controls .bible-bar'))"));
 
+  // ---- T3: Orden, Biblia y Buscar ----
+  paso = 'T3 Orden';
+  check('el Orden muestra el orden en uso como línea de tiempo, con sus secciones', await hasta(`document.querySelectorAll('.tl-it').length === 3 && document.querySelectorAll('.tl-sec').length === 2 && document.querySelector('.tl-it.on .tag.live')`));
+  await pulsar(`.tl-main[data-id="${romanos.id}"]`);
+  check('un toque prepara la fila, con su «Proyectar» y sin cambiar lo que está al aire', await hasta(`document.querySelector('.tl-it.marked .tl-go')`) && enAire(juan.id)(await estado()));
+  await pulsar('.tl-it.marked .tl-go');
+  check('«Proyectar» la pone al aire (order.show)', await hastaQue(enAire(romanos.id)));
+  await run(`document.querySelector('.tl-main[data-id="${salmo.id}"]').click(); await new Promise((r) => setTimeout(r, 120)); document.querySelector('.tl-main[data-id="${salmo.id}"]').click(); return true;`);
+  check('doble toque proyecta', await hastaQue(enAire(salmo.id)));
+  await run(`document.querySelector('.tl-main[data-id="${juan.id}"]').focus(); return true;`);
+  await tecla('Enter');
+  check('Intro sobre la fila proyecta', await hastaQue(enAire(juan.id)));
+
+  paso = 'T3 Biblia';
+  await pulsar('[data-modulo="biblia"]');
+  await hasta("document.getElementById('cita')");
+  await run("const i = document.getElementById('cita'); i.value = 'jn 3 16'; i.dispatchEvent(new Event('input', { bubbles: true })); i.closest('form').requestSubmit(); return true;");
+  check('una cita escrita elige el pasaje y muestra su texto', await hasta("document.querySelector('.preview .vrow')?.textContent.includes('Porque de tal manera') && document.querySelector('.nb[aria-pressed=\"true\"]')?.textContent === '16'"));
+  await pulsar('[data-act="proyectar"]');
+  check('«Proyectar» pone el pasaje al aire, fuera del orden (projection.show)', await hastaQue((s) => s.projection.item?.reference === 'Juan 3:16' && !s.projection.item.source.orderId));
+  const antes = (await estado()).order.items.length;
+  await pulsar('[data-act="alorden"]');
+  check('«Añadir al orden» lo pone al final (order.add)', await hastaQue((s) => s.order.items.length === antes + 1));
+  await hasta("document.querySelector('[data-act=\"deshacer\"]')");
+  await pulsar('[data-act="deshacer"]');
+  check('«Deshacer» lo quita (order.remove)', await hastaQue((s) => s.order.items.length === antes));
+  await run("const i = document.getElementById('cita'); i.value = 'zzz 9'; i.closest('form').requestSubmit(); return true;");
+  check('una cita que no se entiende avisa bajo el campo', await hasta("document.getElementById('cita-err').textContent.includes('No encontré')"));
+
+  paso = 'T3 Buscar';
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('k', { ctrl: true });
+  check('Ctrl+K abre «Buscar en todo»', await hasta("document.getElementById('buscar').open && document.activeElement?.id === 'q'"));
+  await run("const q = document.getElementById('q'); q.value = 'sal 23'; q.dispatchEvent(new Event('input', { bubbles: true })); return true;");
+  check('encuentra la cita en la Biblia', await hasta("document.querySelector('#res .ri')?.textContent.includes('Salmos 23')"));
+  await tecla('Enter', { shift: true });
+  check('Mayús+Intro la proyecta y cierra', await hastaQue((s) => s.projection.item?.reference?.startsWith('Salmos 23')) && !(await run("return document.getElementById('buscar').open")));
+  await tecla('k', { ctrl: true });
+  await run("const q = document.getElementById('q'); q.value = 'romanos'; q.dispatchEvent(new Event('input', { bubbles: true })); return true;");
+  check('encuentra lo del orden de hoy', await hasta("document.querySelector('#res .rg')?.textContent.includes('Orden de hoy')"));
+  await tecla('Enter');
+  check('Intro lo prepara en el Orden, sin proyectarlo', await hasta(`document.querySelector('.tl-it.marked .tl-main[data-id="${romanos.id}"]')`) && (await aire()).item?.reference?.startsWith('Salmos 23'));
+  await tecla('k', { ctrl: true });
+  await tecla('Escape');
+  check('Esc cierra «Buscar en todo»', !(await run("return document.getElementById('buscar').open")));
   await sleep(300);
   check('las pruebas de uso, sin errores de JavaScript', !errores().length, errores());
   limpiar();
