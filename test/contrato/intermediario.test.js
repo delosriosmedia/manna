@@ -5,6 +5,9 @@ import net from 'node:net';
 import { intermediario } from '../../scripts/lib/intermediario.mjs';
 import { sleep } from '../../scripts/lib/chrome.mjs';
 
+// Espera a que se cumpla, con tope: una espera fija se quedaba corta con el equipo cargado (el contrato completo, 2026-12-05).
+const esperar = async (cumple, ms = 3000) => { for (const fin = Date.now() + ms; !cumple() && Date.now() < fin;) await sleep(10); };
+
 // Un servidor que devuelve lo que recibe.
 const eco = () => new Promise((ok) => {
   const s = net.createServer((c) => c.pipe(c));
@@ -33,7 +36,7 @@ async function banco(prueba) {
 test('pasa los datos en los dos sentidos', () => banco(async (p) => {
   const c = await cliente(p.url);
   c.c.write('hola');
-  await sleep(100);
+  await esperar(() => c.texto === 'hola');
   assert.equal(c.texto, 'hola');
   c.c.destroy();
 }));
@@ -58,7 +61,7 @@ test('congelar retiene sin cerrar y descongelar entrega en orden', () => banco(a
   assert.equal(c.texto, '');
   assert.equal(c.cerrado, false);
   p.descongelar();
-  await sleep(100);
+  await esperar(() => c.texto === 'unodos');
   assert.equal(c.texto, 'unodos');
   c.c.destroy();
 }));
@@ -72,7 +75,7 @@ test('congelar solo la vuelta deja llegar al servidor pero no a la pantalla', ()
   assert.equal(c.texto, '', 'la respuesta no debía llegar');
   recibido.push(p.conexiones);
   p.descongelar();
-  await sleep(100);
+  await esperar(() => c.texto === 'orden');
   assert.equal(c.texto, 'orden');
   assert.deepEqual(recibido, [1]);
   c.c.destroy();
@@ -81,14 +84,14 @@ test('congelar solo la vuelta deja llegar al servidor pero no a la pantalla', ()
 test('cortar cierra todas las conexiones, y se puede volver a conectar', () => banco(async (p) => {
   const a = await cliente(p.url);
   const b = await cliente(p.url);
-  await sleep(50); // que el intermediario los haya aceptado
+  await esperar(() => p.conexiones === 2); // que el intermediario los haya aceptado
   p.cortar();
-  await sleep(100);
+  await esperar(() => a.cerrado && b.cerrado && p.conexiones === 0);
   assert.ok(a.cerrado && b.cerrado);
   assert.equal(p.conexiones, 0);
   const c = await cliente(p.url);
   c.c.write('otra vez');
-  await sleep(100);
+  await esperar(() => c.texto === 'otra vez');
   assert.equal(c.texto, 'otra vez');
   c.c.destroy();
 }));
@@ -109,7 +112,7 @@ test('escuchar pasa a otro puerto y apuntar cambia el destino', () => banco(asyn
   const a = await cliente(viejo);
   const nuevo = await p.escuchar();
   assert.notEqual(nuevo, viejo);
-  await sleep(100);
+  await esperar(() => a.cerrado);
   assert.ok(a.cerrado, 'lo abierto en la dirección vieja se cierra');
   await assert.rejects(cliente(viejo));
   const otro = await eco();
@@ -117,7 +120,7 @@ test('escuchar pasa a otro puerto y apuntar cambia el destino', () => banco(asyn
     p.apuntar({ host: '127.0.0.1', puerto: otro.address().port });
     const c = await cliente(nuevo);
     c.c.write('ping');
-    await sleep(100);
+    await esperar(() => c.texto === 'ping');
     assert.equal(c.texto, 'ping');
     c.c.destroy();
   } finally { otro.close(); }
@@ -133,6 +136,6 @@ test('un cierre ordenado llega después de lo que estaba retenido', () => banco(
   await sleep(200);
   assert.deepEqual(recibido, []);
   p.descongelar();
-  await sleep(150);
+  await esperar(() => recibido.length === 2);
   assert.deepEqual(recibido, ['pedido', 'FIN']);
 }));
