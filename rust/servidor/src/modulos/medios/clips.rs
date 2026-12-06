@@ -102,6 +102,37 @@ pub fn reproduce_tal_cual(ext: &str) -> bool {
     REPRODUCE_TAL_CUAL.contains(&ext.to_ascii_lowercase().as_str())
 }
 
+/// Un video o un audio reconocido por sus primeros bytes, como `(extensión, kind)`: lo que se importa de este equipo no
+/// trae una extensión de fiar. ffmpeg (o, sin él, la extensión) decide después si se reproduce.
+pub fn reconocer(b: &[u8]) -> Option<(&'static str, &'static str)> {
+    let en = |i: usize, m: &[u8]| b.get(i..i + m.len()) == Some(m);
+    Some(match () {
+        _ if en(4, b"ftyp") => match b.get(8..12) {
+            Some(b"M4A ") | Some(b"M4B ") => (".m4a", "audio"),
+            Some(b"qt  ") => (".mov", "video"),
+            Some(m) if m.starts_with(b"3g") => (".3gp", "video"),
+            _ => (".mp4", "video"),
+        },
+        _ if en(0, &[0x1a, 0x45, 0xdf, 0xa3]) => {
+            if b[..b.len().min(64)].windows(4).any(|w| w == b"webm") { (".webm", "video") } else { (".mkv", "video") }
+        }
+        _ if en(0, b"RIFF") && en(8, b"WAVE") => (".wav", "audio"),
+        _ if en(0, b"RIFF") && en(8, b"AVI ") => (".avi", "video"),
+        _ if en(0, b"FORM") && (en(8, b"AIFF") || en(8, b"AIFC")) => (".aiff", "audio"),
+        _ if en(0, b"OggS") => (".ogg", "audio"),
+        _ if en(0, b"fLaC") => (".flac", "audio"),
+        _ if en(0, b"ID3") => (".mp3", "audio"),
+        _ if en(0, b"FLV") => (".flv", "video"),
+        _ if en(0, &[0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11]) => (".wmv", "video"),
+        _ if en(0, &[0, 0, 1, 0xba]) => (".mpg", "video"),
+        _ if b.first() == Some(&0x47) && b.get(188) == Some(&0x47) => (".ts", "video"),
+        // ADTS (AAC) y luego MPEG audio: los dos empiezan con 11 bits a uno; en AAC la capa es 00.
+        _ if b.len() > 1 && b[0] == 0xff && b[1] & 0xf6 == 0xf0 => (".aac", "audio"),
+        _ if b.len() > 1 && b[0] == 0xff && b[1] & 0xe0 == 0xe0 => (".mp3", "audio"),
+        _ => return None,
+    })
+}
+
 /// Valida la extensión recibida en la petición (`/api/media/clips?ext=...`) para que nunca escape su carpeta.
 pub fn validar_extension_subida(ext: &str) -> Option<(String, &'static str)> {
     let baja = ext.to_ascii_lowercase();
@@ -756,5 +787,24 @@ mod pruebas {
         assert_eq!(reloj_texto(Some(65.4)), "1:05");
         assert_eq!(reloj_texto(Some(3665.0)), "1:01:05");
         assert_eq!(codificadores_para("macos", " V....D h264_videotoolbox  VideoToolbox"), vec!["h264_videotoolbox", "libx264"]);
+    }
+
+    #[test]
+    fn reconoce_videos_y_audios_por_sus_primeros_bytes() {
+        let caja = |marca: &[u8]| [&[0, 0, 0, 0x20][..], b"ftyp", marca, &[0; 16]].concat();
+        assert_eq!(reconocer(&caja(b"isom")), Some((".mp4", "video")));
+        assert_eq!(reconocer(&caja(b"qt  ")), Some((".mov", "video")));
+        assert_eq!(reconocer(&caja(b"M4A ")), Some((".m4a", "audio")));
+        assert_eq!(reconocer(&[&[0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x84][..], b"webm"].concat()), Some((".webm", "video")));
+        assert_eq!(reconocer(&[0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]), Some((".mkv", "video")));
+        assert_eq!(reconocer(b"RIFF\0\0\0\0WAVEfmt "), Some((".wav", "audio")));
+        assert_eq!(reconocer(b"ID3\x04\0\0\0\0"), Some((".mp3", "audio")));
+        assert_eq!(reconocer(&[0xff, 0xfb, 0x90, 0x64]), Some((".mp3", "audio")));
+        assert_eq!(reconocer(&[0xff, 0xf1, 0x50, 0x80]), Some((".aac", "audio")));
+        assert_eq!(reconocer(b"OggS\0\x02"), Some((".ogg", "audio")));
+        // Lo que no es medio: un ejecutable, un PDF, un ZIP, texto, nada.
+        for otro in [&b"MZ\x90\0\x03\0\0\0"[..], b"\x7fELF\x02\x01", b"%PDF-1.7", b"PK\x03\x04\x14\0", b"<!doctype html>", b""] {
+            assert_eq!(reconocer(otro), None, "{otro:?}");
+        }
     }
 }

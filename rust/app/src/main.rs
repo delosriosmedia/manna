@@ -53,7 +53,7 @@ fn main() {
                             eprintln!("No se pudo abrir la ventana principal: {e}");
                         }
                         pantallas::vigilar(h.clone(), arranque.app(), arranque.puerto);
-                        navegador::iniciar(&h, &arranque.app());
+                        navegador::iniciar(&h, &arranque.app(), !en_ventana);
                         h.manage(arranque);
                     }
                     Err(e) => {
