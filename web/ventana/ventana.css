@@ -128,8 +128,7 @@ kbd { font-family: var(--mono); font-size: var(--t-xs); font-weight: 500; letter
 #ventana { position: fixed; inset: 0; }
 /* La proyección: un escenario de verdad (createStage), con la misma cuenta que /proyeccion, en su recuadro 16:9 */
 .proj { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-in); background: #05060a; isolation: isolate; flex: none; }
-/* --barra: en la app de Mac con ventana, la barra de título transparente va encima: se le deja su sitio (ventana.html) */
-.app { position: absolute; inset: 0; padding: calc(var(--outer) + var(--barra, 0px)) var(--outer) var(--outer); display: grid; gap: var(--gap); grid-template-columns: var(--rail) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.app { position: absolute; inset: 0; padding: var(--outer); display: grid; gap: var(--gap); grid-template-columns: var(--rail) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .tabmain { display: grid; gap: var(--gap); min-width: 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
 .app[data-tab='control'] .tabmain { grid-template-columns: minmax(0, 45fr) minmax(0, 55fr); }
 @media (max-width: 1599px) { .app[data-tab='control'] .tabmain { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }

@@ -8,18 +8,14 @@
   <link rel="alternate icon" type="image/png" href="/icono.png">
   <title>Manna</title>
   <script>
-    // Antes de pintar: el tema (#tema= o el elegido en este equipo; si no, el del sistema) y, en la app de Mac con su
-    // ventana sin pantalla completa, el margen de la barra de título, que es transparente y va encima de la página.
+    // Antes de pintar: el tema (#tema= o el elegido en este equipo; si no, el del sistema).
+    // La barra de título de la app de Mac con ventana no va encima de la página: es opaca y la página empieza debajo
+    // (medido en la app el 2026-12-06: 32 px del sistema y la página desde ahí), así que no se le deja margen.
     (() => {
       let t = new URLSearchParams(location.hash.slice(1)).get('tema');
       try { t ||= JSON.parse(localStorage.getItem('manna.ventana.tema')); } catch { /* sin preferencias */ }
       const dark = t === 'oscuro' || (t !== 'claro' && matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      // La app de Mac usa WKWebView: se presenta como Macintosh sin decir Safari ni Chrome.
-      const appMac = /Macintosh/.test(navigator.userAgent) && !/Safari|Chrome|Firefox/.test(navigator.userAgent);
-      const barra = () => document.documentElement.style.setProperty('--barra', appMac && innerHeight < screen.height - 1 ? '28px' : '0px');
-      barra();
-      addEventListener('resize', barra);
     })();
   </script>
   <link rel="preload" href="/vendor/geist-sans/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
