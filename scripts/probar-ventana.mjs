@@ -56,7 +56,10 @@ const sitio = http.createServer((req, res) => {
 });
 await new Promise((ok) => { sitio.listen(0, '127.0.0.1', ok); });
 const SITIO = `http://127.0.0.1:${sitio.address().port}`;
-const m = await arrancar({ env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
+// Sesiones abiertas en el navegador y Manna cerrado de golpe (E7 parte 4): al abrir, recordarSesiones lo avisa.
+fs.mkdirSync(path.join(TMP, 'data'), { recursive: true });
+fs.writeFileSync(path.join(TMP, 'data', 'navegador.json'), JSON.stringify({ historial: [], descargas: [], sesiones: true }));
+const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
 const chrome = await startChrome();
 try {
   // La clave del arranque, como la deja /arranque en la ventana principal de la app: con ella llega el estado «navegador».
@@ -428,6 +431,8 @@ try {
   check('… y quitar un atajo', await hasta("document.querySelectorAll('.ata[data-id]').length === 1"));
 
   paso = 'Navegador';
+  const nav = async () => (await (await m.pedir('/api/state', { cookie: `${cookie}; manna-arranque=${m.clave}` })).json()).navegador;
+  check('con sesiones que quedaron abiertas, la ventana lo avisa (recordarSesiones)', await hasta("document.querySelector('.air-h, .air-tip')?.textContent.includes('Quedaron sesiones abiertas')"));
   await run("window.__ordenes = []; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/api/action')) { try { window.__ordenes.push(JSON.parse(o.body).type); } catch {} } return f(u, o); }; return true;");
   await tecla('3', { ctrl: true });
   check('Navegador: sin la app, lo dice con calma', await hasta("document.getElementById('r-panel').textContent.includes('El navegador solo funciona en la app de Manna')"));
@@ -443,6 +448,9 @@ try {
   check('… el Historial abre (GET /api/navegador/historial)', await hasta("document.getElementById('br-historial')?.textContent.includes('historial')"));
   await pulsar('[data-act="descargas"]');
   check('… y las Descargas', await hasta("document.getElementById('br-descargas')?.textContent.includes('descarga')"));
+  check('… dice que hay sesiones guardadas y pregunta qué hacer con ellas', await hasta("document.querySelector('.br-ses') && document.querySelector('[data-act=\"dejar-sesiones\"]') && document.querySelector('[data-act=\"cerrar-sesiones-ya\"]')"));
+  await pulsar('[data-act="dejar-sesiones"]');
+  check('… «Dejarlas» quita el aviso (navegador.dejarSesiones)', await (async () => { for (const fin = Date.now() + 5000; Date.now() < fin; await sleep(100)) if ((await nav()).recordarSesiones === false) return true; return false; })() && await hasta("!document.querySelector('[data-act=\"dejar-sesiones\"]')"));
   check('… sin la app no manda órdenes que fallarían', !(await run("return window.__ordenes.some((t) => /^navegador\\.(hueco|mostrar|abrir|ir)/.test(t))")), await run('return window.__ordenes'));
   await tecla('1', { ctrl: true });
 
@@ -456,6 +464,9 @@ try {
   await pulsar('#ajustes [data-opcion="oscuro"]');
   check('… el tema oscuro, desde Ajustes', await hasta("document.documentElement.dataset.theme === 'dark'"));
   await pulsar('#ajustes [data-opcion="claro"]');
+  await run("[...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.includes('Apagar Manna')).click(); return true;");
+  check('… «Apagar» con sesiones abiertas pregunta si se cierran o se dejan', await hasta("document.querySelector('.modal [data-sesiones]') && document.querySelector('.modal [data-apagar=\"dejar\"]') && document.querySelector('.modal [data-apagar=\"cerrar\"]')"));
+  await run("[...document.querySelectorAll('.modal .btn')].find((b) => b.textContent === 'Cancelar').click(); return true;");
   check('… sin «Abrir la interfaz nueva», que es la de /control', !(await run("return Boolean(document.querySelector('#ajustes a[href=\"/ventana\"]'))")));
   await tecla('Escape');
 

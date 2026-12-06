@@ -81,8 +81,10 @@ export function createNavegador({ activa, abrirMedios }) {
     let estado = '';
     const si = h('button', { type: 'button', class: 'btn btn-ink', dataset: { act: 'si' }, onclick: async () => {
       si.disabled = true;
+      si.textContent = 'Cerrando las sesiones…'; // vaciar el perfil tarda un par de segundos
       const r = await orden('navegador.cerrarSesiones', {});
       si.disabled = false;
+      si.textContent = 'Cerrar todas las sesiones';
       if (r !== null) { ses.close(); say('Se cerraron todas las sesiones del navegador'); } else { estado = aviso; aviso = ''; pinta(); }
     } }, 'Cerrar todas las sesiones');
     const pinta = () => repintar(ses,
@@ -196,7 +198,7 @@ export function createNavegador({ activa, abrirMedios }) {
       n?.recordarSesiones && h('div', { class: 'br-pop', role: 'status' }, ic('key', 'sm'),
         h('span', { class: 'grow' }, 'Manna se cerró con sesiones abiertas en el navegador. ¿Se cierran o se dejan?'),
         h('button', { type: 'button', class: 'btn btn-line sm', dataset: { act: 'dejar-sesiones' }, onclick: () => orden('navegador.dejarSesiones', {}) }, 'Dejarlas'),
-        h('button', { type: 'button', class: 'btn btn-ink sm', dataset: { act: 'cerrar-sesiones-ya' }, onclick: preguntarSesiones }, 'Cerrarlas…')),
+        h('button', { type: 'button', class: 'btn btn-ink sm', dataset: { act: 'cerrar-sesiones-ya' }, 'aria-haspopup': 'dialog', onclick: preguntarSesiones }, 'Cerrar las sesiones')),
       aviso && h('p', { class: 'br-aviso', role: 'status' }, ic('warning-circle', 'sm'), aviso),
       h('div', { class: 'br-stage' },
         panel === 'historial' ? vistaHistorial() : panel === 'descargas' ? vistaDescargas() : h('div', { class: 'br-frame' }, marco),

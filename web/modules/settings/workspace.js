@@ -238,21 +238,29 @@ function mount(el, ctx) {
   });
 
   function askShutdown() {
+    // Con sesiones abiertas en el navegador de la app (solo lo sabe la ventana principal), se elige qué pasa con ellas
+    // (decisión Q10 del dueño: se quedan hasta que alguien las cierre). Sin sesiones, como siempre.
+    const sesiones = state.navegador?.sesiones === true;
+    const apagar = (eleccion) => guard(async () => {
+      // Cerrar las sesiones vacía el perfil del navegador antes de apagar: puede tardar más que una orden corriente.
+      if (eleccion) await action('system.shutdown', { sesiones: eleccion }, { timeout: 0 });
+      else await action('system.shutdown');
+      disconnect();
+      allowLeaving();
+      document.title = 'Manna · Apagado';
+      document.body.className = '';
+      document.body.replaceChildren(h('main', { class: 'goodbye' },
+        h('img', { src: '/marca.svg', alt: '', width: 96 }),
+        h('h1', {}, 'Manna está apagado'),
+        h('p', { class: 'muted' }, 'Ya puedes cerrar esta pestaña. Para volver a abrirlo, usa el icono Manna.')));
+    });
     const box = dialog('Apagar Manna',
       h('p', {}, 'Se cerrará la proyección y los demás dispositivos se desconectarán.'),
-      h('div', { class: 'row', style: 'justify-content: flex-end;' },
+      sesiones && h('p', { dataset: { sesiones: '1' } }, '¿Cerrar las sesiones de los sitios o dejarlas? En el navegador de Manna hay cuentas abiertas: si se dejan, siguen abiertas la próxima vez.'),
+      h('div', { class: 'row', style: 'justify-content: flex-end; flex-wrap: wrap;' },
         h('button', { class: 'btn', onclick: () => box.close() }, 'Cancelar'),
-        h('button', { class: 'btn danger', onclick: guard(async () => {
-          await action('system.shutdown');
-          disconnect();
-          allowLeaving();
-          document.title = 'Manna · Apagado';
-          document.body.className = '';
-          document.body.replaceChildren(h('main', { class: 'goodbye' },
-            h('img', { src: '/marca.svg', alt: '', width: 96 }),
-            h('h1', {}, 'Manna está apagado'),
-            h('p', { class: 'muted' }, 'Ya puedes cerrar esta pestaña. Para volver a abrirlo, usa el icono Manna.')));
-        }) }, 'Apagar Manna')));
+        sesiones && h('button', { class: 'btn', dataset: { apagar: 'dejar' }, onclick: apagar('dejar') }, 'Dejarlas y apagar'),
+        h('button', { class: 'btn danger', dataset: { apagar: sesiones ? 'cerrar' : '' }, onclick: apagar(sesiones ? 'cerrar' : null) }, sesiones ? 'Cerrarlas y apagar' : 'Apagar Manna')));
   }
 
   return { onShow: guard(loadDisk) };
