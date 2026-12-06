@@ -20,7 +20,6 @@ const KEYNOTE_ILEGIBLE = 'Manna no pudo leer esa presentación de Keynote. Si ti
 const FALTA_SIN_DCW = 'navegador,ffmpeg,yt-dlp,node,cloudflared,deckcraft,powerpoint';
 const VERSION_DCW = 'manna-web-0.12.0-3';
 
-const parte = (n) => ({ skip: BAJO_PRUEBA === 'rust' && `pendiente en Manna rust: E6, parte ${n}` });
 const parteConDeckCraft = (n) => ({
   skip: (BAJO_PRUEBA === 'rust' && `pendiente en Manna rust: E6, parte ${n}`)
     || (process.platform === 'win32' && 'el DeckCraft de mentira es un guion Unix y no corre en Windows'),
@@ -318,7 +317,7 @@ test('PowerPoint con DeckCraft de mentira: salta diapositivas ocultas, reconvier
   }
 });
 
-test('POST /api/slides/letra y slides.installFonts: permisos, validaciones y subida de una letra', parte(3), async () => {
+test('POST /api/slides/letra y slides.installFonts: permisos, validaciones y subida de una letra', async () => {
   const letras = carpetaTemporal('letras-solo');
   const m = await arrancar({ env: { MANNA_LETRAS: letras } });
   try {
@@ -363,7 +362,9 @@ test('POST /api/slides/letra y slides.installFonts: permisos, validaciones y sub
   }
 });
 
-test('letras faltantes en la ficha, subir una letra y GET /api/slides/:id/fuentes solo para el equipo principal', parteConDeckCraft(3), async () => {
+test('letras faltantes en la ficha, subir una letra y GET /api/slides/:id/fuentes solo para el equipo principal', {
+  skip: process.platform === 'win32' && 'el DeckCraft de mentira es un guion Unix y no corre en Windows',
+}, async () => {
   const base = carpetaTemporal('letras');
   const datos = path.join(base, 'data');
   const letras = path.join(base, 'letras');

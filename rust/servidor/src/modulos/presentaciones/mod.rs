@@ -1,15 +1,16 @@
 //! Módulo Presentaciones (`server/modules/slides/`): PDF por páginas desde el navegador,
-//! PowerPoint convertido con DeckCraft en segundo plano, espacio `slides`, tipo `slides` y
-//! órdenes de gestión. Las letras, DeckCraft con animaciones y Keynote llegan en partes 3 a 5.
+//! PowerPoint convertido con DeckCraft en segundo plano, letras, espacio `slides`, tipo `slides` y
+//! órdenes de gestión. DeckCraft con animaciones y Keynote llegan en partes 4 y 5.
 
 pub mod deckcraft;
+pub mod letras;
 pub mod pptx;
 pub mod rutas;
 
 use crate::{
-    ahora_ms,
+    activa, ahora_ms,
     almacen::Almacen,
-    azar_hex,
+    azar_hex, bloquear,
     http::{json, Ctx, HttpError},
     modulos::{
         orden, proyeccion,
@@ -24,7 +25,7 @@ use axum::{
     extract::{Path as RutaParam, Request, State},
     http::header,
     response::Response,
-    routing::post,
+    routing::{get, post},
     Router,
 };
 use deckcraft::{leer_info_imagen, olvidar_tareas, Exportador, PaginaConvertida, TareaExportar};
@@ -39,12 +40,13 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering::SeqCst},
-        Arc,
-    },
+    sync::{Arc, Mutex},
+    time::Duration,
 };
-use tokio::{io::AsyncWriteExt, sync::broadcast};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::{broadcast, watch},
+};
 use tokio_stream::StreamExt;
 
 const CARPETA: &str = "diapositivas";
@@ -52,6 +54,7 @@ const MAX_PAGINAS: u32 = 500;
 const LIMITE_PAGINA: u64 = 15 * 1024 * 1024;
 const LIMITE_MINIATURA: u64 = 500 * 1024;
 const LIMITE_ARCHIVO: u64 = 2 * 1024 * 1024 * 1024;
+const ESPERA_REVISION_INICIO: Duration = Duration::from_secs(5);
 const NO_EXISTE: &str = "Esa presentación ya no está en la biblioteca.";
 const CONVERSION_CORTADA: &str = "La conversión se interrumpió. Elimínala y vuelve a subir la presentación.";
 const SIN_KEYNOTE: &str = "Manna rust aún no lee Keynote: expórtalo como PowerPoint o PDF.";
@@ -61,11 +64,17 @@ const SIN_DECKCRAFT_RECONVERTIR: &str = "Este equipo no tiene con qué convertir
 const SIN_ORIGINAL_RECONVERTIR: &str = "Esta presentación no se puede convertir de nuevo: no se guardó su PowerPoint.";
 const SIN_ORIGINAL_LIVE: &str = "De esta presentación no se guardó el PowerPoint original (se subió como PDF o antes de la versión 1.14). Súbela de nuevo como PowerPoint.";
 const SIN_MOTOR_LIVE: &str = "Para pasarla con animaciones hace falta «DeckCraft con animaciones» (Ajustes → Revisar el equipo).";
+const SOLO_EQUIPO: &str = "Esto solo lo pide la ventana del proyector del equipo principal.";
+const SIN_DECKCRAFT_VIVO: &str = "Esa presentación no se pasa con DeckCraft.";
+const SIN_FALTANTES: &str = "A esta presentación no le falta ninguna letra en este equipo.";
+const NO_ES_LETRA: &str = "Ese archivo no es una letra: elige uno .ttf u .otf.";
+const LETRAS_EN_NUBE: &str = "Las letras se instalan en el equipo de la iglesia, no en la nube.";
 
 pub struct Presentaciones {
     guardado: Arc<Almacen>,
     exportador: Exportador,
-    cerrado: AtomicBool,
+    probadas: Mutex<HashSet<String>>,
+    cerrado: watch::Sender<bool>,
 }
 
 fn lista_mut(d: &mut Value) -> &mut Vec<Value> {
@@ -145,6 +154,10 @@ fn en_vivo_de(deck: &Value) -> bool {
 
 fn puede_en_vivo(app: &App, deck: &Value) -> bool {
     verdadero(&deck["original"]) && app.programas.tiene("deckcraft-web")
+}
+
+fn en_deckcraft(app: &App, deck: &Value) -> bool {
+    en_vivo_de(deck) && app.programas.tiene("deckcraft-web")
 }
 
 /// Forma pública de una presentación en el espacio `slides` y respuestas HTTP.
@@ -274,6 +287,74 @@ impl Presentaciones {
         app.estado.poner("slides", valor!({ "decks": vistas }));
     }
 
+    fn faltantes_de(&self, id: &str) -> Vec<String> {
+        self.buscar(id)
+            .and_then(|d| {
+                d["missingFonts"]
+                    .as_array()
+                    .map(|l| l.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            })
+            .unwrap_or_default()
+    }
+
+    /// Pone al día `missingFonts` y `replacedFonts` en la ficha; devuelve los archivos instalados que usa.
+    fn revisar_letras(&self, app: &App, id: &str) -> Vec<PathBuf> {
+        if activa("MANNA_NUBE") {
+            return Vec::new();
+        }
+        let Some(nombre_orig) = self
+            .buscar(id)
+            .and_then(|d| d["original"].as_str().map(String::from))
+        else {
+            return Vec::new();
+        };
+        let Some(ruta) = ruta_original(&dir_originales(app), &nombre_orig).filter(|r| r.is_file()) else {
+            return Vec::new();
+        };
+        let indice = letras::letras_instaladas();
+        let Ok(info) = letras::letras_para(&ruta, &indice) else {
+            return Vec::new();
+        };
+        let nuevas_faltan = valor!(info.faltantes);
+        let nuevas_reemp = valor!(info.reemplazadas);
+        let cambio = self.guardado.con(|g| {
+            let Some(actual) = lista_mut(g).iter_mut().find(|x| x["id"].as_str() == Some(id)) else {
+                return false;
+            };
+            let antes_faltan = actual
+                .get("missingFonts")
+                .filter(|v| v.is_array())
+                .cloned()
+                .unwrap_or_else(|| valor!([]));
+            let antes_reemp = actual
+                .get("replacedFonts")
+                .filter(|v| v.is_array())
+                .cloned()
+                .unwrap_or_else(|| valor!([]));
+            if antes_faltan == nuevas_faltan && antes_reemp == nuevas_reemp {
+                return false;
+            }
+            if let Some(obj) = actual.as_object_mut() {
+                if info.faltantes.is_empty() {
+                    obj.shift_remove("missingFonts");
+                } else {
+                    obj.insert("missingFonts".into(), nuevas_faltan);
+                }
+                if info.reemplazadas.is_empty() {
+                    obj.shift_remove("replacedFonts");
+                } else {
+                    obj.insert("replacedFonts".into(), nuevas_reemp);
+                }
+            }
+            true
+        });
+        if cambio {
+            let _ = self.guardado.cambiar(|_| Ok::<_, HttpError>(()));
+            self.publicar(app);
+        }
+        info.archivos
+    }
+
     /// Quita una presentación, cancela su conversión si corre, borra original e imágenes y poda orden y proyección.
     pub fn quitar(&self, app: &App, id: &str) -> Result<(), HttpError> {
         let original = self.guardado.cambiar(|d| {
@@ -286,6 +367,7 @@ impl Presentaciones {
             lista.remove(pos);
             Ok(orig)
         })?;
+        bloquear(&self.probadas).remove(id);
         self.exportador.cancelar(id);
         olvidar_tareas(app, id);
         if let Some(nombre_orig) = original.as_deref() {
@@ -302,8 +384,12 @@ impl Presentaciones {
         Ok(())
     }
 
+    fn esta_cerrado(&self) -> bool {
+        *self.cerrado.borrow()
+    }
+
     fn cerrar(&self) {
-        self.cerrado.store(true, SeqCst);
+        let _ = self.cerrado.send_replace(true);
         self.exportador.cerrar();
     }
 }
@@ -353,10 +439,12 @@ pub fn registrar(app: &App) -> Router<App> {
     }
 
     let exportador = Exportador::nuevo(app);
+    let (cerrado, cerrar_rx) = watch::channel(false);
     let pres = Arc::new(Presentaciones {
         guardado,
         exportador,
-        cerrado: AtomicBool::new(false),
+        probadas: Mutex::default(),
+        cerrado,
     });
 
     app.estado.registrar("slides", valor!({ "decks": [] }));
@@ -462,35 +550,22 @@ pub fn registrar(app: &App) -> Router<App> {
         let p = p_reconv.clone();
         async move {
             let id = datos["id"].as_str().ok_or_else(|| HttpError::new(404, NO_EXISTE))?;
+            reconvertir(&app, &p, id).await?;
+            Ok(Value::Null)
+        }
+    });
+
+    let p_inst = pres.clone();
+    app.accion("slides.installFonts", Some("system.admin"), move |app, _, datos| {
+        let p = p_inst.clone();
+        async move {
+            let id = datos["id"].as_str().ok_or_else(|| HttpError::new(404, NO_EXISTE))?;
             let deck = p.buscar(id).ok_or_else(|| HttpError::new(404, NO_EXISTE))?;
-            if deck["status"] != "ready" || !verdadero(&deck["original"]) || verdadero(&deck["atChurch"]) {
-                return Err(HttpError::new(409, SIN_ORIGINAL_RECONVERTIR));
+            let tiene_faltantes = deck["missingFonts"].as_array().is_some_and(|l| !l.is_empty());
+            if activa("MANNA_NUBE") || !tiene_faltantes {
+                return Err(HttpError::new(409, SIN_FALTANTES));
             }
-            if !app.programas.tiene("deckcraft") {
-                return Err(HttpError::new(409, SIN_DECKCRAFT_RECONVERTIR));
-            }
-            let nombre_orig = deck["original"]
-                .as_str()
-                .ok_or_else(|| HttpError::new(409, SIN_ORIGINAL_RECONVERTIR))?;
-            let origen = ruta_original(&dir_originales(&app), nombre_orig)
-                .filter(|r| r.is_file())
-                .ok_or_else(|| HttpError::new(409, SIN_ORIGINAL_RECONVERTIR))?;
-            let ext = Path::new(nombre_orig)
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| format!(".{}", e.to_ascii_lowercase()))
-                .filter(|e| EXTENSIONES_PRESENTACION.contains(&e.as_str()))
-                .unwrap_or_else(|| ".pptx".into());
-            let dir_tmp = app.datos.join("tmp");
-            tokio::fs::create_dir_all(&dir_tmp)
-                .await
-                .map_err(HttpError::interno)?;
-            let copia = dir_tmp.join(format!("presentacion-{id}-{}{ext}", ahora_ms()));
-            tokio::fs::copy(&origen, &copia)
-                .await
-                .map_err(HttpError::interno)?;
-            let nombre = texto_js(&deck["name"]);
-            convertir(&app, &p, id.to_string(), nombre, copia, ext, false);
+            instalar_letras(&app, &p, id.to_string());
             Ok(Value::Null)
         }
     });
@@ -512,12 +587,16 @@ pub fn registrar(app: &App) -> Router<App> {
 
     // Al terminar el escaneo inicial o instalarse DeckCraft con animaciones, se actualiza `liveable`.
     let cambios = app.estado.suscribir();
-    tokio::spawn(vigilar_herramientas(app.clone(), pres, cambios));
+    tokio::spawn(vigilar_herramientas(app.clone(), pres.clone(), cambios));
+    // A los 5 s de abrir, revisa las letras y `motion` de las presentaciones que ya estaban.
+    tokio::spawn(revisar_al_abrir(app.clone(), pres, cerrar_rx));
 
     Router::new()
         .route("/api/slides", post(crear_pdf))
         .route("/api/slides/{id}/pages/{n}", post(subir_pagina))
         .route("/api/slides/powerpoint", post(subir_powerpoint))
+        .route("/api/slides/letra", post(subir_letra))
+        .route("/api/slides/{id}/fuentes", get(obtener_fuentes))
 }
 
 async fn vigilar_herramientas(
@@ -528,14 +607,14 @@ async fn vigilar_herramientas(
     loop {
         match cambios.recv().await {
             Ok(c) if c.ns == "tools" => {
-                if pres.cerrado.load(SeqCst) {
+                if pres.esta_cerrado() {
                     return;
                 }
                 pres.publicar(&app);
             }
             Ok(_) => {}
             Err(broadcast::error::RecvError::Lagged(_)) => {
-                if pres.cerrado.load(SeqCst) {
+                if pres.esta_cerrado() {
                     return;
                 }
                 pres.publicar(&app);
@@ -543,6 +622,227 @@ async fn vigilar_herramientas(
             Err(broadcast::error::RecvError::Closed) => return,
         }
     }
+}
+
+async fn revisar_al_abrir(
+    app: App,
+    pres: Arc<Presentaciones>,
+    mut cerrar_rx: watch::Receiver<bool>,
+) {
+    tokio::select! {
+        _ = tokio::time::sleep(ESPERA_REVISION_INICIO) => {}
+        _ = cerrar_rx.wait_for(|&c| c) => return,
+    }
+    if activa("MANNA_NUBE") || pres.esta_cerrado() {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || {
+        let lista: Vec<(String, String, bool)> = pres.guardado.con(|g| {
+            g["decks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| {
+                    let id = d["id"].as_str()?.to_string();
+                    let orig = d["original"].as_str()?.to_string();
+                    let falta_motion = d.get("motion").is_none();
+                    Some((id, orig, falta_motion))
+                })
+                .collect()
+        });
+        let originales = dir_originales(&app);
+        for (id, orig, falta_motion) in lista {
+            if pres.esta_cerrado() {
+                return;
+            }
+            if falta_motion {
+                if let Some(ruta) = ruta_original(&originales, &orig).filter(|r| r.is_file()) {
+                    let mov = tiene_movimiento(&ruta);
+                    let cambio = pres.guardado.con(|g| {
+                        if let Some(actual) =
+                            lista_mut(g).iter_mut().find(|x| x["id"].as_str() == Some(id.as_str()))
+                        {
+                            actual["motion"] = valor!(mov);
+                            return true;
+                        }
+                        false
+                    });
+                    if cambio {
+                        let _ = pres.guardado.cambiar(|_| Ok::<_, HttpError>(()));
+                        pres.publicar(&app);
+                    }
+                }
+            }
+            pres.revisar_letras(&app, &id);
+        }
+    })
+    .await;
+}
+
+async fn reconvertir(app: &App, pres: &Arc<Presentaciones>, id: &str) -> Result<(), HttpError> {
+    let deck = pres.buscar(id).ok_or_else(|| HttpError::new(404, NO_EXISTE))?;
+    if deck["status"] != "ready" || !verdadero(&deck["original"]) || verdadero(&deck["atChurch"]) {
+        return Err(HttpError::new(409, SIN_ORIGINAL_RECONVERTIR));
+    }
+    if !app.programas.tiene("deckcraft") {
+        return Err(HttpError::new(409, SIN_DECKCRAFT_RECONVERTIR));
+    }
+    let nombre_orig = deck["original"]
+        .as_str()
+        .ok_or_else(|| HttpError::new(409, SIN_ORIGINAL_RECONVERTIR))?;
+    let origen = ruta_original(&dir_originales(app), nombre_orig)
+        .filter(|r| r.is_file())
+        .ok_or_else(|| HttpError::new(409, SIN_ORIGINAL_RECONVERTIR))?;
+    let ext = Path::new(nombre_orig)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{}", e.to_ascii_lowercase()))
+        .filter(|e| EXTENSIONES_PRESENTACION.contains(&e.as_str()))
+        .unwrap_or_else(|| ".pptx".into());
+    let dir_tmp = app.datos.join("tmp");
+    tokio::fs::create_dir_all(&dir_tmp)
+        .await
+        .map_err(HttpError::interno)?;
+    let copia = dir_tmp.join(format!("presentacion-{id}-{}-{}{ext}", ahora_ms(), azar_hex(3)));
+    tokio::fs::copy(&origen, &copia)
+        .await
+        .map_err(HttpError::interno)?;
+    let nombre = texto_js(&deck["name"]);
+    convertir(app, pres, id.to_string(), nombre, copia, ext, false);
+    Ok(())
+}
+
+fn instalar_letras(app: &App, pres: &Arc<Presentaciones>, id: String) {
+    let tarea = app.tareas.iniciar("Instalando sus letras", "", Some("slides"), Some(&id), false);
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        tarea.fallar("No se pudieron instalar.");
+        return;
+    };
+    let app = app.clone();
+    let pres = pres.clone();
+    rt.spawn(async move {
+        let Some(deck) = pres.buscar(&id) else {
+            tarea.fallar("No se pudieron instalar.");
+            return;
+        };
+        let prev_faltantes: Vec<String> = deck["missingFonts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
+        let Some(ruta_orig) = deck["original"]
+            .as_str()
+            .and_then(|o| ruta_original(&dir_originales(&app), o))
+            .filter(|r| r.is_file())
+        else {
+            tarea.fallar("No se pudieron instalar.");
+            return;
+        };
+
+        // Las instaladas a mano desde la última vez (con el Finder, en Mac) ya no se buscan.
+        let ruta_leer = ruta_orig.clone();
+        let faltantes = match tokio::task::spawn_blocking(move || {
+            letras::letras_para(&ruta_leer, &letras::letras_instaladas()).map(|r| r.faltantes)
+        })
+        .await
+        {
+            Ok(Ok(f)) => f,
+            Ok(Err(msg)) => {
+                tarea.fallar(&msg);
+                return;
+            }
+            Err(_) => {
+                tarea.fallar("No se pudieron instalar.");
+                return;
+            }
+        };
+
+        let mut instaladas = prev_faltantes.iter().filter(|f| !faltantes.contains(f)).count();
+        let mut ausentes = Vec::new();
+        let dir_usuario = letras::carpeta_letras_usuario();
+        for familia in faltantes {
+            if pres.esta_cerrado() {
+                tarea.terminar(Some("Cancelado"));
+                return;
+            }
+            tarea.avanzar(None, Some(&familia), None);
+            let fam_bajar = familia.clone();
+            let dir_bajar = dir_usuario.clone();
+            match tokio::task::spawn_blocking(move || letras::instalar_letra(&fam_bajar, &dir_bajar)).await {
+                Ok(Ok(guardadas)) if !guardadas.is_empty() => instaladas += 1,
+                Ok(Ok(_)) => ausentes.push(familia),
+                Ok(Err(msg)) => {
+                    tarea.fallar(&msg);
+                    return;
+                }
+                Err(_) => {
+                    tarea.fallar("No se pudieron instalar.");
+                    return;
+                }
+            }
+        }
+
+        let app_rev = app.clone();
+        let pres_rev = pres.clone();
+        let id_rev = id.clone();
+        let _ = tokio::task::spawn_blocking(move || pres_rev.revisar_letras(&app_rev, &id_rev)).await;
+        if instaladas > 0 {
+            let _ = reconvertir(&app, &pres, &id).await;
+        }
+
+        let dirs = letras::carpetas_letras();
+        let bloqueado = letras::office_bloqueado();
+        let mut en_office: Vec<(String, PathBuf)> = Vec::new();
+        let mut en_ninguna: Vec<String> = Vec::new();
+        for familia in ausentes {
+            if bloqueado {
+                if let Some(carpeta) = letras::carpeta_office(&familia, &dirs) {
+                    en_office.push((familia, carpeta));
+                    continue;
+                }
+            }
+            en_ninguna.push(familia);
+        }
+        if !en_office.is_empty() {
+            let carpetas: Vec<PathBuf> = en_office.iter().map(|(_, c)| c.clone()).collect();
+            letras::mostrar_en_finder(&carpetas);
+        }
+
+        let mut partes = Vec::new();
+        if !en_ninguna.is_empty() {
+            let una = en_ninguna.len() == 1;
+            partes.push(format!(
+                "{} no {} en Google Fonts, Fontsource ni Font Squirrel: si {} tienes, súbe{} con «Subir una letra».",
+                en_ninguna.join(", "),
+                if una { "está" } else { "están" },
+                if una { "la" } else { "las" },
+                if una { "la" } else { "las" },
+            ));
+        }
+        if !en_office.is_empty() {
+            let una = en_office.len() == 1;
+            let nombres: Vec<&str> = en_office.iter().map(|(n, _)| n.as_str()).collect();
+            partes.push(format!(
+                "{} ya {} bajó Office, pero macOS no deja que Manna {} recoja. {} en el Finder del equipo principal: dale doble clic a {} → Instalar, y pulsa «Revisar de nuevo».",
+                nombres.join(", "),
+                if una { "la" } else { "las" },
+                if una { "la" } else { "las" },
+                if una { "Se abrió su carpeta" } else { "Se abrieron sus carpetas" },
+                if una { "la letra" } else { "cada letra" },
+            ));
+        }
+        let nota = partes.join(" ");
+        if !nota.is_empty() {
+            if instaladas > 0 {
+                tarea.fallar(&format!("Las demás se instalaron. {nota}"));
+            } else {
+                tarea.fallar(&nota);
+            }
+        } else {
+            tarea.terminar(Some("Instaladas"));
+        }
+    });
 }
 
 // ---- Conversión en segundo plano y adopción de páginas ----
@@ -621,12 +921,28 @@ fn finalizar_conversion(ctx: &ContextoConversion, res: deckcraft::ResultadoExpor
                         actual["redone"] = valor!(ahora_ms());
                     }
                     actual["motion"] = valor!(meta.movimiento);
+                    if let Some(obj) = actual.as_object_mut() {
+                        if meta.faltantes.is_empty() {
+                            obj.shift_remove("missingFonts");
+                        } else {
+                            obj.insert("missingFonts".into(), valor!(&meta.faltantes));
+                        }
+                        if meta.reemplazadas.is_empty() {
+                            obj.shift_remove("replacedFonts");
+                        } else {
+                            obj.insert("replacedFonts".into(), valor!(&meta.reemplazadas));
+                        }
+                    }
                     Ok(true)
                 });
                 if matches!(guardada, Ok(true)) {
                     pres.publicar(app);
                     if !ctx.primera {
                         proyeccion::refrescar(app);
+                    }
+                    // Las que faltan se buscan solas una vez por presentación en cada arranque.
+                    if !meta.faltantes.is_empty() && bloquear(&pres.probadas).insert(id.to_string()) {
+                        instalar_letras(app, pres, id.to_string());
                     }
                 } else {
                     // Se eliminó mientras se movían los archivos: limpia para no dejar restos.
@@ -679,6 +995,8 @@ struct MetaAdoptada {
     alto: u32,
     original: Option<String>,
     movimiento: bool,
+    faltantes: Vec<String>,
+    reemplazadas: Vec<letras::Reemplazada>,
 }
 
 fn adoptar_en_disco(
@@ -754,6 +1072,14 @@ fn adoptar_en_disco(
         (None, entrada.to_path_buf())
     };
     let movimiento = tiene_movimiento(&ruta_para_mov);
+    let (faltantes, reemplazadas) = if activa("MANNA_NUBE") {
+        (Vec::new(), Vec::new())
+    } else {
+        match letras::letras_para(&ruta_para_mov, &letras::letras_instaladas()) {
+            Ok(info) => (info.faltantes, info.reemplazadas),
+            Err(_) => (Vec::new(), Vec::new()),
+        }
+    };
 
     Ok(MetaAdoptada {
         paginas: paginas.len() as u32,
@@ -764,6 +1090,8 @@ fn adoptar_en_disco(
         alto,
         original,
         movimiento,
+        faltantes,
+        reemplazadas,
     })
 }
 
@@ -968,6 +1296,111 @@ async fn subir_powerpoint(State(app): State<App>, ctx: Ctx, req: Request) -> Res
     pres.publicar(&app);
     convertir(&app, &pres, id, nombre, entrada, ext, true);
     Ok(json(vista(&app, &ficha)))
+}
+
+async fn obtener_fuentes(
+    State(app): State<App>,
+    ctx: Ctx,
+    RutaParam(id): RutaParam<String>,
+) -> Result<Response, HttpError> {
+    if !ctx.local {
+        return Err(HttpError::new(403, SOLO_EQUIPO));
+    }
+    if !id_valido(&id) {
+        return Err(HttpError::new(404, SIN_DECKCRAFT_VIVO));
+    }
+    let pres = servicio(&app)?;
+    let Some(deck) = pres.lista_ready(&id) else {
+        return Err(HttpError::new(404, SIN_DECKCRAFT_VIVO));
+    };
+    if !verdadero(&deck["original"]) || !en_deckcraft(&app, &deck) {
+        return Err(HttpError::new(404, SIN_DECKCRAFT_VIVO));
+    }
+    let app_leer = app.clone();
+    let pres_leer = pres.clone();
+    let id_leer = id.clone();
+    let fonts = tokio::task::spawn_blocking(move || {
+        let mut codificadas = Vec::new();
+        for archivo in pres_leer.revisar_letras(&app_leer, &id_leer) {
+            if let Ok(bytes) = fs::read(&archivo) {
+                codificadas.push(letras::codificar_base64(&bytes));
+            }
+        }
+        codificadas
+    })
+    .await
+    .map_err(HttpError::interno)?;
+    Ok(json(valor!({ "fonts": fonts })))
+}
+
+async fn subir_letra(State(app): State<App>, ctx: Ctx, req: Request) -> Result<Response, HttpError> {
+    ctx.exigir(Some("system.admin"))?;
+    if activa("MANNA_NUBE") {
+        return Err(HttpError::new(409, LETRAS_EN_NUBE));
+    }
+    let archivo = app.datos.join("tmp").join(format!("letra-{}", azar_hex(6)));
+    guardar_cuerpo_a_disco(req, &archivo, letras::MAX_FONT as u64).await?;
+
+    let pres = servicio(&app)?;
+    let app_proc = app.clone();
+    let pres_proc = pres.clone();
+    let archivo_proc = archivo.clone();
+    let tarea = tokio::task::spawn_blocking(move || {
+        let dir = letras::carpeta_letras_usuario();
+        let familias = letras::agregar_letra(&archivo_proc, &dir);
+        borrar_archivo_en_datos(&app_proc.datos, &archivo_proc);
+        let familias = familias.map_err(HttpError::interno)?;
+        if familias.is_empty() {
+            return Err(HttpError::new(415, NO_ES_LETRA));
+        }
+        let con_faltantes: Vec<(String, Vec<String>)> = pres_proc.guardado.con(|g| {
+            g["decks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| {
+                    let id = d["id"].as_str()?.to_string();
+                    let faltantes: Vec<String> = d["missingFonts"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect();
+                    (!faltantes.is_empty()).then_some((id, faltantes))
+                })
+                .collect()
+        });
+        let mut arregladas = Vec::new();
+        let mut vistas = HashSet::new();
+        let mut para_reconvertir = Vec::new();
+        for (id, antes) in con_faltantes {
+            pres_proc.revisar_letras(&app_proc, &id);
+            let despues = pres_proc.faltantes_de(&id);
+            let resueltas: Vec<String> = antes.into_iter().filter(|f| !despues.contains(f)).collect();
+            if resueltas.is_empty() {
+                continue;
+            }
+            for f in resueltas {
+                if vistas.insert(f.clone()) {
+                    arregladas.push(f);
+                }
+            }
+            para_reconvertir.push(id);
+        }
+        Ok((familias, arregladas, para_reconvertir))
+    })
+    .await;
+
+    let (familias, arregladas, para_reconvertir) = match tarea {
+        Ok(res) => res?,
+        Err(e) => {
+            borrar_archivo_en_datos(&app.datos, &archivo);
+            return Err(HttpError::interno(e));
+        }
+    };
+    for id in para_reconvertir {
+        let _ = reconvertir(&app, &pres, &id).await;
+    }
+    Ok(json(valor!({ "families": familias, "fixed": arregladas })))
 }
 
 // ---- Tipo de contenido `slides` ----

@@ -1366,12 +1366,18 @@ fn es_http_local(url: &str) -> bool {
     .any(|p| url.starts_with(p))
 }
 
-fn descargar_archivo(url: &str, destino: &Path, max_segundos: u64, permitir_http_local: bool) -> Result<(), String> {
-    let proto = if url.starts_with("https://") {
-        "=https"
+fn protocolo_permitido(url: &str, permitir_http_local: bool) -> Option<&'static str> {
+    if url.starts_with("https://") {
+        Some("=https")
     } else if permitir_http_local && es_http_local(url) {
-        "=http,https"
+        Some("=http,https")
     } else {
+        None
+    }
+}
+
+fn descargar_archivo(url: &str, destino: &Path, max_segundos: u64, permitir_http_local: bool) -> Result<(), String> {
+    let Some(proto) = protocolo_permitido(url, permitir_http_local) else {
         return Err("La dirección de descarga no está permitida.".into());
     };
     let mut orden = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
@@ -1390,13 +1396,7 @@ fn descargar_archivo(url: &str, destino: &Path, max_segundos: u64, permitir_http
 }
 
 fn consultar_texto(url: &str, cabeceras: &[&str], max_segundos: u64, permitir_http_local: bool) -> Option<String> {
-    let proto = if url.starts_with("https://") {
-        "=https"
-    } else if permitir_http_local && es_http_local(url) {
-        "=http,https"
-    } else {
-        return None;
-    };
+    let proto = protocolo_permitido(url, permitir_http_local)?;
     let mut orden = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     orden.args(["-fsSL", "--proto", proto, "--max-time", &max_segundos.to_string()]);
     for cabecera in cabeceras {
@@ -1405,6 +1405,197 @@ fn consultar_texto(url: &str, cabeceras: &[&str], max_segundos: u64, permitir_ht
     orden.arg(url);
     let salida = ejecutar_proceso(orden, Duration::from_secs(max_segundos + 5)).ok()?;
     salida.exito.then_some(salida.salida)
+}
+
+pub(crate) struct RespuestaHttp {
+    pub(crate) estado: u16,
+    pub(crate) cuerpo: Vec<u8>,
+    pub(crate) excedido: bool,
+}
+
+struct LimpiarArchivo(PathBuf);
+
+impl Drop for LimpiarArchivo {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn ultimo_estado_http(texto: &str) -> Option<u16> {
+    let mut ultimo = None;
+    let mut inicio_bloque = true;
+    for linea in texto.lines() {
+        let linea = linea.strip_suffix('\r').unwrap_or(linea);
+        if linea.is_empty() {
+            inicio_bloque = true;
+            continue;
+        }
+        if inicio_bloque {
+            inicio_bloque = false;
+            if let Some(resto) = linea.strip_prefix("HTTP/") {
+                let mut partes = resto.split_whitespace();
+                let _ver = partes.next();
+                if let Some(cod) = partes
+                    .next()
+                    .filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_digit()))
+                    .and_then(|c| c.parse::<u16>().ok())
+                    .filter(|c| (200..=599).contains(c))
+                {
+                    ultimo = Some(cod);
+                }
+            }
+        }
+    }
+    ultimo
+}
+
+/// Consulta o descarga con `curl` y tope estricto de bytes, devolviendo el estado HTTP final.
+pub(crate) fn consultar_http(
+    url: &str,
+    max_bytes: usize,
+    max_segundos: u64,
+    permitir_http_local: bool,
+) -> io::Result<RespuestaHttp> {
+    const TOPE_CABECERAS: u64 = 64 * 1024;
+    let Some(proto) = protocolo_permitido(url, permitir_http_local) else {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "dirección no permitida"));
+    };
+    let cabeceras_ruta = std::env::temp_dir().join(format!("manna-http-{}.hdr", azar_hex(8)));
+    let _limpiar = LimpiarArchivo(cabeceras_ruta.clone());
+
+    let mut orden = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    let max_time = max_segundos.to_string();
+    orden
+        .args([
+            "-sS",
+            "-L",
+            "--max-redirs",
+            "10",
+            "--proto",
+            proto,
+            "--proto-redir",
+            proto,
+            "--max-time",
+            &max_time,
+            "-A",
+            "Manna",
+            "-D",
+        ])
+        .arg(&cabeceras_ruta)
+        .arg("--url")
+        .arg(url);
+    preparar_comando(&mut orden);
+    orden.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut hijo = orden.spawn()?;
+    let stdout = hijo.stdout.take();
+
+    let excedido = Arc::new(AtomicBool::new(false));
+    let excedido_hilo = Arc::clone(&excedido);
+    let lector = std::thread::spawn(move || {
+        let Some(mut tuberia) = stdout else {
+            return Vec::new();
+        };
+        let mut cuerpo = Vec::new();
+        let mut trozo = [0u8; 16 * 1024];
+        let mut total = 0usize;
+        loop {
+            match tuberia.read(&mut trozo) {
+                Ok(0) => break,
+                Ok(n) => {
+                    total = total.saturating_add(n);
+                    if total > max_bytes {
+                        excedido_hilo.store(true, Ordering::Release);
+                        cuerpo.clear();
+                        break;
+                    }
+                    cuerpo.extend_from_slice(&trozo[..n]);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        cuerpo
+    });
+
+    let limite = Instant::now() + Duration::from_secs(max_segundos + 5);
+    let estado_proceso = loop {
+        // Comprobar el tope antes que try_wait: cerrar la tubería puede matar a curl con SIGPIPE.
+        if excedido.load(Ordering::Acquire) {
+            cerrar_arbol(&mut hijo);
+            let _ = lector.join();
+            return Ok(RespuestaHttp { estado: 200, cuerpo: Vec::new(), excedido: true });
+        }
+        match hijo.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= limite {
+                    cerrar_arbol(&mut hijo);
+                    let _ = lector.join();
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "tiempo agotado"));
+                }
+                std::thread::sleep(ESPERA_SONDEO);
+            }
+            Err(e) => {
+                cerrar_arbol(&mut hijo);
+                let _ = lector.join();
+                return Err(e);
+            }
+        }
+    };
+
+    let cuerpo = lector.join().unwrap_or_default();
+    if excedido.load(Ordering::Acquire) {
+        return Ok(RespuestaHttp { estado: 200, cuerpo: Vec::new(), excedido: true });
+    }
+    if !estado_proceso.success() {
+        return Err(io::Error::other("falló la petición HTTP"));
+    }
+    let archivo_cab = fs::File::open(&cabeceras_ruta)?;
+    let mut bytes_cab = Vec::new();
+    let _ = archivo_cab.take(TOPE_CABECERAS).read_to_end(&mut bytes_cab);
+    let Some(estado) = ultimo_estado_http(&String::from_utf8_lossy(&bytes_cab)) else {
+        return Err(io::Error::other("sin estado HTTP"));
+    };
+    Ok(RespuestaHttp { estado, cuerpo, excedido: false })
+}
+
+/// Apunta una letra recién instalada en `HKCU` para que la vean todos los programas del usuario en Windows.
+#[cfg(windows)]
+pub(crate) fn registrar_letra_windows(nombre_valor: &str, archivo: &Path) {
+    let mut orden = Command::new("reg");
+    orden
+        .args([
+            "add",
+            r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts",
+            "/v",
+            nombre_valor,
+            "/t",
+            "REG_SZ",
+            "/d",
+        ])
+        .arg(archivo)
+        .arg("/f");
+    let _ = ejecutar_proceso(orden, Duration::from_secs(10));
+}
+
+/// Abre una o varias carpetas en el Finder de macOS (`open` con lista de rutas).
+#[cfg(target_os = "macos")]
+pub(crate) fn abrir_en_finder(carpetas: &[PathBuf]) {
+    let validas: Vec<&PathBuf> = carpetas.iter().filter(|c| c.is_absolute() && c.is_dir()).collect();
+    if validas.is_empty() {
+        return;
+    }
+    let mut orden = Command::new("open");
+    orden
+        .args(validas)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Ok(mut hijo) = orden.spawn() {
+        let _ = std::thread::spawn(move || {
+            let _ = hijo.wait();
+        });
+    }
 }
 
 /// Extrae una versión `X.Y.Z` del nombre de archivo elegido en una lista de huellas (Node.js).
