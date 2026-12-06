@@ -1,4 +1,4 @@
-// Contrato C1: comprueba que toda orden y ruta de fase E3 o E5 en inventario.json aparece en las pruebas c1-*.test.js o en SIN_PROBAR.
+// Contrato C1: comprueba que toda orden y ruta de fase E3, E5 o E6 en inventario.json aparece en las pruebas c1-*.test.js o en SIN_PROBAR.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const FASES = new Set(['E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E9', 'E10', 'despues']);
-const FASES_CUBIERTAS = new Set(['E3', 'E5']);
+const FASES_CUBIERTAS = new Set(['E3', 'E5', 'E6']);
 
-// Entradas de E3 y E5 que no se pueden probar completas sin ventana, hardware, diálogo nativo, programas externos, internet o apagar el servidor.
+// Entradas de E3, E5 y E6 que no se pueden probar completas sin ventana, hardware, diálogo nativo, programas externos, internet o apagar el servidor.
 const SIN_PROBAR = {
   'projection.display': 'Abrir la ventana de proyección requiere segunda pantalla física y navegador (el arnés corre con MANNA_SIN_VENTANA=1).',
   'system.shutdown': 'Apaga el proceso del servidor bajo prueba; en Manna rust pide además la clave del arranque.',
@@ -21,6 +21,8 @@ const SIN_PROBAR = {
   'GET /api/hymns/:number/pista.mp4': 'Sacar la segunda pista de sonido de un himno requiere ffmpeg (el arnés corre con MANNA_FALTA).',
   'media.youtube': 'Descargar un video de YouTube requiere yt-dlp y ffmpeg (el arnés corre con MANNA_FALTA y el yt-dlp de mentira necesita ffmpeg y no corre en Windows).',
   'media.youtubeMany': 'Descargar varios videos de YouTube en cola requiere yt-dlp y ffmpeg (el arnés corre con MANNA_FALTA).',
+  'POST /api/slides/powerpoint': 'Convertir con el PowerPoint o el DeckCraft de verdad requiere esos programas (el arnés corre con MANNA_FALTA, el DeckCraft de mentira no corre en Windows y PowerPoint no entra en Manna rust).',
+  'slides.installFonts': 'Descargar letras reales de Google Fonts, Fontsource o Font Squirrel requiere internet (el arnés corre con MANNA_LETRAS_URL en un puerto cerrado).',
 };
 
 const esc = (texto) => texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -58,7 +60,7 @@ test('inventario.json tiene forma válida y no repite órdenes ni rutas', () => 
   }
 });
 
-test('toda orden y ruta de fase E3 o E5 aparece en algún c1-*.test.js o en SIN_PROBAR', () => {
+test('toda orden y ruta de fase E3, E5 o E6 aparece en algún c1-*.test.js o en SIN_PROBAR', () => {
   const cubiertas = inventario.filter((e) => FASES_CUBIERTAS.has(e.fase));
   assert.ok(cubiertas.length > 0);
   const faltantes = [];
@@ -68,13 +70,13 @@ test('toda orden y ruta de fase E3 o E5 aparece en algún c1-*.test.js o en SIN_
     if (typeof motivo === 'string' && motivo.trim().length > 0) continue;
     faltantes.push(`${entrada.tipo} ${entrada.nombre}`);
   }
-  assert.deepEqual(faltantes, [], `Faltan pruebas C1 de E3/E5 (o su motivo en SIN_PROBAR): ${faltantes.join(', ')}`);
+  assert.deepEqual(faltantes, [], `Faltan pruebas C1 de E3/E5/E6 (o su motivo en SIN_PROBAR): ${faltantes.join(', ')}`);
 });
 
-test('SIN_PROBAR solo incluye entradas vigentes de fase E3 o E5 con motivo', () => {
+test('SIN_PROBAR solo incluye entradas vigentes de fase E3, E5 o E6 con motivo', () => {
   const validas = new Set(inventario.filter((e) => FASES_CUBIERTAS.has(e.fase)).map((e) => e.nombre));
   for (const [nombre, motivo] of Object.entries(SIN_PROBAR)) {
-    assert.ok(validas.has(nombre), `${nombre} en SIN_PROBAR no es una entrada de fase E3 o E5`);
+    assert.ok(validas.has(nombre), `${nombre} en SIN_PROBAR no es una entrada de fase E3, E5 o E6`);
     assert.equal(typeof motivo, 'string');
     assert.ok(motivo.trim().length > 0, `${nombre} en SIN_PROBAR no tiene motivo`);
   }
