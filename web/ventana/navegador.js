@@ -6,9 +6,9 @@
 // vistas se esconden (navegador.mostrar { visible: false }), porque si no taparían lo de encima.
 // Las órdenes solo valen desde la ventana principal (cookie manna-arranque) y con la app: sin ella, el servidor dice 409
 // y aquí se dice con calma, sin mandar nada. «Cerrar todas las sesiones» va siempre a la vista (decisión 98).
-// Preparado para E7 parte 4: navegador.cerrarSesiones, navegador.cerrarEmergente { de } y, en el estado, `sesiones` y
-// `emergente` ({ de, titulo } o una lista). Si aún no existen, el botón de la emergente no sale y la orden de las sesiones
-// dice que esta versión todavía no sabe hacerlo.
+// E7 parte 4: navegador.cerrarSesiones (vacía el perfil entero), navegador.cerrarEmergente { de } (la ventana de ingreso,
+// que no tiene bordes), navegador.dejarSesiones y, en el estado, `sesiones`, `emergentes` [{ de, titulo }] y
+// `recordarSesiones` (Manna se cerró de golpe con sesiones abiertas: se pregunta qué hacer).
 import { action, api, state, subscribe } from '/core/api.js';
 import { dialog, guard, h, pageZoom } from '/core/dom.js';
 import { whenLabel } from '/core/time.js';
@@ -31,7 +31,7 @@ export function createNavegador({ activa, abrirMedios }) {
   const puede = () => Boolean(nav()?.disponible);
   const pestanas = () => nav()?.pestanas || [];
   const activaP = () => pestanas().find((p) => p.id === nav()?.activa) || null;
-  const emergentes = () => [].concat(nav()?.emergente || []).filter(Boolean);
+  const emergentes = () => nav()?.emergentes || [];
 
   // Una orden del navegador: los errores se dicen en la barra, sin el aviso rojo de guard().
   async function orden(tipo, datos = {}) {
@@ -193,6 +193,10 @@ export function createNavegador({ activa, abrirMedios }) {
           : h('button', { type: 'button', class: 'btn btn-acc', dataset: { act: 'proyectar' }, disabled: !p?.url || sinNada, title: 'Proyecta esta dirección (el proyector la abre sin las sesiones de esta pestaña)', onclick: () => proyectarPestana() }, ic('screencast'), 'Proyectar esta pestaña')),
       emergentes().map((e) => h('div', { class: 'br-pop', role: 'status' }, ic('key', 'sm'), h('span', { class: 'grow' }, `Hay una ventana de ingreso abierta${e.titulo ? `: ${e.titulo}` : ''}.`),
         h('button', { type: 'button', class: 'btn btn-line sm', dataset: { act: 'cerrar-emergente' }, onclick: () => orden('navegador.cerrarEmergente', { de: e.de }) }, ic('x', 'sm'), 'Cerrar la ventana de ingreso'))),
+      n?.recordarSesiones && h('div', { class: 'br-pop', role: 'status' }, ic('key', 'sm'),
+        h('span', { class: 'grow' }, 'Manna se cerró con sesiones abiertas en el navegador. ¿Se cierran o se dejan?'),
+        h('button', { type: 'button', class: 'btn btn-line sm', dataset: { act: 'dejar-sesiones' }, onclick: () => orden('navegador.dejarSesiones', {}) }, 'Dejarlas'),
+        h('button', { type: 'button', class: 'btn btn-ink sm', dataset: { act: 'cerrar-sesiones-ya' }, onclick: preguntarSesiones }, 'Cerrarlas…')),
       aviso && h('p', { class: 'br-aviso', role: 'status' }, ic('warning-circle', 'sm'), aviso),
       h('div', { class: 'br-stage' },
         panel === 'historial' ? vistaHistorial() : panel === 'descargas' ? vistaDescargas() : h('div', { class: 'br-frame' }, marco),
