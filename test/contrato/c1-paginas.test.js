@@ -118,14 +118,16 @@ test('web.add, web.rename y web.remove: direcciones permitidas, en su propia ven
 });
 
 test('una página de internet en una capa espera a que su dirección conteste y se carga sola', async () => {
-  const srv = await servidorPaginas();
-  const puerto = Number(new URL(srv.base).port);
+  // El sitio no suelta su puerto mientras está «caído» (corta cada conexión): si lo soltara, otra prueba del contrato
+  // podría recibir ese número y un Manna suyo contestaría como si fuera la página (2026-12-06).
+  let caido = false;
+  const sitio = http.createServer((req, res) => { if (caido) req.socket.destroy(); else res.end('<html><body>Permitida</body></html>'); });
+  await new Promise((ok) => sitio.listen(0, '127.0.0.1', ok));
   const m = await arrancar({ env: { MANNA_CAPAS_REINTENTO_MS: '200' } });
-  let otro = null;
   try {
     const cookie = await m.entrar();
-    const id = (await m.accion(cookie, 'web.add', { url: `${srv.base}/ok`, name: 'Capa' })).body.result.id;
-    await srv.cerrar();
+    const id = (await m.accion(cookie, 'web.add', { url: `http://127.0.0.1:${sitio.address().port}/ok`, name: 'Capa' })).body.result.id;
+    caido = true;
     const lista = async () => (await (await m.pedir('/api/state', { cookie })).json()).layers.slots[0]?.ready;
     const hasta = async (fn, ms = 15000) => {
       for (const fin = Date.now() + ms; Date.now() < fin; await new Promise((ok) => setTimeout(ok, 100))) if (await fn()) return true;
@@ -137,12 +139,12 @@ test('una página de internet en una capa espera a que su dirección conteste y 
     assert.equal(await lista(), false, 'sin respuesta no se carga: saldría la página de error del navegador');
 
     // La misma dirección vuelve a contestar: la capa se carga sola, sin tocarla.
-    otro = http.createServer((req, res) => res.end('<html><body>Permitida</body></html>'));
-    await new Promise((ok) => otro.listen(puerto, '127.0.0.1', ok));
+    caido = false;
     assert.ok(await hasta(async () => (await lista()) === true), 'cuando vuelve a contestar, se carga sola');
   } finally {
     await m.parar();
-    if (otro) await new Promise((ok) => otro.close(ok));
+    sitio.closeAllConnections();
+    await new Promise((ok) => sitio.close(ok));
   }
 });
 

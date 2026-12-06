@@ -4,13 +4,14 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { arrancar } from './arnes.mjs';
 
-// B abre en A + 1: si otra prueba u otro programa ya lo tenía, el arnés hablaba con otro Manna (contrato completo, 2026-12-06).
-// Se elige un puerto para A con el siguiente también libre.
+// B abre en A + 1. Los sitios de mentira de otras pruebas escuchan en 127.0.0.1 con un puerto que da el sistema, y un
+// Manna, que escucha en todas las direcciones, puede abrir el mismo número: las peticiones del arnés llegan entonces a ese
+// sitio (contrato completo, 2026-12-06). Por eso A y B se eligen fuera del rango que reparte el sistema (49152 en adelante).
 const libre = (port) => new Promise((ok) => { const s = net.createServer().once('error', () => ok(false)).listen(port, '127.0.0.1', () => s.close(() => ok(true))); });
 async function dosSeguidos() {
   for (let i = 0; i < 50; i += 1) {
-    const port = await new Promise((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-    if (port < 65535 && await libre(port + 1)) return port;
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    if (await libre(port) && await libre(port + 1)) return port;
   }
   throw new Error('No hay dos puertos libres seguidos.');
 }
