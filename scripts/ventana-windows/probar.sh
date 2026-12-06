@@ -30,7 +30,7 @@ case ${1:-} in
     mkdir -p "$PAQ/Contenido/Biblias" "$PAQ/scripts" "$PAQ/test"
     cp "$OUT/manna.exe" "$OUT/manna-app.exe" "$ROOT/package.json" "$ROOT/scripts/ventana-windows/"*.ps1 "$PAQ/"
     cp "$ROOT/Contenido/Biblias/Reina Valera 1909.xmm" "$PAQ/Contenido/Biblias/"
-    rsync -a "$ROOT/web" "$PAQ/" && rsync -a "$ROOT/scripts/lib" "$ROOT/scripts/probar-ventana.mjs" "$PAQ/scripts/" && rsync -a "$ROOT/test/contrato" "$PAQ/test/"
+    rsync -a "$ROOT/web" "$ROOT/server" "$PAQ/" && rsync -a "$ROOT/scripts/lib" "$ROOT/scripts/probar-ventana.mjs" "$PAQ/scripts/" && rsync -a "$ROOT/test/contrato" "$PAQ/test/"
     node -e "import('$ROOT/scripts/lib/himnario-falso.mjs').then(({ seedHymnal }) => seedHymnal('$PAQ/himnario', { count: 12, seconds: 6 }))"
     (cd "$PAQ" && COPYFILE_DISABLE=1 tar -czf "$PAQ.tgz" .)
     ssh -o BatchMode=yes "$ALIAS" "New-Item -ItemType Directory -Force -Path \$env:TEMP\\claude\\manna-ventana-prueba | Out-Null"
