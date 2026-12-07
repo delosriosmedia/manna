@@ -67,8 +67,8 @@ Reglas:
 
 ## 4. Tipografía
 
-- **Sora** para toda la interfaz, **Geist Mono** para números de versículo, teclas y direcciones. Van incluidas en `web/vendor/sora/` y `web/vendor/geist/`, con su licencia libre (la iglesia puede no tener internet).
-- Base de 13 px (15 px en pantallas táctiles). Texto bíblico de lectura: 15-16 px con interlineado 1.5. Sora es algo más ancha que la letra anterior: los textos de botones y pestañas se prueban en la auditoría de pantallas.
+- **Geist** para toda la interfaz (web, celulares y la ventana de Manna rust), **Geist Mono** para números de versículo, teclas y direcciones. Van incluidas en `web/vendor/geist-sans/` y `web/vendor/geist/`, con su licencia libre (la iglesia puede no tener internet).
+- Base de 13 px (15 px en pantallas táctiles). Texto bíblico de lectura: 15-16 px con interlineado 1.5. Geist es más estrecha que Sora (decisión del dueño, 2026-12-06: Geist en la app y en los celulares): los textos de botones y pestañas se prueban en la auditoría de pantallas. Sora sigue en `web/vendor/sora/` solo porque el texto fijo la ofrece entre sus letras.
 - Pesos: 400 texto, 500 controles y etiquetas, 600 títulos y lo seleccionado. 800 solo en la acción principal grande y en el nombre del logotipo.
 - Títulos de módulo: 17 px / 600 con espaciado -0.01em. Títulos de sección: 15 px / 600.
 - Cifras tabulares activadas en toda la app (`font-feature-settings: 'tnum'`).

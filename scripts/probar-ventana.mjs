@@ -532,6 +532,21 @@ try {
   await pulsar('[data-act="dejar-sesiones"]');
   check('… «Dejarlas» quita el aviso (navegador.dejarSesiones)', await (async () => { for (const fin = Date.now() + 5000; Date.now() < fin; await sleep(100)) if ((await nav()).recordarSesiones === false) return true; return false; })() && await hasta("!document.querySelector('[data-act=\"dejar-sesiones\"]')"));
   check('… sin la app no manda órdenes que fallarían', !(await run("return window.__ordenes.some((t) => /^navegador\\.(hueco|mostrar|abrir|ir)/.test(t))")), await run('return window.__ordenes'));
+  // Compartir la pestaña viva (E7 parte 5): sin la app no hay pestañas, así que se simula una en el estado de la página.
+  const conPestana = async (compartida) => {
+    await run(`const { state } = await import('/core/api.js'); window.__navAntes ??= state.navegador; state.navegador = { ...window.__navAntes, disponible: true, activa: 7, pestanas: [{ id: 7, url: 'https://ejemplo.org/', titulo: 'Ejemplo' }], compartida: ${compartida} }; return true;`);
+    await tecla('1', { ctrl: true });
+    await tecla('3', { ctrl: true });
+  };
+  await conPestana('null');
+  await pulsar('[data-act="proyectar"]');
+  check('… «Proyectar esta pestaña» la comparte viva (navegador.compartir)', await hasta("window.__ordenes.includes('navegador.compartir')"), await run('return window.__ordenes'));
+  check('… y solo la dirección queda como «Añadir al orden»', await hasta("document.querySelector('[data-act=\"al-orden\"]') && !document.querySelector('[data-act=\"al-orden\"]').disabled"));
+  await conPestana('7');
+  check('… compartiéndola, el botón dice «Compartiendo» y la barra lo avisa', await hasta("document.querySelector('[data-act=\"proyectar\"]')?.disabled && document.querySelector('[data-act=\"proyectar\"]').textContent.includes('Compartiendo') && document.querySelector('.br-pop[data-compartida]')?.textContent.includes('Se comparte «Ejemplo»')"));
+  await pulsar('[data-act="dejar-de-compartir"]');
+  check('… «Dejar de compartir» (navegador.dejarDeCompartir)', await hasta("window.__ordenes.includes('navegador.dejarDeCompartir')"));
+  await run("const { state } = await import('/core/api.js'); state.navegador = window.__navAntes; return true;");
   await tecla('1', { ctrl: true });
 
   paso = 'Ajustes';
