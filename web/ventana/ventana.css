@@ -129,7 +129,8 @@ kbd { font-family: var(--mono); font-size: var(--t-xs); font-weight: 500; letter
 /* ================= El marco: riel + la pestaña, todo flota sobre el gris =================
    Control: el módulo en uso y lo que está al aire comparten el ancho a partes iguales.
    Explorador y Navegador: su panel y, a la derecha, lo que está al aire en pequeño. */
-#ventana { position: fixed; inset: 0; }
+/* En el Mac con notch, la app da su alto (--manna-arriba) y la franja queda con el fondo. */
+#ventana { position: fixed; inset: var(--manna-arriba, 0px) 0 0; }
 /* La proyección: un escenario de verdad (createStage), con la misma cuenta que /proyeccion, en su recuadro 16:9 */
 .proj { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-in); background: #05060a; isolation: isolate; flex: none; }
 .app { position: absolute; inset: 0; padding: var(--outer); display: grid; gap: var(--gap); grid-template-columns: var(--rail) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
