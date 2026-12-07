@@ -27,7 +27,7 @@ const JPG_MINIMO = Buffer.from([
 ]);
 
 const carpetaTemporal = (sufijo) => fs.mkdtempSync(path.join(os.tmpdir(), `manna-c1-pres-${sufijo}-`));
-const limpiar = (dir) => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); };
+const limpiar = (dir) => { if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); };
 
 function prepararHerramientas(datos, { web = false } = {}) {
   const dir = path.join(datos, 'herramientas');

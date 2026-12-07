@@ -26,7 +26,7 @@ const cookieVentana = (m, cookie) => `${cookie}; manna-arranque=${m.clave}`;
 // ella; en otro Windows, MANNA_PRUEBA_TEMP apunta a una carpeta que no cuelgue de nada oculto.
 const BASE = process.env.RUNNER_TEMP || process.env.MANNA_PRUEBA_TEMP || os.tmpdir();
 const carpetaTemporal = (sufijo = '') => fs.mkdtempSync(path.join(BASE, `manna-e8-${sufijo}`));
-const limpiar = (dir) => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); };
+const limpiar = (dir) => { if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); };
 
 async function leerJson(r) {
   const t = await r.text();

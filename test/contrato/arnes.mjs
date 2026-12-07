@@ -25,7 +25,7 @@ function mannaWeb() {
   execFileSync('tar', ['-x', '-f', '-', '-C', tmp], { input: tar });
   // La carpeta de contenido del repositorio, donde Manna web busca la suya (y de donde copia la Reina-Valera a una nueva).
   fs.symlinkSync(path.join(ROOT, 'Contenido'), path.join(tmp, 'Contenido'), 'junction');
-  try { fs.renameSync(tmp, dir); } catch { fs.rmSync(tmp, { recursive: true, force: true }); } // otro proceso se adelantó
+  try { fs.renameSync(tmp, dir); } catch { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } // otro proceso se adelantó
   return dir;
 }
 

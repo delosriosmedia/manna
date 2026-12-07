@@ -33,7 +33,7 @@ test('system.contentPick devuelve la carpeta elegida, si parece de contenido y p
       }
     }
   } finally {
-    for (const d of [conBiblias, envuelta, vacia]) fs.rmSync(d, { recursive: true, force: true });
+    for (const d of [conBiblias, envuelta, vacia]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -51,12 +51,12 @@ test('system.contentOpen: no abre nada con MANNA_NO_OPEN y avisa si la carpeta n
     const abre = await m.accion(cookie, 'system.contentOpen');
     assert.equal(abre.status, 200);
 
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     const falta = await m.accion(cookie, 'system.contentOpen');
     assert.equal(falta.status, 404);
     assert.equal(falta.body.error, 'No se encuentra la carpeta de contenido.');
   } finally {
     await m.parar();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

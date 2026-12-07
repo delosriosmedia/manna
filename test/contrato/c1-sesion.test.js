@@ -267,6 +267,6 @@ test('permisos en local (proyección, presentador, jobs.dismiss) y system.conten
     assert.equal(okDir.body.result.chosen, true);
   } finally {
     await m.parar();
-    fs.rmSync(dirContenido, { recursive: true, force: true });
+    fs.rmSync(dirContenido, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

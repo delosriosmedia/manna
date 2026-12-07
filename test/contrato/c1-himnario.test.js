@@ -103,7 +103,7 @@ test('GET /api/hymns, /api/hymns/search y /api/hymns/:number: catálogo, búsque
     assert.equal((await rNoExiste.json()).error, 'Ese himno no está en la carpeta del himnario.');
   } finally {
     await m.parar();
-    fs.rmSync(himnario, { recursive: true, force: true });
+    fs.rmSync(himnario, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -176,6 +176,6 @@ test('hymns.favorite, order.setTrack, letras sin música y pista.mp4 sin ffmpeg'
     assert.equal(sig.body.result.index, 2);
   } finally {
     await m.parar();
-    fs.rmSync(himnario, { recursive: true, force: true });
+    fs.rmSync(himnario, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

@@ -208,7 +208,7 @@ describe(`contrato C2: datos en disco (${BAJO_PRUEBA})`, () => {
   let compartido = null;
 
   after(() => {
-    for (const dir of carpetasTemporales) fs.rmSync(dir, { recursive: true, force: true });
+    for (const dir of carpetasTemporales) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   test('1. La forma de cada archivo JSON escrito en disco', async () => {
