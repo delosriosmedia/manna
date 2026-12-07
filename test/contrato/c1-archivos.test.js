@@ -26,6 +26,10 @@ const cookieVentana = (m, cookie) => `${cookie}; manna-arranque=${m.clave}`;
 // ella; en otro Windows, MANNA_PRUEBA_TEMP apunta a una carpeta que no cuelgue de nada oculto.
 const BASE = process.env.RUNNER_TEMP || process.env.MANNA_PRUEBA_TEMP || os.tmpdir();
 const carpetaTemporal = (sufijo = '') => fs.mkdtempSync(path.join(BASE, `manna-e8-${sufijo}`));
+// Sin ninguna de las dos, en Windows no hay carpeta temporal fuera de AppData: las pruebas de favoritos se saltan diciéndolo.
+const favs = process.platform === 'win32' && BASE === os.tmpdir() && /[\\/]AppData[\\/]/i.test(BASE)
+  ? { skip: 'en este Windows la carpeta temporal cuelga de AppData (oculta) y ahí un favorito se rechaza a propósito; pon MANNA_PRUEBA_TEMP' }
+  : null;
 const limpiar = (dir) => { if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); };
 
 async function leerJson(r) {
@@ -465,7 +469,7 @@ test('un disco que sysinfo no marca como extraíble también aparece, se recorre
   }
 });
 
-test('favoritos: marcar desde un lugar, abrirlos, quitarlos sin borrar nada y que vuelvan al reiniciar', rust, async () => {
+test('favoritos: marcar desde un lugar, abrirlos, quitarlos sin borrar nada y que vuelvan al reiniciar', favs || rust, async () => {
   const lugar = carpetaTemporal('favoritos-');
   const datos = path.join(lugar, 'datos');
   fs.mkdirSync(path.join(lugar, 'fotos', 'viejas'), { recursive: true });
@@ -532,7 +536,7 @@ test('favoritos: marcar desde un lugar, abrirlos, quitarlos sin borrar nada y qu
   }
 });
 
-test('favoritos: la raíz del disco del sistema y la carpeta de datos se rechazan', rust, async () => {
+test('favoritos: la raíz del disco del sistema y la carpeta de datos se rechazan', favs || rust, async () => {
   const lugar = carpetaTemporal('favoritos-raiz-');
   const datos = path.join(lugar, 'datos');
   fs.mkdirSync(path.join(datos, 'navegador-proyeccion'), { recursive: true });
@@ -560,7 +564,7 @@ test('favoritos: la raíz del disco del sistema y la carpeta de datos se rechaza
   }
 });
 
-test('las órdenes de favoritos dan 403 desde la red con PIN, sin la clave y desde otro navegador', rust, async (t) => {
+test('las órdenes de favoritos dan 403 desde la red con PIN, sin la clave y desde otro navegador', favs || rust, async (t) => {
   const lugar = carpetaTemporal('favoritos-403-');
   fs.mkdirSync(path.join(lugar, 'fotos'));
   const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
@@ -627,7 +631,7 @@ const enlazar = (t, destino, enlace) => {
   }
 };
 
-test('un favorito que luego se cambia por un enlace ya no se abre', rust, async (t) => {
+test('un favorito que luego se cambia por un enlace ya no se abre', favs || rust, async (t) => {
   const lugar = carpetaTemporal('fav-enlace-');
   const fuera = carpetaTemporal('fav-fuera-');
   fs.mkdirSync(path.join(lugar, 'fotos'));
@@ -710,7 +714,7 @@ test('el perfil real del navegador no aparece y la carpeta personal entera no se
   }
 });
 
-test('topes: 50 favoritos y 20 000 entradas leídas por carpeta', rust, async () => {
+test('topes: 50 favoritos y 20 000 entradas leídas por carpeta', favs || rust, async () => {
   const lugar = carpetaTemporal('topes-');
   for (let i = 0; i < 51; i += 1) fs.mkdirSync(path.join(lugar, `c${String(i).padStart(2, '0')}`));
   const grande = path.join(lugar, 'grande');
@@ -1193,7 +1197,7 @@ async function elegir(carpeta, comprobar, { datos } = {}) {
   }
 }
 
-test('archivos.favoritoElegir: la carpeta elegida en la ventana del sistema se guarda como favorita', rust, async () => {
+test('archivos.favoritoElegir: la carpeta elegida en la ventana del sistema se guarda como favorita', favs || rust, async () => {
   await elegir((lugar) => { fs.mkdirSync(path.join(lugar, 'Bodas')); fs.writeFileSync(path.join(lugar, 'Bodas', 'a.png'), makePng(8, 8)); return path.join(lugar, 'Bodas'); }, async (m, ventana) => {
     const antes = (await lugaresDe(m, ventana)).length;
     const r = await m.accion(ventana, 'archivos.favoritoElegir');
@@ -1210,7 +1214,7 @@ test('archivos.favoritoElegir: la carpeta elegida en la ventana del sistema se g
   });
 });
 
-test('archivos.favoritoElegir: la raíz, la carpeta personal, lo oculto, los datos y lo que no es una carpeta se rechazan', rust, async () => {
+test('archivos.favoritoElegir: la raíz, la carpeta personal, lo oculto, los datos y lo que no es una carpeta se rechazan', favs || rust, async () => {
   const raiz = process.platform === 'win32' ? `${process.env.SystemDrive || 'C:'}\\` : '/';
   const casa = process.env.HOME || process.env.USERPROFILE;
   const rechazos = [
@@ -1248,7 +1252,7 @@ test('archivos.favoritoElegir: la raíz, la carpeta personal, lo oculto, los dat
   limpiar(lugar);
 });
 
-test('archivos.favoritoElegir da 403 desde la red con PIN, sin la clave, con un Host ajeno y sin sesión', rust, async (t) => {
+test('archivos.favoritoElegir da 403 desde la red con PIN, sin la clave, con un Host ajeno y sin sesión', favs || rust, async (t) => {
   const lugar = carpetaTemporal('elegir-403-');
   fs.mkdirSync(path.join(lugar, 'fotos'));
   const m = await arrancar({ env: { MANNA_LUGARES: lugar, MANNA_CARPETA_PRUEBA: path.join(lugar, 'fotos') } });
@@ -1489,7 +1493,7 @@ test('la señal con los nombres de lo que no se importó solo llega a la ventana
   }
 });
 
-test('archivos.favoritoElegir: dos llamadas a la vez abren una sola ventana', rust, async () => {
+test('archivos.favoritoElegir: dos llamadas a la vez abren una sola ventana', favs || rust, async () => {
   const lugar = carpetaTemporal('elegir-vez-');
   fs.mkdirSync(path.join(lugar, 'fotos'));
   const m = await arrancar({ env: { MANNA_LUGARES: lugar, MANNA_CARPETA_PRUEBA: path.join(lugar, 'fotos'), MANNA_CARPETA_PRUEBA_DEMORA: '1500' } });
@@ -1506,7 +1510,7 @@ test('archivos.favoritoElegir: dos llamadas a la vez abren una sola ventana', ru
   }
 });
 
-test('archivos.favoritoElegir: una carpeta dentro de otra oculta por el sistema se rechaza', rust, async (t) => {
+test('archivos.favoritoElegir: una carpeta dentro de otra oculta por el sistema se rechaza', favs || rust, async (t) => {
   if (process.platform !== 'darwin') { t.skip('la marca de oculto de macOS (UF_HIDDEN) solo se prueba en Mac'); return; }
   await elegir((lugar) => {
     fs.mkdirSync(path.join(lugar, 'Privado', 'sub', 'hondo'), { recursive: true });
@@ -1519,7 +1523,7 @@ test('archivos.favoritoElegir: una carpeta dentro de otra oculta por el sistema 
   });
 });
 
-test('archivos.favoritoElegir: si se cancela la petición, la ventana sigue contando como abierta', rust, async () => {
+test('archivos.favoritoElegir: si se cancela la petición, la ventana sigue contando como abierta', favs || rust, async () => {
   const lugar = carpetaTemporal('elegir-cancelar-');
   fs.mkdirSync(path.join(lugar, 'fotos'));
   const m = await arrancar({ env: { MANNA_LUGARES: lugar, MANNA_CARPETA_PRUEBA: path.join(lugar, 'fotos'), MANNA_CARPETA_PRUEBA_DEMORA: '2000' } });

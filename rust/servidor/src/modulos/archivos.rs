@@ -556,6 +556,17 @@ fn marca_oculta_de_mac(_: &Metadata) -> bool {
 mod pruebas {
     use super::*;
 
+    /// En un Windows sin RUNNER_TEMP ni MANNA_PRUEBA_TEMP, %TEMP% cuelga de AppData (oculta) y ahí un favorito se rechaza a
+    /// propósito: las pruebas que marcan favoritos se saltan diciéndolo.
+    fn sin_favoritos() -> bool {
+        let fuera = std::env::var_os("RUNNER_TEMP").is_some() || std::env::var_os("MANNA_PRUEBA_TEMP").is_some();
+        let sin = cfg!(windows) && !fuera && std::env::temp_dir().components().any(|c| c.as_os_str().eq_ignore_ascii_case("AppData"));
+        if sin {
+            eprintln!("saltada: %TEMP% cuelga de AppData (oculta); pon MANNA_PRUEBA_TEMP");
+        }
+        sin
+    }
+
     fn temporal() -> PathBuf {
         // En Windows, %TEMP% cuelga de AppData, que está oculta, y ahí un favorito se rechaza a propósito: GitHub da
         // RUNNER_TEMP, fuera de ella; en otro Windows, MANNA_PRUEBA_TEMP.
@@ -750,6 +761,9 @@ mod pruebas {
 
     #[test]
     fn la_raiz_del_sistema_y_lo_oculto_no_se_marcan() {
+        if sin_favoritos() {
+            return;
+        }
         let datos = temporal();
         let otra = temporal();
         assert_eq!(validar_favorito(Path::new("/"), &[]).unwrap_err().1, RAIZ_DEL_SISTEMA);
@@ -813,6 +827,9 @@ mod pruebas {
 
     #[test]
     fn un_favorito_vale_mientras_su_ruta_siga_siendo_la_canonica() {
+        if sin_favoritos() {
+            return;
+        }
         let lugar = temporal();
         let fuera = temporal();
         fs::create_dir(lugar.join("fotos")).unwrap();
@@ -834,6 +851,9 @@ mod pruebas {
 
     #[test]
     fn un_camino_con_punto_no_se_marca_y_uno_normal_si() {
+        if sin_favoritos() {
+            return;
+        }
         let base = temporal();
         fs::create_dir_all(base.join(".config/sub")).unwrap();
         fs::create_dir_all(base.join("normal/sub")).unwrap();

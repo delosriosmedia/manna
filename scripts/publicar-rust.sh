@@ -62,10 +62,10 @@ echo "== Versión $(cat "$Z/version.txt") publicada a los $PUBLICADA s y subida 
 
 echo "== Ahora el resto: contrato, ventana y banco de red (Mac) y pruebas de Windows"
 export MANNA_CONTRATO=$RAIZ/rust/target/debug/manna MANNA_LETRAS_URL=
-( cd rust && paso mac-servidor 900 cargo build -p manna-servidor \
-  && cd "$RAIZ" && paso contrato-mac 1200 npm run contrato \
-  ; cd "$RAIZ"; paso ventana-mac 900 node scripts/probar-ventana.mjs \
-  ; paso banco-red-mac 900 node scripts/banco-red.mjs --juez ) & MAC=$!
+# El contrato y la ventana van a la vez (cada uno con sus puertos); el banco de red mide tiempos de red y va solo, después.
+( cd rust && paso mac-servidor 900 cargo build -p manna-servidor && cd "$RAIZ" \
+  && { paso contrato-mac 1200 npm run contrato & paso ventana-mac 900 node scripts/probar-ventana.mjs & wait; } \
+  ; cd "$RAIZ"; paso banco-red-mac 900 node scripts/banco-red.mjs --juez ) & MAC=$!
 if ssh -o ConnectTimeout=5 -o BatchMode=yes windows hostname >/dev/null 2>&1; then
   paso windows-pc 2400 scripts/probar-windows.sh; tail -25 "$LOG/windows-pc.log"
   WINDOWS="en el PC de Leidy (scripts/probar-windows.sh), detalle en $LOG/windows-pc.log"
