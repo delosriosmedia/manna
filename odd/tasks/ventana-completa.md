@@ -14,9 +14,9 @@ Rama por fase desde `app`, juntada a `app` al pasar `scripts/probar-ventana.mjs`
 S1. «no quiero que manna rust esté montada sobre la interfaz manna web… Quiero que todo funcione bien en manna rust»
 
 - [x] V1. Medios: YouTube (uno o varios), secciones por tipo, Principal y categorías con arrastre, vista lista, estados con barra, subtítulos, punto central, vista previa del video, letras y animaciones de las presentaciones. Criterio: probar-ventana pasa y pulsa lo nuevo.
-- [ ] V2. Orden: crear y elegir órdenes, reordenar, quitar, secciones y citas de documentos.
-- [ ] V3. Biblia: capítulos en botones grandes a la izquierda y versículos completos del capítulo a la derecha; comparar, buscar y poner en capa.
-- [ ] V4. Himnario: categorías en acordeón y avisos.
+- [x] V2. Orden: crear y elegir órdenes, reordenar, quitar, secciones y citas de documentos.
+- [x] V3. Biblia: capítulos en botones grandes a la izquierda y versículos completos del capítulo a la derecha; comparar, buscar y poner en capa.
+- [x] V4. Himnario: categorías en acordeón y avisos.
 - [ ] V5. Panel de mandos replanteado según el contenido (se conservan Negro, Solo fondo, volumen vertical tipo iOS y capas apiladas con nombre), módulo Tiempo y gestión de capas.
 - [ ] V6. Barra de arriba: tareas, QR, proyector, señalar y «Buscar en todo» completo.
 - [ ] V7. Ajustes y «Revisar equipo» dentro de la ventana (`system.contentPick` y `contentOpen` en Rust), sin «Abrir la interfaz anterior» ni «Cambiar de función» que saquen de ella.
@@ -25,6 +25,8 @@ S1. «no quiero que manna rust esté montada sobre la interfaz manna web… Quie
 
 ## Log
 L1 (2026-12-06): V1 hecho en la rama `v1-medios` (código de Sonnet 5.5 de Antigravity · medium, revisado y ajustado aquí). Se quitó la ficha «Todas»: como en Manna web, cada elemento vive en Principal o en una categoría y el orden a mano vale en todas. El aviso de programas que faltan va en una línea por sección con un solo «Instalar». Pendiente de V1: elegir el punto central con el teclado (hoy, ratón o dedo).
+L2 (2026-12-07): V2 (Sonnet · high), V3 (Sonnet · high) y V4 (Gemini 4 Neon · high) hechos en paralelo, cada uno en su rama, y juntados a `app` con la prueba de la ventana entera en verde. V3: una cita que cruza capítulo se muestra en trozos, uno por capítulo (el servidor no tiene un `ref` de varios capítulos). V2: «Quitar» no se ofrece en lo que está al aire. Sin probar: arrastrar una sección del orden y el aviso de 5 órdenes libres.
+L3 (2026-12-07): V5 propuesto (`concepto-v5` en la sesión): zona según el contenido y bloque fijo tipo Centro de control. El dueño quiere cambiar algo antes del prototipo.
 
 ## 1. Resumen ejecutivo
 
