@@ -31,6 +31,10 @@ impl PantallaExterna {
         Self::nuevo(&Entorno::del_sistema().oculta, id, puerto)
     }
 
+    pub fn puerto(&self) -> u16 {
+        self.puerto
+    }
+
     /// Un archivo que falta o está dañado es lo mismo que uno libre.
     fn leer(&self) -> Option<Value> {
         serde_json::from_slice(&fs::read(&self.archivo).ok()?).ok()

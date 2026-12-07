@@ -2,7 +2,9 @@
 //! `server/modules/projection/display.js` y `ventana.js`). La app publica en `projection.display` las pantallas
 //! (`screens`), `hasSecond` y `open`, y abre o cierra `/proyeccion` en la segunda según `on`. Tauri no avisa de que
 //! se conecte o se quite una pantalla: se mira cada 2 s, y al instante cuando cambia `on` (Encender y Apagar).
-use manna_servidor::{estado::Estado, App};
+//! Si otro Manna (rust o web) del mismo equipo ya usa la pantalla externa, esta no la abre (`busy`) y lo reintenta en
+//! cada vuelta hasta que el otro la suelte (`manna_servidor::pantalla_externa`).
+use manna_servidor::{estado::Estado, pantalla_externa::PantallaExterna, App};
 use serde_json::{json, Value};
 use std::{
     sync::{
@@ -95,6 +97,7 @@ fn publicar(estado: &Estado, cambios: Value) {
 
 struct Abierta {
     id: String,
+    candado: PantallaExterna,
     /// Lo pone la app antes de cerrarla: así se distingue de quien la cierra a mano.
     propia: Arc<AtomicBool>,
 }
@@ -106,20 +109,23 @@ impl Abierta {
         if let Some(v) = app.get_webview_window(VENTANA) {
             let _ = v.destroy();
         }
+        self.candado.soltar();
     }
 }
 
 /// Se crea y después se lleva a su pantalla: pedir la pantalla completa al crearla falla en Windows (issue 11307).
-fn abrir(app: &AppHandle, estado: &Estado, puerto: u16, p: &Pantalla) -> tauri::Result<Abierta> {
-    let url = Url::parse(&format!("http://127.0.0.1:{puerto}/proyeccion")).expect("dirección válida");
+fn abrir(app: &AppHandle, estado: &Estado, candado: &PantallaExterna, p: &Pantalla) -> tauri::Result<Abierta> {
+    let url = Url::parse(&format!("http://127.0.0.1:{}/proyeccion", candado.puerto())).expect("dirección válida");
     let ventana = WebviewWindowBuilder::new(app, VENTANA, WebviewUrl::External(url)).title("Proyección").decorations(false).focused(false).build()?;
-    let abierta = Abierta { id: p.id.clone(), propia: Arc::new(AtomicBool::new(false)) };
-    let (propia, estado) = (abierta.propia.clone(), estado.clone());
+    let abierta = Abierta { id: p.id.clone(), candado: candado.clone(), propia: Arc::new(AtomicBool::new(false)) };
+    let (propia, estado, candado) = (abierta.propia.clone(), estado.clone(), candado.clone());
     ventana.on_window_event(move |e| {
         // Cerrada a mano (Alt+F4): Manna la da por apagada, solo en memoria como en Manna web. Guardarlo la dejaría
         // apagada el domingo siguiente, porque al apagar el equipo también se cierra (N2-1-6).
         if matches!(e, WindowEvent::Destroyed) && !propia.load(Ordering::Relaxed) {
             publicar(&estado, json!({ "on": false, "open": false }));
+            // Con `propia` la suelta `cerrar`: soltar aquí, tarde, borraría el candado de la ventana que se abra después.
+            candado.soltar();
         }
     });
     // Solo en la prueba sin segunda pantalla (ver `en_ventana_de_prueba`): una ventana de 1280 × 720 sobre la principal.
@@ -142,7 +148,7 @@ fn en_ventana_de_prueba() -> bool {
 }
 
 /// Una vuelta: mira las pantallas, abre o cierra la ventana y publica lo que ve. Devuelve el `on` que usó.
-fn reconciliar(app: &AppHandle, servidor: &App, puerto: u16, abierta: &mut Option<Abierta>) -> tauri::Result<Option<bool>> {
+async fn reconciliar(app: &AppHandle, servidor: &App, candado: &PantallaExterna, abierta: &mut Option<Abierta>) -> tauri::Result<Option<bool>> {
     let pantallas = listar(app)?;
     let on = servidor.estado.leer("projection")["display"]["on"].as_bool();
     let bloqueado = !servidor.estado.leer("system")["blocked"].is_null();
@@ -153,8 +159,18 @@ fn reconciliar(app: &AppHandle, servidor: &App, puerto: u16, abierta: &mut Optio
         *abierta = None;
     }
     let objetivo = segunda.filter(|_| !bloqueado && on == Some(true));
+    let mut busy = Value::Null;
     match decidir(objetivo, abierta.as_ref().map(|a| a.id.as_str())) {
-        Paso::Abrir(p) => *abierta = Some(abrir(app, &servidor.estado, puerto, p)?),
+        Paso::Abrir(p) => match candado.tomar().await {
+            None => match abrir(app, &servidor.estado, candado, p) {
+                Ok(a) => *abierta = Some(a),
+                Err(e) => {
+                    candado.soltar();
+                    return Err(e);
+                }
+            },
+            Some(otro) => busy = otro,
+        },
         Paso::Cerrar => abierta.take().into_iter().for_each(|a| a.cerrar(app)),
         Paso::Nada => {}
     }
@@ -163,15 +179,29 @@ fn reconciliar(app: &AppHandle, servidor: &App, puerto: u16, abierta: &mut Optio
         "screen": segunda.map(|p| &p.id),
         "hasSecond": segunda.is_some(),
         "open": abierta.is_some(),
+        "busy": busy,
     }));
     Ok(on)
 }
 
+fn sin_ventana() -> bool {
+    std::env::var_os("MANNA_SIN_VENTANA").is_some_and(|v| !v.is_empty())
+}
+
+/// Al salir, y también antes de reiniciar: suelta el candado de la pantalla externa si es de este Manna.
+pub fn soltar_candado(app: &AppHandle) {
+    if let Some(candado) = app.try_state::<PantallaExterna>().filter(|_| !sin_ventana()) {
+        candado.soltar();
+    }
+}
+
 /// `MANNA_SIN_VENTANA=1`: no se mira nada ni se abre nada; `hasSecond` queda falso y Encender da 409.
 pub fn vigilar(app: AppHandle, servidor: App, puerto: u16) {
-    if std::env::var_os("MANNA_SIN_VENTANA").is_some_and(|v| !v.is_empty()) {
+    if sin_ventana() {
         return;
     }
+    let candado = PantallaExterna::del_sistema(&servidor.id, puerto);
+    app.manage(candado.clone());
     tauri::async_runtime::spawn(async move {
         let mut cambios = servidor.estado.suscribir();
         let mut cada_2_s = tokio::time::interval(Duration::from_secs(2));
@@ -186,7 +216,7 @@ pub fn vigilar(app: AppHandle, servidor: App, puerto: u16) {
                     _ => {}
                 },
             }
-            match reconciliar(&app, &servidor, puerto, &mut abierta) {
+            match reconciliar(&app, &servidor, &candado, &mut abierta).await {
                 Ok(on) => ultimo_on = on,
                 Err(e) => eprintln!("No se pudo revisar la pantalla de proyección: {e}"),
             }
