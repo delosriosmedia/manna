@@ -134,7 +134,7 @@ try {
   const MOD = { shift: 8, ctrl: 2, meta: 4 };
   const tecla = async (key, { shift = false, ctrl = false } = {}) => {
     const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
-    const vk = { ArrowRight: 39, ArrowLeft: 37, Enter: 13, Escape: 27, PageDown: 34, PageUp: 33 }[key] || key.toUpperCase().charCodeAt(0);
+    const vk = { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27, PageDown: 34, PageUp: 33 }[key] || key.toUpperCase().charCodeAt(0);
     const modifiers = (shift ? MOD.shift : 0) | (ctrl ? MOD.ctrl : 0);
     const text = key === 'Enter' ? '\r' : key.length === 1 ? (shift ? key.toUpperCase() : key) : undefined;
     await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: shift && key.length === 1 ? key.toUpperCase() : key, code, windowsVirtualKeyCode: vk, modifiers, text });
@@ -231,7 +231,7 @@ try {
   await pulsar('[data-modulo="biblia"]');
   await hasta("document.getElementById('cita')");
   await run("const i = document.getElementById('cita'); i.value = 'jn 3 16'; i.dispatchEvent(new Event('input', { bubbles: true })); i.closest('form').requestSubmit(); return true;");
-  check('una cita escrita elige el pasaje y muestra su texto', await hasta("document.querySelector('.preview .vrow')?.textContent.includes('Porque de tal manera') && document.querySelector('.nb[aria-pressed=\"true\"]')?.textContent === '16'"));
+  check('una cita escrita abre el capítulo, elige el versículo y muestra su texto', await hasta("document.querySelector('.vrow[data-verso=\"16\"][aria-pressed=\"true\"]')?.textContent.includes('Porque de tal manera') && document.querySelector('[data-cap=\"3\"][aria-pressed=\"true\"]')"));
   await pulsar('[data-act="proyectar"]');
   check('«Proyectar» pone el pasaje al aire, fuera del orden (projection.show)', await hastaQue((s) => s.projection.item?.reference === 'Juan 3:16' && !s.projection.item.source.orderId));
   const antes = (await estado()).order.items.length;
@@ -240,8 +240,8 @@ try {
   await hasta("document.querySelector('[data-act=\"deshacer\"]')");
   await pulsar('[data-act="deshacer"]');
   check('«Deshacer» lo quita (order.remove)', await hastaQue((s) => s.order.items.length === antes));
-  await run("const i = document.getElementById('cita'); i.value = 'zzz 9'; i.closest('form').requestSubmit(); return true;");
-  check('una cita que no se entiende avisa bajo el campo', await hasta("document.getElementById('cita-err').textContent.includes('No encontré')"));
+  await run("const i = document.getElementById('cita'); i.value = 'jn 3 99'; i.closest('form').requestSubmit(); return true;");
+  check('un versículo que no existe no da resultados y dice por qué (el servidor lo explica)', await hasta("document.querySelector('.der .lempty')?.textContent.includes('Juan 3 tiene 36 versículos')"), await run("return document.querySelector('.der')?.textContent"));
 
   paso = 'T3 Buscar';
   await run("document.activeElement?.blur(); return true;");
@@ -280,12 +280,146 @@ try {
   };
   const escribir = (sel, valor) => run(`const i = document.querySelector(${JSON.stringify(sel)}); if (!i) throw new Error('no está ${sel.replace(/'/g, '')}'); i.focus(); i.value = ${JSON.stringify(valor)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
   const enAireTipo = (kind) => (s) => s.projection.item?.kind === kind;
+  const raton = (type, x, y, boton = 'none', modifiers = 0) => chrome.send('Input.dispatchMouseEvent', { type, x, y, button: boton, clickCount: boton === 'none' ? 0 : 1, modifiers });
+  const clic = async (x, y, modifiers = 0) => { await raton('mousePressed', x, y, 'left', modifiers); await raton('mouseReleased', x, y, 'left', modifiers); };
+  const caja = (sel) => run(`const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r && { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, t: r.top, r: r.right, b: r.bottom };`);
 
   paso = 'encargo 2: módulos';
   for (const mod of ['himnario', 'medios', 'textos', 'web', 'atajos']) {
     await pulsar(`[data-modulo="${mod}"]`);
     check(`el módulo ${mod} abre con su cabecera, sin «próxima entrega»`, await hasta("document.getElementById('mod-t') && !document.getElementById('r-panel').textContent.includes('próxima entrega')"));
   }
+
+  paso = 'Biblia';
+  // La Biblia completa: libro y capítulos a la izquierda (quietos), la lista de versículos a la derecha, buscar palabras,
+  // tramos, teclado, comparar y poner en una capa. Cada toque, con el ratón de verdad.
+  const versiones = (await estado()).bible.versions;
+  const otraVersion = versiones.find((x) => x.id !== biblia);
+  const ayuda = (sel) => run(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: 'nearest' }); return true;`);
+  const tocarVerso = async (n, mod = 0) => { await ayuda(`[data-verso="${n}"]`); const c = await caja(`[data-verso="${n}"]`); await clic(c.x, c.y, mod); };
+  const elegidos = "[...document.querySelectorAll('.vrow[aria-pressed=\"true\"]')].map((b) => b.dataset.verso).join(',')";
+  const titulo = "document.querySelector('.pf-t b')?.textContent";
+  const buscarPalabras = async (texto) => { await escribir('#cita', texto); await run("document.getElementById('cita').closest('form').requestSubmit(); return true;"); };
+  await pulsar('[data-modulo="biblia"]');
+  await pulsar('[data-quitar="libro"]');
+  check('Biblia sin libro: Antiguo y Nuevo con los libros a la izquierda, y a la derecha la ayuda de cómo buscar', await hasta("document.querySelector('.bib-body .izq [data-testamento]') && document.querySelector('.bib-body .izq [data-libro]') && document.querySelector('.bib-body .der').textContent.includes('Cómo buscar')"));
+  check('… y los recientes, que ya tienen algo', await hasta("document.querySelector('.der [data-reciente]')"));
+  await pulsar('[data-testamento="nt"]');
+  await pulsar('[data-libro="43"]');
+  check('un libro deja a la izquierda solo sus capítulos, en botones de 48 px o más, con el libro y su ×', await hasta("document.querySelectorAll('.izq [data-cap]').length === 21 && document.querySelector('.izq [data-quitar=\"libro\"]') && ![...document.querySelectorAll('.izq [data-cap]')].some((b) => b.getBoundingClientRect().height < 48) && !document.querySelector('.izq [data-libro]')"));
+  check('… y a la derecha dice «Elige un capítulo»', await run("return document.querySelector('.der').textContent.includes('Elige un capítulo')"));
+  const pos0 = await caja('[data-cap="8"]');
+  const c3 = await caja('[data-cap="3"]');
+  await clic(c3.x, c3.y);
+  check('elegir un capítulo pone a la derecha todos sus versículos, con su texto entero', await hasta("document.querySelectorAll('.der [data-verso]').length === 36 && document.querySelector('.der [data-verso=\"16\"]').textContent.includes('Porque de tal manera amó Dios al mundo') && document.querySelector('[data-cap=\"3\"][aria-pressed=\"true\"]')"));
+  const pos1 = await caja('[data-cap="8"]');
+  check('… y los capítulos no se mueven de sitio', pos0 && pos1 && Math.abs(pos0.l - pos1.l) < 1 && Math.abs(pos0.t - pos1.t) < 1);
+  check('… ya no están la rejilla de números ni «Otro capítulo»', await run("return !document.querySelector('.ngrid.big, [data-otro], .preview')"));
+  check('… cada columna se desplaza por su cuenta', await run("const a = document.querySelector('.izq .bscroll'), b = document.querySelector('.der .bscroll'); return getComputedStyle(a).overflowY === 'auto' && getComputedStyle(b).overflowY === 'auto' && b.scrollHeight > b.clientHeight"));
+  await tocarVerso(16);
+  check('un toque elige un versículo', await hasta(`${elegidos} === '16' && ${titulo} === 'Juan 3:16'`), await run(`return ${elegidos}`));
+  await tocarVerso(18, 8);
+  check('Mayús+clic elige un tramo', await hasta(`${elegidos} === '16,17,18' && ${titulo} === 'Juan 3:16-18'`), await run(`return ${elegidos}`));
+  await pulsar('[data-act="varios"]');
+  await tocarVerso(5);
+  check('«Varios»: el primer toque marca el inicio y lo dice', await hasta(`${elegidos} === '5' && document.querySelector('.vt').textContent.includes('Desde el 5')`));
+  await tocarVerso(7);
+  check('… y el segundo, el final del tramo', await hasta(`${elegidos} === '5,6,7' && ${titulo} === 'Juan 3:5-7'`));
+  await pulsar('[data-act="mas"]');
+  check('«+» suma un versículo al final', await hasta(`${elegidos} === '5,6,7,8'`));
+  await pulsar('[data-act="menos"]');
+  check('«−» quita el último', await hasta(`${elegidos} === '5,6,7'`));
+  await pulsar('[data-act="varios"]');
+  await run("const a = document.querySelector('[data-verso=\"16\"]'); a.click(); await new Promise((r) => setTimeout(r, 120)); document.querySelector('[data-verso=\"16\"]').click(); return true;");
+  check('doble toque en un versículo lo proyecta (projection.show)', await hastaQue((s) => s.projection.item?.reference === 'Juan 3:16' && !s.projection.item.source.orderId));
+  check('… y la lista lo marca «AL AIRE»', await hasta("document.querySelector('.der [data-verso=\"16\"] .tag.live')"));
+  await run("document.querySelector('[data-verso=\"16\"]').focus(); return true;");
+  await tecla('ArrowDown');
+  check('↓ pasa al versículo siguiente', await hasta(`${elegidos} === '17'`));
+  await tecla('Enter');
+  check('Intro proyecta lo elegido', await hastaQue((s) => s.projection.item?.reference === 'Juan 3:17' && !s.projection.item.source.orderId));
+  await tocarVerso(36);
+  await run("document.querySelector('[data-verso=\"36\"]').focus(); return true;");
+  await tecla('ArrowDown');
+  check('↓ desde el último versículo pasa al capítulo siguiente', await hasta(`document.querySelector('[data-cap="4"][aria-pressed="true"]') && ${elegidos} === '1' && ${titulo} === 'Juan 4:1'`), await run(`return ${elegidos}`));
+  await tecla('ArrowUp');
+  check('↑ desde el primero vuelve al último del capítulo anterior', await hasta(`document.querySelector('[data-cap="3"][aria-pressed="true"]') && ${elegidos} === '36'`));
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('/');
+  check('«/» lleva el foco al campo de la cita', await hasta("document.activeElement?.id === 'cita'"));
+  await tecla('Escape');
+  await run("document.activeElement?.blur(); return true;");
+
+  paso = 'Biblia: buscar';
+  await buscarPalabras('Dios');
+  check('buscar una palabra muestra los resultados a la derecha, con lo encontrado resaltado', await hasta("document.querySelectorAll('.der [data-hit]').length > 5 && document.querySelector('.der [data-hit] mark') && document.querySelector('.der [data-en=\"all\"][aria-pressed=\"true\"]') && !document.querySelector('.der [data-verso]')"));
+  check('… dice en qué versión busca', await run("return document.querySelector('.der .list > .ps')?.textContent.includes('Reina') || false"));
+  const sinFiltro = await run("return document.querySelectorAll('.der [data-hit]').length");
+  await pulsar('[data-en="nt"]');
+  check('el filtro «Nuevo» deja solo resultados del Nuevo Testamento', await hasta("document.querySelector('.der [data-en=\"nt\"][aria-pressed=\"true\"]') && document.querySelectorAll('.der [data-hit]').length > 0 && [...document.querySelectorAll('.der [data-hit]')].every((b) => Number(b.dataset.hit.split('.')[0]) >= 40)"));
+  await pulsar('[data-en="ot"]');
+  check('… y «Antiguo», solo los del Antiguo', await hasta("document.querySelector('.der [data-en=\"ot\"][aria-pressed=\"true\"]') && document.querySelectorAll('.der [data-hit]').length > 0 && [...document.querySelectorAll('.der [data-hit]')].every((b) => Number(b.dataset.hit.split('.')[0]) < 40)"));
+  await pulsar('[data-en="all"]');
+  await hasta("document.querySelector('.der [data-en=\"all\"][aria-pressed=\"true\"]') && document.querySelector('[data-act=\"ver-mas\"]')");
+  const pocos = await run("return document.querySelectorAll('.der [data-hit]').length");
+  await pulsar('[data-act="ver-mas"]');
+  check('«Ver más» trae más resultados', await hasta(`document.querySelectorAll('.der [data-hit]').length > ${pocos}`), `${sinFiltro} → ${pocos}`);
+  const hit = await run("const b = document.querySelectorAll('.der [data-hit]')[2]; return b.dataset.hit;");
+  const [, hc, hv] = hit.split('.').map(Number);
+  await pulsar(`[data-hit="${hit}"]`);
+  check('un toque en un resultado va a su capítulo con ese versículo elegido', await hasta(`document.querySelector('[data-cap="${hc}"][aria-pressed="true"]') && ${elegidos} === '${hv}' && !document.querySelector('.der [data-hit]')`), hit);
+  await buscarPalabras('Dios');
+  await hasta("document.querySelector('.der [data-hit]')");
+  const hit2 = await run("return document.querySelectorAll('.der [data-hit]')[1].dataset.hit");
+  const ref2 = await run("return document.querySelectorAll('.der [data-hit]')[1].title");
+  await run(`const sel = '[data-hit="${hit2}"]'; document.querySelector(sel).click(); await new Promise((r) => setTimeout(r, 120)); (document.querySelector(sel) || document.querySelector('.vrow[aria-pressed="true"]')).click(); return true;`);
+  check('doble toque en un resultado lo proyecta', await hastaQue((s) => s.projection.item?.reference === ref2 && !s.projection.item.source.orderId), ref2);
+  await buscarPalabras('Dios');
+  await hasta("document.querySelector('.der [data-hit]')");
+  const hit3 = await run("return document.querySelectorAll('.der [data-hit]')[3].dataset.hit");
+  const ref3 = await run("return document.querySelectorAll('.der [data-hit]')[3].title");
+  await run(`document.querySelector('[data-hit="${hit3}"]').focus(); return true;`);
+  await tecla('Enter');
+  check('Intro sobre un resultado lo proyecta', await hastaQue((s) => s.projection.item?.reference === ref3 && !s.projection.item.source.orderId), ref3);
+  await buscarPalabras('zzzqq');
+  check('buscar lo que no existe lo dice, sin resultados', await hasta("document.querySelector('.der .lempty')?.textContent.includes('Sin resultados')"));
+  await pulsar('[data-act="cerrar-busqueda"]');
+  await buscarPalabras('jn 3:16-4:2');
+  check('una cita que cruza de capítulo llega en trozos, uno por capítulo', await hasta("document.querySelectorAll('.der [data-pieza]').length === 2"));
+  await pulsar('.der [data-pieza="Juan 4:1-2"]');
+  check('… y cada trozo lleva a su capítulo con sus versículos elegidos', await hasta(`document.querySelector('[data-cap="4"][aria-pressed="true"]') && ${elegidos} === '1,2'`));
+  await buscarPalabras('zzzqq');
+  await hasta("document.querySelector('.der .lempty')");
+  await pulsar('[data-act="cerrar-busqueda"]');
+  check('cerrar los resultados vuelve a la lectura', await hasta("document.querySelector('.der [data-verso]') && !document.querySelector('.der [data-en]')"));
+
+  paso = 'Biblia: comparar y capa';
+  check('hay dos versiones para comparar (la RV1909 y la de prueba)', Boolean(otraVersion), versiones.map((x) => x.id));
+  if (otraVersion) {
+    await run("const i = document.getElementById('cita'); i.value = 'jn 3 16'; i.closest('form').requestSubmit(); return true;");
+    await hasta("document.querySelector('.vrow[data-verso=\"16\"][aria-pressed=\"true\"]')");
+    await pulsar('[data-act="comparar"]');
+    check('«Comparar» pide la segunda versión y la disposición', await hasta("document.querySelector('.cmpbar [data-act=\"version2\"]') && document.querySelectorAll('.cmpbar [data-disp]').length === 2"));
+    check('… y bajo el versículo elegido sale el de la segunda versión', await hasta("document.querySelector('.der [data-verso=\"16\"] .tx.cmp')?.textContent.includes('Porque tanto amó Dios')"), await run("return document.querySelector('.der [data-verso=\"16\"]')?.textContent"));
+    await pulsar('[data-disp="rows"]');
+    check('… «Una sobre otra» se recuerda', await hasta("document.querySelector('[data-disp=\"rows\"][aria-pressed=\"true\"]')"));
+    await pulsar('[data-act="proyectar"]');
+    check('con Comparar, «Proyectar» pone al aire el tipo compare con su disposición', await hastaQue((s) => s.projection.item?.kind === 'compare' && s.projection.item.layout === 'rows' && s.projection.item.sides?.length === 2));
+    const nOrden = (await estado()).order.items.length;
+    await pulsar('[data-act="alorden"]');
+    check('… y «Añadir al orden» manda compare', await hastaQue((s) => s.order.items.length === nOrden + 1 && s.order.items.at(-1).kind === 'compare'));
+    await hasta("document.querySelector('[data-act=\"deshacer\"]')");
+    await pulsar('[data-act="deshacer"]');
+    await hastaQue((s) => s.order.items.length === nOrden);
+  }
+  await pulsar('[data-act="capa"]');
+  await menuItem('Capa 2');
+  check('«Poner en una capa» llama a layers.set con el pasaje', await hastaQue((s) => s.layers.slots[1].kind === 'verses' && s.layers.slots[1].data?.ref?.verseStart === 16));
+  await m.accion(cookie, 'layers.clear', { n: 2 });
+  if (otraVersion) await pulsar('[data-act="comparar"]');
+  await hasta("!document.querySelector('.cmpbar')");
+  check('la Biblia, sin errores de JavaScript', !errores().length, errores());
+  limpiar();
 
   paso = 'Himnario';
   await pulsar('[data-modulo="himnario"]');
@@ -323,9 +457,6 @@ try {
   const VM = "document.querySelector('.air-view .vmandos')";
   const seVen = `(${VM} && !${VM}.hidden && getComputedStyle(${VM}).opacity === '1')`;
   const escondidos = `(${VM} && !${VM}.hidden && getComputedStyle(${VM}).opacity === '0')`;
-  const raton = (type, x, y, boton = 'none') => chrome.send('Input.dispatchMouseEvent', { type, x, y, button: boton, clickCount: boton === 'none' ? 0 : 1 });
-  const clic = async (x, y) => { await raton('mousePressed', x, y, 'left'); await raton('mouseReleased', x, y, 'left'); };
-  const caja = (sel) => run(`const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r && { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, t: r.top, r: r.right, b: r.bottom };`);
   const vista = await caja('.air-view');
   await raton('mouseMoved', 5, 5);
   await raton('mouseMoved', vista.x - 40, vista.y - 30);
@@ -646,9 +777,16 @@ try {
     const MEDIOS_CUADRICULA = "if (document.querySelector('.msecs[data-vista=\"lista\"]')) document.querySelector('[data-act=\"vista\"]')?.click()";
     // Cada vista con algo elegido, como la vería el voluntario. CAPTURAS_SOLO=himnario,medios y
     // CAPTURAS_TAMANOS=1366x768 acotan la tanda (para corregir, una pasada rápida; las seis, al cerrar).
+    const BIBLIA_CITA = (q) => `const ci = document.getElementById('cita'); ci.value = ${JSON.stringify(q)}; ci.closest('form').requestSubmit(); await new Promise((r) => setTimeout(r, 700))`;
+    // «Comparar» se recuerda en este equipo: cada vista de la Biblia parte de lo que quiere, no de lo que dejó la anterior.
+    const BIBLIA_SIN_COMPARAR = "document.querySelector('[data-act=\"comparar\"][aria-pressed=\"true\"]')?.click()";
     const VISTAS = [
       ['orden', 'pestana=control&modulo=orden', ''],
-      ['biblia', 'pestana=control&modulo=biblia', ''],
+      ['biblia', 'pestana=control&modulo=biblia', BIBLIA_SIN_COMPARAR],
+      // Biblia: un capítulo abierto con un tramo elegido, una búsqueda de palabras y la comparación de dos versiones.
+      ['biblia-capitulo', 'pestana=control&modulo=biblia', `${BIBLIA_SIN_COMPARAR}; ${BIBLIA_CITA('jn 3 16')}; document.querySelector('[data-verso="18"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`],
+      ['biblia-buscar', 'pestana=control&modulo=biblia', `${BIBLIA_SIN_COMPARAR}; ${BIBLIA_CITA('amor eterno')}`],
+      ['biblia-comparar', 'pestana=control&modulo=biblia', `document.querySelector('[data-act="comparar"][aria-pressed="false"]:not(:disabled)')?.click(); ${BIBLIA_CITA('jn 3 16')}`],
       ['himnario', 'pestana=control&modulo=himnario', "document.querySelector('.hrow[data-n=\"2\"]')?.click()"],
       // Medios: la imagen (en la categoría «Anuncios»), un video y la presentación (en Principal) y la vista de lista.
       ['medios', 'pestana=control&modulo=medios', `${MEDIOS_CUADRICULA}; document.querySelector('[data-category]:not([data-category=""])')?.click(); document.querySelector('.msec[aria-label="Imágenes"] .mcard')?.click()`],
