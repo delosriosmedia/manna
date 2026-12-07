@@ -17,6 +17,14 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-07 · Claude Code · Claude Sonnet 5.5 (publicar Manna rust desde el Mac)
+
+Rama: `flujo-mac` (juntada en `app`) · Commits: `111d47b` y los que le siguen
+
+- Hecho: `scripts/publicar-rust.sh` (compila Mac y Windows con cargo-xwin a la vez en `rust/target` y `rust/target-xwin`, clippy, `cargo test`; arma los `.zip` y `version.txt`; sube a `manna-rust-pruebas` los `.zip` y al final `version.txt`; `git push origin app`; después contrato, `probar-ventana` y banco de red en el Mac, y las pruebas de Windows) y `scripts/probar-windows.sh` (compila para Windows aquí, copia lo mínimo a `%TEMP%\claude\manna-pruebas-<sha7>` del PC de Leidy, corre los binarios de prueba de Rust y el contrato contra `manna.exe`, trae los registros a `data/probar-windows/` y borra solo esa carpeta). `contrato.yml`: al subir a `app` solo `dependencias` y, si cambia `test/contrato/`, el contrato contra Manna web; a pedido (`workflow_dispatch`), `rust_windows` y, de respaldo, `publicar_pruebas`; `concurrency` y `cache-on-failure` en todos.
+- Visto en el PC de Leidy (primera vez, 5 min 36 s): el contrato pasa 100 de 119; las 8 que fallan son las de favoritos de `c1-archivos`, porque las reglas del PC solo dejan `%TEMP%\claude` y `%TEMP%` cuelga de AppData (oculta): con `MANNA_PRUEBA_TEMP_PC=<carpeta fuera de AppData>` pasarían. En Rust fallan 3 de `archivos` por lo mismo. Los binarios de prueba que llevan fija la ruta del Mac (`CARGO_MANIFEST_DIR`, `CARGO_BIN_EXE_*`: `citas`, `biblia`, `robustez`, `ventana`, `candado` y una de `borde`) no pueden correr en el PC al compilarlos desde el Mac: se omiten y los cubre el trabajo `rust` de GitHub (a pedido).
+- Para el siguiente: si se quiere que esas pruebas corran en el PC, hacer que usen una ruta de tiempo de ejecución en vez de `env!("CARGO_MANIFEST_DIR")` (cambio en las pruebas, no hecho). Los tiempos de cada corrida quedan en `data/publicar-rust/<sha7>/tiempos.txt`.
+
 ## 2026-12-07 · Claude Code · Claude Opus 5.5 (el espejo de la pestaña compartida, encargo V9)
 
 Rama: `v9-espejo` · Commits: `f600fd8` y el de documentación que le sigue
