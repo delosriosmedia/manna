@@ -78,6 +78,7 @@ fn main() {
     #[cfg(windows)]
     atar_hijos();
     let en_ventana = std::env::args().any(|a| a == "--en-ventana");
+    EN_VENTANA.store(en_ventana, std::sync::atomic::Ordering::Relaxed);
     let app = tauri::Builder::default()
         .setup(move |app| {
             // La ventana (y WebView2, que tarda en arrancar) se crea ya, mientras el servidor busca otro Manna en la red
@@ -121,6 +122,14 @@ fn main() {
 /// de un solo uso, que deja la cookie de la clave y lleva a /ventana (sección 4).
 fn principal(app: &AppHandle, en_ventana: bool) -> tauri::Result<WebviewWindow> {
     let mut ventana = WebviewWindowBuilder::new(app, "principal", WebviewUrl::App("index.html".into())).title("Manna");
+    if !en_ventana {
+        // Cada página que carga (el arranque, /ventana) recibe el alto del notch.
+        ventana = ventana.on_page_load(|w, carga| {
+            if carga.event() == tauri::webview::PageLoadEvent::Finished {
+                poner_arriba(&w);
+            }
+        });
+    }
     // En macOS 27, con la barra de título normal la interfaz empieza 32 px más abajo que las pestañas del navegador (E1).
     #[cfg(target_os = "macos")]
     {
@@ -148,6 +157,54 @@ fn principal(app: &AppHandle, en_ventana: bool) -> tauri::Result<WebviewWindow> 
         ventana.set_fullscreen(true)?;
     }
     Ok(ventana)
+}
+
+/// En Mac, la pantalla completa «simple» tapa también la franja del notch: la interfaz deja arriba ese alto, que se le da
+/// en `--manna-arriba` (CSS). Sin notch, o fuera de Mac, 0.
+#[cfg(target_os = "macos")]
+fn poner_arriba(w: &WebviewWindow) {
+    let Ok(ns) = w.ns_window() else { return };
+    // unsafe: `ns` es el NSWindow vivo de esta ventana; se lee en el hilo principal, donde corren estas llamadas.
+    let arriba = unsafe { (*(ns as *const objc2_app_kit::NSWindow)).screen().map_or(0.0, |p| p.safeAreaInsets().top) };
+    let _ = w.eval(format!("document.documentElement.style.setProperty('--manna-arriba', '{arriba}px')"));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn poner_arriba(_: &WebviewWindow) {}
+
+// `--en-ventana`: una ventana normal, que no se llena ni se reacomoda.
+static EN_VENTANA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Cambiaron las pantallas (se conectó un televisor, otra resolución). En Mac la ventana principal no se reacomoda sola:
+/// se sale de la pantalla completa, se lleva a la pantalla principal y se vuelve a llenar; después, el notch de nuevo.
+pub fn reajustar_principal(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let h = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(w) = h.get_webview_window("principal") else { return };
+            if EN_VENTANA.load(std::sync::atomic::Ordering::Relaxed) {
+                return; // en `--en-ventana`, como esté
+            }
+            let _ = w.set_simple_fullscreen(false);
+            if let Ok(Some(m)) = h.primary_monitor() {
+                let _ = w.set_position(tauri::LogicalPosition::new(f64::from(m.position().x) / m.scale_factor(), f64::from(m.position().y) / m.scale_factor()));
+            }
+            let _ = w.set_simple_fullscreen(true);
+        });
+        let h = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            let h2 = h.clone();
+            let _ = h.run_on_main_thread(move || {
+                if let Some(w) = h2.get_webview_window("principal") {
+                    poner_arriba(&w);
+                }
+            });
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// Pide apagar el servidor; cuando termina, él cierra la app. Si se atascara, la app sale sola a los 15 s.

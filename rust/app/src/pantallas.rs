@@ -18,6 +18,13 @@ use tokio::sync::broadcast::error::RecvError;
 
 const VENTANA: &str = "proyeccion";
 
+// Las pantallas de la última vuelta, para notar que cambiaron.
+static ULTIMAS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+fn bloquear<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Una pantalla en píxeles físicos, con cualquier escala (en Windows, 125 % o 150 %).
 #[derive(Clone, Debug, PartialEq)]
 struct Pantalla {
@@ -27,6 +34,8 @@ struct Pantalla {
     ancho: u32,
     alto: u32,
     principal: bool,
+    /// La de esta pantalla. En Mac, `x` e `y` vienen multiplicadas por ella (tao): con escalas distintas no se suman.
+    escala: f64,
 }
 
 impl Pantalla {
@@ -54,7 +63,7 @@ fn listar(app: &AppHandle) -> tauri::Result<Vec<Pantalla>> {
             let (p, t) = (m.position(), m.size());
             let id = identificar(m.name().map_or("", |n| n.as_str()), t.width, t.height, &mut vistos);
             // Sin pantalla principal conocida, la primera lo es: nunca se proyecta en la única que hay.
-            Pantalla { id, x: p.x, y: p.y, ancho: t.width, alto: t.height, principal: principal.map_or(i == 0, |q| q == *p) }
+            Pantalla { id, x: p.x, y: p.y, ancho: t.width, alto: t.height, principal: principal.map_or(i == 0, |q| q == *p), escala: m.scale_factor() }
         })
         .collect())
 }
@@ -113,6 +122,21 @@ impl Abierta {
     }
 }
 
+/// En Mac cada pantalla da su posición en su propia escala: con una Retina (×2) y un televisor (×1) los «físicos» se
+/// pisan, y `set_fullscreen_on_monitor` elegía la del Mac (2026-12-06, con el televisor por AirPlay). Se lleva la ventana
+/// en lógicos a esa pantalla y se llena la pantalla en la que quedó.
+#[cfg(target_os = "macos")]
+fn a_pantalla_completa(ventana: &tauri::WebviewWindow, p: &Pantalla) -> tauri::Result<()> {
+    let (x, y) = (f64::from(p.x) / p.escala, f64::from(p.y) / p.escala);
+    ventana.set_position(tauri::LogicalPosition::new(x + 40.0, y + 40.0))?;
+    ventana.set_fullscreen(true)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn a_pantalla_completa(ventana: &tauri::WebviewWindow, p: &Pantalla) -> tauri::Result<()> {
+    ventana.set_fullscreen_on_monitor(PhysicalPosition::new(f64::from(p.x), f64::from(p.y)))
+}
+
 /// Se crea y después se lleva a su pantalla: pedir la pantalla completa al crearla falla en Windows (issue 11307).
 fn abrir(app: &AppHandle, estado: &Estado, candado: &PantallaExterna, p: &Pantalla) -> tauri::Result<Abierta> {
     let url = Url::parse(&format!("http://127.0.0.1:{}/proyeccion", candado.puerto())).expect("dirección válida");
@@ -132,7 +156,7 @@ fn abrir(app: &AppHandle, estado: &Estado, candado: &PantallaExterna, p: &Pantal
     let puesta = if p.principal {
         ventana.set_size(PhysicalSize::new(1280, 720)).and_then(|()| ventana.set_position(PhysicalPosition::new(p.x + 40, p.y + 40)))
     } else {
-        ventana.set_fullscreen_on_monitor(PhysicalPosition::new(f64::from(p.x), f64::from(p.y)))
+        a_pantalla_completa(&ventana, p)
     };
     if let Err(e) = puesta {
         abierta.cerrar(app);
@@ -150,6 +174,11 @@ fn en_ventana_de_prueba() -> bool {
 /// Una vuelta: mira las pantallas, abre o cierra la ventana y publica lo que ve. Devuelve el `on` que usó.
 async fn reconciliar(app: &AppHandle, servidor: &App, candado: &PantallaExterna, abierta: &mut Option<Abierta>) -> tauri::Result<Option<bool>> {
     let pantallas = listar(app)?;
+    // Cambió lo conectado o la resolución: en Mac la ventana principal no se reacomoda sola (quedaba corrida y más grande).
+    let ahora: Vec<String> = pantallas.iter().map(|p| format!("{} {} {} {} {}", p.id, p.x, p.y, p.ancho, p.alto)).collect();
+    if bloquear(&ULTIMAS).replace(ahora.clone()).is_some_and(|antes| antes != ahora) {
+        crate::reajustar_principal(app);
+    }
     let on = servidor.estado.leer("projection")["display"]["on"].as_bool();
     let bloqueado = !servidor.estado.leer("system")["blocked"].is_null();
     let preferida = servidor.ajustes.con(|v| v["projection"]["display"]["screen"].as_str().map(String::from));
@@ -229,7 +258,7 @@ mod pruebas {
     use super::*;
 
     fn p(id: &str, principal: bool) -> Pantalla {
-        Pantalla { id: id.into(), x: 0, y: 0, ancho: 1920, alto: 1080, principal }
+        Pantalla { id: id.into(), x: 0, y: 0, ancho: 1920, alto: 1080, principal, escala: 1.0 }
     }
 
     #[test]
