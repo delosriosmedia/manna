@@ -47,7 +47,7 @@ const abrir = (m) => openModule(m);
 const aire = createAire({ isLocal: me.isLocal });
 const orden = createOrden({ abrir });
 const biblia = createBiblia({ abrir, can });
-const himnario = createHimnario({ abrir });
+const himnario = createHimnario({ abrir, can });
 const medios = createMedios({ abrir, can });
 const textos = createTextos({ abrir, can });
 const navegador = createNavegador({ activa: () => S.tab === 'navegador', abrirMedios: (id) => { openModule('medios'); if (id) medios.ir(id); } });

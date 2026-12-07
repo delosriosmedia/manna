@@ -821,7 +821,7 @@ dialog { color: var(--ink); }
 }
 /* Colores forzados (contraste alto de Windows): los estados no pueden vivir solo en el fondo (C-18) */
 @media (forced-colors: active) {
-  .btn, .rb, .mt, .cchip, .prow, .srow, .tl-card, .seg, .fchip, .nb, .place, .undo-b, .field, .chip, .br-tab, .ata, .mcard, .fcell { border: 1px solid ButtonText; }
+  .btn, .rb, .mt, .cchip, .prow, .srow, .tl-card, .seg, .fchip, .nb, .place, .undo-b, .field, .chip, .br-tab, .ata, .mcard, .fcell, .hcat-h, .hcat-all { border: 1px solid ButtonText; }
   :is([aria-pressed='true'], [aria-checked='true'], [aria-current='true'], [aria-current='page'], .undo-b.on) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
   .tab[aria-current='page'] .disc { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .st-aire, .tag.live { forced-color-adjust: none; background: Mark; color: MarkText; border: 2px solid Mark; }
@@ -972,6 +972,37 @@ input[type='range']:not(.rng)::-moz-range-thumb { width: 18px; height: 18px; bor
 @media (hover: hover) and (pointer: fine) { .lthumb:hover img { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ctl); } }
 .bib-tools .fchips { margin-top: 2px; }
 .field input[type='search']::-webkit-search-cancel-button { display: none; }
+/* Himnario: vistas con avisos, acordeón de categorías (peso y tamaño sobre las filas, ritmo compacto) y lista de avisos */
+.hym-views { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 2px; }
+.hym-views .fchips { margin-top: 0; }
+.hym-avisos { margin-left: auto; }
+.hym-avisos .ic { color: var(--ink2); }
+.hcat-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 8px; }
+.hcat-cnt { font-size: var(--t-xs); color: var(--ink2); }
+.hcat-all { min-height: 30px; padding: 0 10px; border-radius: 999px; font-size: var(--t-xs); font-weight: 500; color: var(--ink2);
+  transition: background-color 150ms var(--ease), color 150ms var(--ease), transform 140ms var(--ease); }
+.hcat-all:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) { .hcat-all:hover { background: var(--well); color: var(--ink); } }
+.hcats { gap: 0; }
+.hcat-sec { font-size: var(--t-sm); font-weight: 600; color: var(--ink2); margin: 18px 4px 6px; line-height: 1.3; }
+.hcat-sec:first-child { margin-top: 2px; }
+.hcat { border-bottom: 1px solid var(--line); }
+.hcat:last-child, .hcat:has(+ .hcat-sec) { border-bottom: 0; }
+.hcat-h { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 10px 8px 6px; border-radius: var(--r-sm); text-align: left;
+  transition: background-color 150ms var(--ease), transform 140ms var(--ease); }
+.hcat-h:active { transform: scale(0.99); }
+.hcat-h > .ic { color: var(--ink2); flex: none; transition: transform 160ms var(--ease), color 160ms var(--ease); }
+.hcat-h[aria-expanded='true'] > .ic { transform: rotate(90deg); color: var(--ink); }
+.hcat-tt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.hcat-t { font-size: calc(var(--t-md) + 1px); font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; color: var(--ink); }
+.hcat-m { font-size: var(--t-xs); color: var(--ink2); line-height: 1.3; }
+@media (hover: hover) and (pointer: fine) { .hcat-h:hover { background: var(--well); } }
+.hcat-rows { padding: 6px 0 12px; }
+.hcat-rows.anim { animation: hcat-in 150ms var(--ease); }
+@keyframes hcat-in { from { opacity: 0; transform: translateY(-4px); } }
+.hnotes { display: grid; gap: 8px; max-height: 50vh; overflow: auto; overscroll-behavior: contain; padding: 4px 2px 4px 18px; list-style: disc; font-size: var(--t-sm); line-height: 1.45; color: var(--ink); }
+.hnotes li { overflow-wrap: anywhere; }
+.hnotes li::marker { color: var(--ink3); }
 /* Medios: tarjetas con su vista 16:9, su marca de tipo, la duración y «⋯»; abajo, la franja de lo elegido */
 .mcard-w { position: relative; min-width: 0; }
 .mcard { width: 100%; }

@@ -598,6 +598,10 @@ try {
   await pulsar('[data-act="fav"]');
   check('… la estrella lo marca como favorito (hymns.favorite)', await hastaQue((s) => (s.hymns.favorites || []).includes(2)));
   await escribir('#hymq', '');
+  await pulsar('[data-act="avisos"]');
+  check('… «N avisos» abre la lista de lo que conviene revisar en la carpeta', await hasta("document.querySelectorAll('.modal li').length > 0"));
+  await tecla('Escape');
+  await hasta("!document.querySelector('.modal')");
   await pulsar('[data-vista="favoritos"]');
   check('… y la vista Favoritos lo muestra', await hasta("document.querySelectorAll('#r-panel .hrow').length === 1 && document.querySelector('#r-panel .hrow').dataset.n === '2'"));
   const ordenAntes = (await estado()).order.items.length;
@@ -609,7 +613,18 @@ try {
   check('… con sus diapositivas en la ficha', await hasta("document.querySelectorAll('.lthumbs .lthumb').length === 4"));
   await pulsar('.lthumb[data-i="1"]');
   check('… y tocar una la proyecta desde ahí (lyrics)', await hastaQue((s) => s.projection.item?.kind === 'lyrics' && s.projection.item.number === 9 && s.projection.item.source?.step === 1));
+  await pulsar('[data-vista="categorias"]');
+  check('… «Categorías»: cabeceras plegables con su rango y su cuenta, y la sección encima', await hasta("document.querySelectorAll('#r-panel .hcat-h[aria-expanded]').length > 1 && /\\d{3}/.test(document.querySelector('#r-panel .hcat-h .num')?.textContent || '') && document.querySelector('#r-panel .hcat-sec')"));
+  const abiertasAntes = await run("return document.querySelectorAll('#r-panel .hcat-h[aria-expanded=\"true\"]').length");
+  await pulsar('#r-panel .hcat-h[aria-expanded="false"]');
+  check('… tocar una cerrada la abre y muestra sus himnos', await hasta(`document.querySelectorAll('#r-panel .hcat-h[aria-expanded="true"]').length === ${abiertasAntes} + 1`));
+  await pulsar('#r-panel [data-act="todas"]');
+  check('… «Abrir todas» / «Cerrar todas»', await hasta(`document.querySelectorAll('#r-panel .hcat-h[aria-expanded="true"]').length !== ${abiertasAntes} + 1`));
   await pulsar('[data-vista="todos"]');
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('7');
+  check('… teclear una cifra la lleva al buscador', await hasta("document.activeElement?.id === 'hymq' && document.getElementById('hymq').value === '7'"));
+  await escribir('#hymq', '');
 
   // ---- Los mandos sobre la vista (reproducir y pausar, y el avance de lo que suena), con el ratón de verdad ----
   paso = 'mandos sobre la vista';
@@ -965,6 +980,7 @@ try {
       ['biblia-buscar', 'pestana=control&modulo=biblia', `${BIBLIA_SIN_COMPARAR}; ${BIBLIA_CITA('amor eterno')}`],
       ['biblia-comparar', 'pestana=control&modulo=biblia', `document.querySelector('[data-act="comparar"][aria-pressed="false"]:not(:disabled)')?.click(); ${BIBLIA_CITA('jn 3 16')}`],
       ['himnario', 'pestana=control&modulo=himnario', "document.querySelector('.hrow[data-n=\"2\"]')?.click()"],
+      ['himnario-categorias', 'pestana=control&modulo=himnario', "document.querySelector('[data-vista=\"categorias\"]')?.click(); document.querySelector('.hcat-h[aria-expanded=\"false\"]')?.click()"],
       // Medios: la imagen (en la categoría «Anuncios»), un video y la presentación (en Principal) y la vista de lista.
       ['medios', 'pestana=control&modulo=medios', `${MEDIOS_CUADRICULA}; document.querySelector('[data-category]:not([data-category=""])')?.click(); document.querySelector('.msec[aria-label="Imágenes"] .mcard')?.click()`],
       ['medios-video', 'pestana=control&modulo=medios', `${MEDIOS_CUADRICULA}; document.querySelector('[data-category=""]')?.click(); document.querySelector('.msec[aria-label="Videos"] .mcard')?.click()`],
