@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { deadline, sleep, startChrome } from './lib/chrome.mjs';
 import { seedHymnal } from './lib/himnario-falso.mjs';
 import { makePdf } from './lib/pdf.mjs';
@@ -65,10 +65,33 @@ const DESCARGAS = `http://127.0.0.1:${descargas.address().port}`;
 // Sesiones abiertas en el navegador y Manna cerrado de golpe (E7 parte 4): al abrir, recordarSesiones lo avisa.
 fs.mkdirSync(path.join(TMP, 'data'), { recursive: true });
 fs.writeFileSync(path.join(TMP, 'data', 'navegador.json'), JSON.stringify({ historial: [], descargas: [], sesiones: true }));
+// Los lugares del Explorador: carpetas temporales (MANNA_LUGARES, solo de pruebas) con fotos, un video, una Biblia, una subcarpeta
+// y un archivo oculto (que no debe verse); y Descargas, con una carpeta de 130 archivos, una vacía y otra que se quitará.
+const LUG = path.join(TMP, 'lugares');
+const FOTOS = path.join(LUG, 'Imágenes');
+const DESC = path.join(LUG, 'Descargas');
+for (const d of [path.join(FOTOS, 'Culto'), path.join(DESC, 'Muchas'), path.join(DESC, 'Vacía'), path.join(DESC, 'Fantasma')]) fs.mkdirSync(d, { recursive: true });
+for (const n of ['Alabanza', 'Bienvenida', 'Cena']) fs.writeFileSync(path.join(FOTOS, `${n}.png`), examplePoster(640, 360));
+fs.writeFileSync(path.join(FOTOS, 'Culto', 'Mensaje.png'), examplePoster(640, 360));
+fs.writeFileSync(path.join(FOTOS, '.oculta.png'), examplePoster(64, 36));
+fs.writeFileSync(path.join(FOTOS, 'Notas.txt'), 'notas');
+fs.writeFileSync(path.join(FOTOS, 'Versión de prueba.xmm'), '<bible></bible>');
+if (conFfmpeg) fs.copyFileSync(ARCH.mp4, path.join(FOTOS, 'Bienvenida.mp4'));
+for (let i = 0; i < 130; i += 1) fs.writeFileSync(path.join(DESC, 'Muchas', `a${String(i).padStart(3, '0')}.txt`), '');
+// Un disco de mentira, como el del contrato: una imagen ExFAT montada en /Volumes (sin -nobrowse). Solo en Mac.
+// (ExFAT admite 11 letras como mucho en el nombre del volumen.)
+const montarDisco = (nombre) => {
+  const dmg = path.join(TMP, `${nombre}.dmg`);
+  execFileSync('hdiutil', ['create', '-size', '20m', '-fs', 'ExFAT', '-volname', nombre, dmg], { stdio: 'ignore' });
+  const linea = execFileSync('hdiutil', ['attach', dmg], { encoding: 'utf8' }).split('\n').find((l) => l.includes('/Volumes/'));
+  return linea.slice(linea.indexOf('/Volumes/')).trim();
+};
+const discos = new Set(); // lo montado, para soltarlo pase lo que pase
+const soltarDisco = (punto) => { try { execFileSync('hdiutil', ['detach', punto, '-force'], { stdio: 'ignore' }); } catch { /* ya desmontado */ } discos.delete(punto); };
 // Lo que «elige» la persona al pulsar «Cambiar…» de la carpeta de contenido, sin abrir la ventana del sistema.
 const ELEGIDA = path.join(TMP, 'Contenido elegido');
 fs.mkdirSync(path.join(ELEGIDA, 'Biblias'), { recursive: true });
-const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), MANNA_CARPETA_PRUEBA: ELEGIDA,
+const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), MANNA_CARPETA_PRUEBA: ELEGIDA, MANNA_LUGARES: [FOTOS, DESC].join(path.delimiter),
   MANNA_DESCARGAS: JSON.stringify({ 'yt-dlp': { url: `${DESCARGAS}/yt-dlp-prueba`, sums: `${DESCARGAS}/SUMAS`, file: 'yt-dlp', size: '60 KB' } }), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
 const chrome = await startChrome();
 try {
@@ -141,8 +164,8 @@ try {
   // Ayudas de uso: el estado de Manna, una tecla de verdad y esperar a que el servidor diga algo.
   const MOD = { shift: 8, ctrl: 2, meta: 4 };
   const tecla = async (key, { shift = false, ctrl = false } = {}) => {
-    const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
-    const vk = { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27, PageDown: 34, PageUp: 33, ContextMenu: 93 }[key] || key.toUpperCase().charCodeAt(0);
+    const code = key === ' ' ? 'Space' : key.length === 1 ? `Key${key.toUpperCase()}` : key;
+    const vk = { ' ': 32, Backspace: 8, ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27, PageDown: 34, PageUp: 33, ContextMenu: 93 }[key] || key.toUpperCase().charCodeAt(0);
     const modifiers = (shift ? MOD.shift : 0) | (ctrl ? MOD.ctrl : 0);
     const text = key === 'Enter' ? '\r' : key.length === 1 ? (shift ? key.toUpperCase() : key) : undefined;
     await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: shift && key.length === 1 ? key.toUpperCase() : key, code, windowsVirtualKeyCode: vk, modifiers, text });
@@ -171,7 +194,7 @@ try {
   check('lo que está al aire se ve igual que en /proyeccion (texto, modo y fondo)', igual && igual.v && igual.p === igual.v && igual.modo[0] === igual.modo[1] && igual.fondo[0] === igual.fondo[1], JSON.stringify(igual));
   check('con una pantalla de proyección conectada, «AL AIRE» en rojo y el título de lo que sale', await hasta("document.querySelector('.air-h .st-aire') && document.getElementById('air-t').textContent.includes('Juan 3:16')"));
   await pulsar('#tab-explorador');
-  check('la pestaña Explorador ocupa la ventana y dice que llega con E8, sin archivos de mentira', await hasta("document.getElementById('app').dataset.tab === 'explorador' && document.querySelector('#r-panel .lempty')?.textContent.includes('llega con E8') && !document.querySelector('#r-panel .fcell') && document.getElementById('r-air').classList.contains('compact')"));
+  check('la pestaña Explorador ocupa la ventana, con sus lugares, y deja la vista pequeña de lo que está al aire', await hasta("document.getElementById('app').dataset.tab === 'explorador' && document.querySelector('#r-panel .ex-side .place') && document.getElementById('r-air').classList.contains('compact')"));
   await tecla('3', { ctrl: true });
   check('Ctrl+3 abre el Navegador', await hasta("document.getElementById('app').dataset.tab === 'navegador'"));
   await tecla('1', { ctrl: true });
@@ -931,6 +954,147 @@ try {
   await pulsar('.ata-w [data-act="quitar"]');
   check('… y quitar un atajo', await hasta("document.querySelectorAll('.ata[data-id]').length === 1"));
 
+  paso = 'Explorador';
+  limpiar();
+  await tamano(1366, 768);
+  await tecla('1', { ctrl: true });
+  const A = async (ruta, opciones) => run(`const r = await fetch(${JSON.stringify(ruta)}, ${JSON.stringify(opciones || {})}); return { s: r.status, j: await r.json().catch(() => null) };`);
+  const NOMBRES = "[...document.querySelectorAll('.xgrid .fcell')].map((c) => c.dataset.nombre)";
+  const MARCADOS = "[...document.querySelectorAll('.xgrid .fcell[aria-pressed=\"true\"]')].map((c) => c.dataset.nombre)";
+  const celda = (n) => `.xgrid .fcell[data-nombre=${JSON.stringify(n)}]`;
+  const clicEn = async (n, modifiers = 0) => { await run(`document.querySelector(${JSON.stringify(celda(n))}).scrollIntoView({ block: 'nearest' }); return true;`); const c = await caja(celda(n)); await clic(c.x, c.y, modifiers); await sleep(80); };
+  const doble = (n) => run(`document.querySelector(${JSON.stringify(celda(n))}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true;`);
+  const miga = "document.querySelector('.crumbs')?.textContent";
+  const lugarAbierto = (nombre) => hasta(`${miga}?.startsWith(${JSON.stringify(nombre)}) && document.querySelector('.xgrid, .lempty')`);
+  const BASE = (await A('/api/archivos/lugares')).j.lugares.filter((l) => l.tipo === 'disco');
+  await tecla('2', { ctrl: true });
+  check('Explorador: se abre con los tres grupos y los lugares de prueba', await hasta(`[...document.querySelectorAll('.ex-side .grp')].map((g) => g.textContent).join() === 'Lugares,Discos,Favoritos' && [...document.querySelectorAll('.ex-side [data-grupo="lugares"] .place')].map((p) => p.textContent).join() === 'Imágenes,Descargas'`), await run("return document.querySelector('.ex-side').textContent"));
+  check('… sin discos, una línea dice cómo conectar uno (si el equipo ya tiene alguno, lo muestra)', BASE.length ? await run(`return document.querySelectorAll('.ex-side [data-grupo="discos"] .place').length === ${BASE.length}`) : await run("return document.querySelector('.ex-side [data-grupo=\"discos\"]').textContent.includes('Conecta una memoria o un disco')"));
+  check('… abre el primer lugar: las carpetas primero y lo oculto no aparece', await hasta(`${NOMBRES}.includes('Alabanza.png')`) && await run(`const n = ${NOMBRES}; return n[0] === 'Culto' && !n.some((x) => x.startsWith('.')) && !n.includes('.oculta.png');`), await run(`return ${NOMBRES}`));
+  await run('performance.clearResourceTimings(); return true'); // el búfer de la página ya está lleno de lo anterior
+  await doble('Culto');
+  check('Explorador: una subcarpeta se abre con doble toque y la ruta lo dice', await hasta(`${miga} === 'ImágenesCulto' && ${NOMBRES}.join() === 'Mensaje.png'`), await run(`return ${miga}`));
+  check('… pide las miniaturas y, si no llegan, deja el icono del tipo', await hasta("performance.getEntriesByType('resource').some((r) => r.name.includes('/api/archivos/miniatura') && r.name.includes('Culto'))") && await run("return [...document.querySelectorAll('.fcell[data-tipo=\"imagen\"]')].every((c) => c.querySelector('.fico .ic'))"));
+  await pulsar('[data-act="atras"]');
+  check('… «Atrás» vuelve y deja el foco en la carpeta de la que se salió', await hasta(`${miga} === 'Imágenes' && document.activeElement.dataset.nombre === 'Culto'`));
+  await tecla('Enter');
+  check('… Intro abre la carpeta con el foco, y Retroceso vuelve', await hasta(`${miga} === 'ImágenesCulto'`));
+  await tecla('Backspace');
+  check('… (Retroceso)', await hasta(`${miga} === 'Imágenes'`));
+  await doble('Culto');
+  await hasta(`${miga} === 'ImágenesCulto'`);
+  await pulsar('[data-nivel="0"]');
+  check('… y se vuelve tocando un nivel de la ruta', await hasta(`${miga} === 'Imágenes'`));
+  await pulsar('[data-filtro="imagen"]');
+  check('Explorador: el filtro por tipo deja las carpetas y solo las imágenes', await hasta(`${NOMBRES}.join() === 'Culto,Alabanza.png,Bienvenida.png,Cena.png'`), await run(`return ${NOMBRES}`));
+  await pulsar('[data-filtro="todo"]');
+  await hasta(`${NOMBRES}.includes('Notas.txt')`);
+  const TODO = await run(`return ${NOMBRES}`);
+  const UTILES = TODO.filter((n) => !['Culto', 'Notas.txt'].includes(n));
+  check('… «Todo» los vuelve a mostrar', TODO.includes('Notas.txt') && TODO.includes('Culto'), TODO.join());
+  // Elegir: un toque, Mayús (un tramo), Cmd (uno más) y «Elegir todo».
+  await clicEn('Alabanza.png');
+  check('Elegir: un toque elige un archivo y el pie lo cuenta', await run(`return ${MARCADOS}.join() === 'Alabanza.png' && document.querySelector('.ex-foot .pf-t b').textContent === '1 elegido'`));
+  await clicEn('Cena.png', MOD.shift);
+  const tramo = UTILES.slice(0, UTILES.indexOf('Cena.png') + 1);
+  check('… Mayús elige el tramo hasta ahí', await run(`return ${MARCADOS}.join() === ${JSON.stringify(tramo.join())}`), await run(`return ${MARCADOS}`));
+  await clicEn('Versión de prueba.xmm', MOD.meta);
+  check('… Cmd suma uno más, y el pie ofrece cada destino con lo que le vale', await run(`return ${MARCADOS}.length === ${tramo.length + 1} && ['medios', 'biblias'].every((d) => document.querySelector('.ex-foot [data-act="importar-' + d + '"]'))`));
+  await clicEn('Versión de prueba.xmm', MOD.meta);
+  check('… Cmd sobre uno elegido lo quita', await run(`return ${MARCADOS}.length === ${tramo.length} && !document.querySelector('.ex-foot [data-act="importar-biblias"]')`));
+  await clicEn('Bienvenida.png');
+  check('… un toque sin teclas deja solo ese', await run(`return ${MARCADOS}.join() === 'Bienvenida.png'`));
+  await clicEn('Notas.txt');
+  check('… lo que no se importa (un .txt) no se elige y lo dice', await run(`const c = document.querySelector(${JSON.stringify(celda('Notas.txt'))}); return c.getAttribute('aria-disabled') === 'true' && !c.hasAttribute('aria-pressed') && c.title.includes('no se importa') && ${MARCADOS}.join() === 'Bienvenida.png'`));
+  await pulsar('[data-act="todo"]');
+  check('… «Elegir todo» elige todo lo que se puede importar', await run(`return ${MARCADOS}.length === ${UTILES.length}`), await run(`return ${MARCADOS}`));
+  await pulsar('[data-act="quitar-eleccion"]');
+  check('… «Quitar la elección» la deja vacía y el pie vuelve a «Nada elegido»', await run(`return ${MARCADOS}.length === 0 && document.querySelector('.ex-foot .pf-t b').textContent === 'Nada elegido' && document.querySelector('.ex-foot [data-act="importar-medios"]').disabled`));
+  await run(`document.querySelector(${JSON.stringify(celda('Alabanza.png'))}).focus(); return true;`);
+  await tecla('Enter');
+  check('Teclado: Intro elige un archivo y Espacio lo quita', await run(`return ${MARCADOS}.join() === 'Alabanza.png'`));
+  await tecla(' ');
+  check('… (Espacio)', await run(`return ${MARCADOS}.length === 0`));
+  await tecla('a', { ctrl: true });
+  check('… Ctrl+A elige todo', await run(`return ${MARCADOS}.length === ${UTILES.length}`));
+  await tecla('ArrowRight');
+  check('… la rejilla es una sola parada de Tab y las flechas la recorren', await run("const f = document.activeElement; return document.querySelectorAll('.xgrid [tabindex=\"0\"]').length === 1 && f.classList.contains('fcell') && f !== document.querySelector('.xgrid .fcell')"));
+  // «Importar»: en esta rama el servidor responde 501; con el de la otra, la tarea corre. Las dos cosas se llevan con calma.
+  await pulsar('.ex-foot [data-act="importar-medios"]');
+  check('Importar: avisa con calma si aún no está disponible, o importa (sin romper nada)', await hasta("document.querySelector('.ex-foot .mst.mal')?.textContent.includes('aún no está disponible') || /^(Importando|Listo)/.test(document.querySelector('.ex-foot .pf-t b')?.textContent || '')"), await run("return document.querySelector('.ex-foot').textContent"));
+  check('… y lo elegido sigue ahí, con los botones a mano', await run("return Boolean(document.querySelector('.xgrid .fcell[aria-pressed=\"true\"]')) && document.querySelector('.ex-foot .btn-acc, .ex-foot [data-act=\"ver-medios\"]') !== null"));
+  await pulsar('[data-act="quitar-eleccion"]');
+  // La vista de lista se recuerda.
+  await pulsar('[data-act="vista"]');
+  check('Explorador: la vista de lista se recuerda', await hasta("document.querySelector('.xgrid')?.dataset.vista === 'lista' && localStorage.getItem('manna.ventana.explorador.vista') === '\"lista\"'"));
+  await pulsar('[data-act="vista"]');
+  await hasta("document.querySelector('.xgrid')?.dataset.vista === 'cuadricula'");
+  // Favoritos: añadir la carpeta abierta, abrirlo y quitarlo.
+  await doble('Culto');
+  await hasta(`${miga} === 'ImágenesCulto'`);
+  await pulsar('[data-act="favorita"]');
+  check('Favoritos: «Añadir a favoritos» pone la carpeta abierta en su grupo', await hasta("[...document.querySelectorAll('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)')].map((p) => p.textContent).join() === 'Culto'"));
+  await pulsar('[data-nivel="0"]');
+  await hasta(`${miga} === 'Imágenes'`);
+  await pulsar('.ex-side [data-grupo="favoritos"] .place:not(.add)');
+  check('… un favorito se abre desde su lugar', await hasta(`${miga} === 'Culto' && ${NOMBRES}.join() === 'Mensaje.png'`));
+  await pulsar('.ex-side [data-act="mas"]');
+  await hasta("document.querySelector('.menu')");
+  await pulsar('.menu button');
+  check('… «Quitar de favoritos» lo quita, y si estaba abierto vuelve al primer lugar', await hasta(`!document.querySelector('.ex-side [data-grupo="favoritos"] .place:not(.add)') && ${miga} === 'Imágenes'`) && !(await A('/api/archivos/lugares')).j.lugares.some((l) => l.tipo === 'favorito'));
+  await pulsar('.ex-side [data-act="anadir"]');
+  check('… «Añadir una carpeta…» avisa con calma mientras esa ventana del sistema no esté', await hasta("document.getElementById('toast')?.textContent.includes('aún no está disponible') || document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)')"));
+  await run("document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)') && document.querySelector('.ex-side [data-act=\"mas\"]').click(); return true;");
+  if (await run("return Boolean(document.querySelector('.menu'))")) { await pulsar('.menu button'); await hasta("!document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)')"); }
+  // Un favorito cuya carpeta ya no está se ve apagado y no se abre.
+  const EFIMERA = path.join(DESC, 'Efímera');
+  fs.mkdirSync(EFIMERA);
+  const fav = await A('/api/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'archivos.favorito', payload: { lugar: 'lugar-1', ruta: 'Efímera' } }) });
+  fs.rmSync(EFIMERA, { recursive: true });
+  await ir('/ventana?recarga=explorador#pestana=explorador'); // otra consulta: con solo otro # no se vuelve a cargar
+  await hasta("document.documentElement.dataset.listo === '1'");
+  check('Favoritos: uno que no está conectado se ve apagado, dice por qué y no se abre', fav.s === 200 && await hasta("(() => { const p = document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place[aria-disabled=\"true\"]'); return p && p.textContent.includes('No está conectado'); })()") && await run("document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place[aria-disabled=\"true\"]').click(); return document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place[aria-current=\"true\"]') === null"));
+  await pulsar('.ex-side [data-act="mas"]');
+  await hasta("document.querySelector('.menu')");
+  await pulsar('.menu button');
+  await hasta("!document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)')");
+  // Páginas, carpeta vacía y carpeta que desaparece.
+  await pulsar('.ex-side [data-grupo="lugares"] .place:nth-child(2)');
+  await lugarAbierto('Descargas');
+  await doble('Muchas');
+  check('Explorador: una carpeta grande llega por páginas con «Ver más»', await hasta(`${NOMBRES}.length === 100 && document.querySelector('[data-act="vermas"]')?.textContent === 'Ver más · 100 de 130'`));
+  await pulsar('[data-act="vermas"]');
+  check('… y las trae sin repetir ni perder el sitio', await hasta(`${NOMBRES}.length === 130 && new Set(${NOMBRES}).size === 130 && !document.querySelector('[data-act="vermas"]')`));
+  await pulsar('[data-nivel="0"]');
+  await hasta(`${miga} === 'Descargas'`);
+  await doble('Vacía');
+  check('… una carpeta vacía lo dice', await hasta("document.querySelector('.ex-grid .lempty')?.textContent.includes('Esta carpeta está vacía')"));
+  await pulsar('[data-nivel="0"]');
+  await hasta(`${miga} === 'Descargas'`);
+  fs.rmSync(path.join(DESC, 'Fantasma'), { recursive: true });
+  await doble('Fantasma');
+  check('… una carpeta que ya no existe avisa y vuelve al lugar', await hasta(`${miga} === 'Descargas' && document.getElementById('toast')?.textContent.includes('ya no está')`));
+  await pulsar('.ex-side [data-grupo="lugares"] .place:nth-child(1)');
+  await lugarAbierto('Imágenes');
+  // Discos: montar uno de mentira lo hace aparecer (con su aviso desde otra pestaña) y desmontarlo lo quita.
+  if (process.platform === 'darwin') {
+    await tecla('1', { ctrl: true });
+    await hasta("document.getElementById('app').dataset.tab === 'control'");
+    const punto = montarDisco('MANNAVENT');
+    discos.add(punto);
+    fs.writeFileSync(path.join(punto, 'Del disco.png'), examplePoster(320, 180));
+    check('Discos: al conectar uno, aparece un aviso corto desde cualquier pestaña, con «Abrirlo»', await hasta("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Se conectó MANNAVENT') && t.querySelector('button')?.textContent === 'Abrirlo')", 10000));
+    await run("[...document.querySelectorAll('.toast button')].find((b) => b.textContent === 'Abrirlo').click(); return true;");
+    check('… «Abrirlo» lleva al Explorador con ese disco abierto', await hasta(`document.getElementById('app').dataset.tab === 'explorador' && ${miga}?.startsWith('MANNAVENT') && ${NOMBRES}.join() === 'Del disco.png'`), await run(`return ${miga}`));
+    check('… y el aviso no se queda ni se repite', await run("return ![...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Se conectó'))"));
+    check('… el disco está en su grupo, con su nombre', await run("return [...document.querySelectorAll('.ex-side [data-grupo=\"discos\"] .place')].some((p) => p.textContent === 'MANNAVENT')"));
+    soltarDisco(punto);
+    check('Discos: al desmontarlo, desaparece solo de la lista y la pantalla vuelve al primer lugar', await hasta(`![...document.querySelectorAll('.ex-side [data-grupo="discos"] .place')].some((p) => p.textContent === 'MANNAVENT') && ${miga} === 'Imágenes'`, 10000));
+  } else console.log('… Discos: se salta, solo en Mac (usa hdiutil)');
+  check('Explorador: sin errores de JavaScript', !errores().length, errores());
+  limpiar();
+  await tecla('1', { ctrl: true });
+
   paso = 'Navegador';
   const nav = async () => (await (await m.pedir('/api/state', { cookie: `${cookie}; manna-arranque=${m.clave}` })).json()).navegador;
   check('con sesiones que quedaron abiertas, la ventana lo avisa (recordarSesiones)', await hasta("document.querySelector('.air-h, .air-tip')?.textContent.includes('Quedaron sesiones abiertas')"));
@@ -1054,6 +1218,7 @@ try {
     const jovenes = await crear('Culto de jóvenes', dia(0));
     let abierto = null;
     const himno = { kind: 'song', data: { number: 3 }, en: 12 };
+    const EX_CUADRICULA = `if (document.querySelector('.xgrid')?.dataset.vista === 'lista') document.querySelector('[data-act="vista"]').click()`; // la vista se recuerda en el equipo
     const MEDIOS_CUADRICULA = "if (document.querySelector('.msecs[data-vista=\"lista\"]')) document.querySelector('[data-act=\"vista\"]')?.click()";
     // Cada vista con algo elegido, como la vería el voluntario. CAPTURAS_SOLO=himnario,medios y
     // CAPTURAS_TAMANOS=1366x768 acotan la tanda (para corregir, una pasada rápida; las seis, al cerrar).
@@ -1087,7 +1252,11 @@ try {
       ['ajustes', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click()"],
       // Ajustes con «Revisar el equipo» abierta dentro de Programas.
       ['ajustes-revision', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click(); await new Promise((r) => setTimeout(r, 500)); [...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.includes('Revisar el equipo'))?.click(); await new Promise((r) => setTimeout(r, 600)); document.querySelector('#ajustes .rev')?.closest('.set').scrollIntoView({ block: 'start' })"],
-      ['explorador', 'pestana=explorador', ''],
+      // Explorador: la carpeta de fotos, con varias elegidas y con un disco abierto.
+      ['explorador', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}`],
+      ['explorador-elegidas', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}; for (const c of [...document.querySelectorAll('.xgrid .fcell[data-tipo="imagen"]')].slice(0, 3)) c.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, metaKey: true }))`],
+      ['explorador-disco', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}; [...document.querySelectorAll('.ex-side [data-grupo="discos"] .place')].find((p) => p.textContent.includes('MANNACAPT'))?.click(); await new Promise((r) => setTimeout(r, 900))`],
+      ['explorador-lista', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); if (document.querySelector('.xgrid')?.dataset.vista !== 'lista') document.querySelector('[data-act="vista"]').click(); for (const c of [...document.querySelectorAll('.xgrid .fcell[data-tipo="imagen"]')].slice(1, 3)) c.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, metaKey: true }))`],
       ['navegador', 'pestana=navegador', ''],
       ['himno', 'pestana=control&modulo=himnario', '', himno],
       // Lo vivo de cada tipo al aire (V5), con el módulo que lo pone al aire abierto al lado.
@@ -1107,6 +1276,15 @@ try {
       ['explorador-himno', 'pestana=explorador', '', himno],
       ['navegador-himno', 'pestana=navegador', '', himno],
     ].filter(([n]) => !process.env.CAPTURAS_SOLO || process.env.CAPTURAS_SOLO.split(',').includes(n));
+    // Un disco de mentira con fotos para «explorador-disco» (solo en Mac); se suelta al terminar la tanda.
+    let discoCaptura = null;
+    if (process.platform === 'darwin' && VISTAS.some(([n]) => n === 'explorador-disco')) {
+      discoCaptura = montarDisco('MANNACAPT');
+      discos.add(discoCaptura);
+      fs.mkdirSync(path.join(discoCaptura, 'Culto del domingo'));
+      for (const n of ['Portada', 'Alabanza', 'Mensaje', 'Despedida']) fs.writeFileSync(path.join(discoCaptura, `${n}.png`), examplePoster(640, 360));
+      await sleep(3000); // el servidor mira los discos cada 2 s
+    }
     const TAMANOS = [[1024, 700], [1366, 768], [1920, 1080]].filter(([w, hh]) => !process.env.CAPTURAS_TAMANOS || process.env.CAPTURAS_TAMANOS.split(',').includes(`${w}x${hh}`));
     let puesto = 'juan';
     for (const [w, hgt] of TAMANOS) {
@@ -1139,6 +1317,7 @@ try {
         }
       }
     }
+    if (discoCaptura) soltarDisco(discoCaptura);
     console.log(`Capturas en ${dir}`);
   }
 
@@ -1166,6 +1345,7 @@ try {
 } catch (err) {
   check(`sin fallos inesperados (${paso})`, false, err.stack || err);
 } finally {
+  for (const d of discos) soltarDisco(d);
   sitio.close();
   descargas.close();
   chrome.close();

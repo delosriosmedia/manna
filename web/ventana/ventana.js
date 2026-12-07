@@ -2,7 +2,7 @@
 // módulos, el panel del módulo abierto, lo que está al aire y su zona de mandos. Diseño: la fusión de la rama
 // ui-prototipos (prototipos/ui-rust/fusion.html, auditada en la ronda 3); tarea: odd/tasks/ui-ventana.md.
 // Encargo 1: Orden, Biblia y Buscar. Encargo 2: Himnario, Medios, Textos, Sitios, Atajos, Ajustes, el Navegador (E7) y
-// el Explorador (dice que llega con E8). La interfaz anterior (/control) sigue igual, a un enlace en Ajustes.
+// el Explorador (E8: lugares, discos y favoritos, y su importación a Medios). La interfaz anterior (/control) sigue igual, a un enlace en Ajustes.
 import { action, connect, onConnection, state, subscribe } from '/core/api.js';
 import { watchBlocked } from '/core/blocked.js';
 import { guard, h } from '/core/dom.js';
@@ -53,7 +53,10 @@ const textos = createTextos({ abrir, can });
 const navegador = createNavegador({ activa: () => S.tab === 'navegador', abrirMedios: (id) => { openModule('medios'); if (id) medios.ir(id); } });
 const web = createSitios({ abrir, can, abrirEnNavegador: (url) => { setTab('navegador'); navegador.abrirUrl(url); } });
 const atajos = createAtajos();
-const explorador = createExplorador({ abrir });
+const explorador = createExplorador({ abrirMedios: (id) => { openModule('medios'); if (id) medios.ir(id); },
+  // Un disco nuevo, desde cualquier pestaña menos la del Explorador (ahí ya se ve aparecer en su lista).
+  alConectar: (d) => { if (S.tab === 'explorador') return; disco = d; pintarAvisos(); setTimeout(() => { if (disco === d) { disco = null; pintarAvisos(); } }, 10_000); } });
+let disco = null; // el último disco que se conectó y aún se avisa
 const LISTOS = { orden, biblia, himnario, medios, textos, web, atajos };
 const buscar = createBuscar({ abrir, preparar: (id) => orden.preparar(id), irBiblia: (ref, versionId) => biblia.ir(ref, versionId),
   irHimno: (n) => himnario.ir(n), irMedio: (id) => medios.ir(id) });
@@ -175,13 +178,14 @@ document.addEventListener('keydown', (ev) => {
   // Una capa de las piezas de Manna abierta (un menú, una ventana, los versículos al aire) atiende sus teclas.
   if (document.querySelector('.menu, .modal-backdrop')) return;
   if ((ev.key === 'PageDown' || ev.key === 'PageUp') && !mod) { ev.preventDefault(); pasar(ev.key === 'PageDown' ? 1 : -1); return; }
+  if (S.tab === 'explorador' && explorador.tecla(ev)) return; // Cmd o Ctrl+A y Retroceso, antes de que `mod` los descarte
   if (typing || mod || ev.altKey) return;
   if (ev.shiftKey) {
     const k = ev.key.toLowerCase();
     if (k === 'b') { ev.preventDefault(); toggleMode('black'); return; }
     if (k === 'c') { ev.preventDefault(); toggleMode('clear'); return; }
   }
-  if (ev.key === 'Escape') { aviso.cerrar?.(); return; }
+  if (ev.key === 'Escape') { aviso.cerrar?.(); disco = null; return; }
   if (ev.key === 'F6') {
     ev.preventDefault();
     const regiones = [rail, panel, aire.zona];
@@ -208,6 +212,7 @@ let conectada = true;
 function pintarAvisos() {
   if (!conectada) aviso.poner({ texto: 'Sin conexión con Manna: reconectando…', icono: 'wifi-slash' });
   else if (state.system?.stale) aviso.poner({ texto: 'Manna se actualizó', boton: { t: 'Reiniciar', fn: guard(() => action('system.restart')) } });
+  else if (disco) aviso.poner({ texto: `Se conectó ${disco.nombre}`, icono: 'hard-drives', cerrable: true, boton: { t: 'Abrirlo', fn: () => { const id = disco.id; disco = null; setTab('explorador'); explorador.abrir(id); } } });
   // E7 parte 4: Manna se cerró de golpe con sesiones abiertas en el navegador; se decide en su pestaña.
   else if (state.navegador?.recordarSesiones && S.tab !== 'navegador') aviso.poner({ texto: 'Quedaron sesiones abiertas en el navegador', icono: 'key', boton: { t: 'Revisar', fn: () => setTab('navegador') } });
   else aviso.poner(null);
