@@ -184,6 +184,10 @@ try {
     return ok;
   };
   const enAire = (id, step) => (s) => s.projection.item?.source?.orderId === id && (step === undefined || s.projection.item.source.step === step);
+  // El ratón de verdad (movimiento, pulsar y soltar, rueda), no un .click() de JavaScript: lo que pasa por pointerdown solo se prueba así.
+  const real = (type, x, y, boton = 'none', extra = {}) => chrome.send('Input.dispatchMouseEvent', { type, x, y, button: boton, clickCount: boton === 'none' ? 0 : 1, ...extra });
+  const clicReal = async (x, y) => { await real('mouseMoved', x, y); await real('mousePressed', x, y, 'left'); await real('mouseReleased', x, y, 'left'); };
+  const subtituloAire = () => run("return document.querySelector('.air-h .air-t span')?.textContent || ''");
 
   // ---- T1: el armazón y lo que está al aire, dibujado con el código de la proyección ----
   paso = 'T1';
@@ -269,6 +273,24 @@ try {
   await chrome.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: barraVol.x, y: barraVol.y, button: 'left', clickCount: 1 });
   await chrome.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: barraVol.x, y: barraVol.y, button: 'left', clickCount: 1 });
   check('un clic en la barra pone el volumen a esa altura (40 %)', await hastaQue((s) => Math.abs(s.live.volume - 0.4) < 0.03), JSON.stringify((await estado()).live));
+  // Un puntero que no es de verdad (clic simulado, sin puntero activo que capturar) lanzaba y dejaba la barra muerta y sin foco.
+  const enBarra = (f) => run(`const r = document.querySelector('#r-zona .vol').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * ${f} };`);
+  await run("const b = document.querySelector('#r-zona .vol'); const r = b.getBoundingClientRect(); const o = { pointerId: 777, bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height * 0.8 }; b.dispatchEvent(new PointerEvent('pointerdown', o)); b.dispatchEvent(new PointerEvent('pointerup', o)); return true;");
+  check('un puntero simulado (que no se puede capturar) también mueve el volumen (20 %) y deja el foco en la barra', await hastaQue((s) => Math.abs(s.live.volume - 0.2) < 0.03) && await run("return document.activeElement === document.querySelector('#r-zona .vol')"), JSON.stringify((await estado()).live));
+  await tecla('ArrowUp');
+  check('… y con ese foco, ↑ lo sube 5 puntos sin pulsar nada más', await hastaQue((s) => Math.abs(s.live.volume - 0.25) < 0.03), JSON.stringify((await estado()).live));
+  const ini = await enBarra(0.7);
+  await real('mouseMoved', ini.x, ini.y);
+  await real('mousePressed', ini.x, ini.y, 'left');
+  const fin = await enBarra(0.2);
+  await real('mouseMoved', fin.x, fin.y, 'left');
+  await real('mouseReleased', fin.x, fin.y, 'left');
+  check('arrastrar con el ratón de verdad lleva el volumen de 30 % a 80 % (projection.volume)', await hastaQue((s) => Math.abs(s.live.volume - 0.8) < 0.03), JSON.stringify((await estado()).live));
+  await real('mouseWheel', fin.x, fin.y, 'none', { deltaX: 0, deltaY: -240 });
+  check('la rueda lo sube', await hastaQue((s) => s.live.volume > 0.805), JSON.stringify((await estado()).live));
+  await real('mouseWheel', fin.x, fin.y, 'none', { deltaX: 0, deltaY: 240 });
+  await real('mouseWheel', fin.x, fin.y, 'none', { deltaX: 0, deltaY: 240 });
+  check('… y la rueda al otro lado lo baja', await hastaQue((s) => s.live.volume < 0.8), JSON.stringify((await estado()).live));
   // Las capas: la pila, de la 4 arriba a la 1, con lo que está al aire debajo; cada una con su interruptor.
   await m.accion(cookie, 'layers.set', { n: 1, kind: 'clock', data: { type: 'hora' }, visible: true });
   await m.accion(cookie, 'layers.set', { n: 3, kind: 'clock', data: { type: 'hora' }, visible: true });
@@ -286,9 +308,42 @@ try {
   check('… y lo pone en esa capa (layers.set)', await hastaQue((s) => s.layers.slots[1].kind === 'clock'));
   await m.accion(cookie, 'layers.clear', { n: 2 });
   await m.accion(cookie, 'layers.clear', { n: 3 });
+  // El ⋯ de una capa es un menú flotante más: se cierra al tocar fuera (con el ratón de verdad) y con Esc, no solo al elegir algo.
+  const masCapa = await run("const b = document.querySelector('#r-zona .lay-mas[data-capa=\"1\"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };");
+  const abrirMas = async () => { await clicReal(masCapa?.x ?? 0, masCapa?.y ?? 0); const ok = await hasta("document.querySelector('.menu') && ['Poner otra cosa', 'Quitar'].every((x) => document.querySelector('.menu').textContent.includes(x))"); await sleep(250); return ok; }; // menu() engancha su cierre un instante después de abrirse
+  check('el ⋯ de la capa 1 abre su menú (Poner otra cosa, Quitar…)', await abrirMas(), masCapa);
+  await clicReal(20, 20);
+  check('… un clic fuera lo cierra, sin elegir nada', await hasta("!document.querySelector('.menu')") && (await estado()).layers.slots[0].kind === 'clock');
+  await abrirMas();
+  await tecla('Escape');
+  check('… y Esc también', await hasta("!document.querySelector('.menu')"));
   await pulsar('.lay[data-capa="1"]');
   await hastaQue((s) => s.layers.slots[0].visible === false);
   check('los mandos del pasaje están en la zona (versión, comparar, otro versículo)', await run("return Boolean(document.querySelector('#r-zona .vivo .live-controls .bible-bar'))"));
+
+  // ---- «Sin conexión con Manna»: no sale al instante ni con la ventana oculta ----
+  // macOS frena los temporizadores de una ventana tapada y la conexión en tiempo real se da por perdida sin estarlo (web/core/api.js,
+  // 25 s sin nada); al volver, se rehace sola. La ventana espera 2 s a la vista antes de avisar. El corte se finge desde la página:
+  // un EventSource que, mientras `__red` sea true, apunta a un puerto cerrado (y el evento «online» obliga a abrir uno nuevo).
+  paso = 'conexión perdida';
+  await run("window.__red = false; const Real = window.EventSource; window.EventSource = class extends Real { constructor(u, o) { super(window.__red ? 'http://127.0.0.1:9/x' : u, o); } }; return true;");
+  const sinConexion = "[...document.querySelectorAll('.air-h .toast .tx')].some((e) => e.textContent.startsWith('Sin conexión'))";
+  const cortar = () => run("window.__red = true; window.dispatchEvent(new Event('online')); return true;");
+  const devolver = () => run("window.__red = false; return true;");
+  await cortar();
+  await sleep(600);
+  check('un corte a la vista no avisa al instante (espera 2 s por si vuelve solo)', !(await run(`return ${sinConexion}`)));
+  check('… y si sigue, avisa «Sin conexión con Manna: reconectando…»', await hasta(sinConexion, 6000));
+  await devolver();
+  check('… y el aviso se va al volver la conexión', await hasta(`!(${sinConexion})`, 15000));
+  await run("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); return true;");
+  await cortar();
+  await sleep(3500);
+  check('con la ventana oculta, perder la conexión no muestra el aviso', !(await run(`return ${sinConexion}`)));
+  await run("delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); return true;");
+  check('… al volver a primer plano con la conexión aún caída, avisa a los 2 s', await hasta(sinConexion, 6000));
+  await devolver();
+  check('… y se va cuando la conexión vuelve', await hasta(`!(${sinConexion})`, 15000));
 
   // ---- T3: Orden, Biblia y Buscar ----
   paso = 'T3 Orden';
@@ -691,6 +746,14 @@ try {
   check('… con sus diapositivas en la ficha', await hasta("document.querySelectorAll('.lthumbs .lthumb').length === 4"));
   await pulsar('.lthumb[data-i="1"]');
   check('… y tocar una la proyecta desde ahí (lyrics)', await hastaQue((s) => s.projection.item?.kind === 'lyrics' && s.projection.item.number === 9 && s.projection.item.source?.step === 1));
+  // La cabecera sigue el paso: el título dice «N de 4» y el subtítulo, lo mismo (antes decía siempre el número del himno).
+  check('la cabecera de «Letras sin música» dice «Diapositiva 2 de 4», igual que el título', await hasta("document.getElementById('air-t').textContent.endsWith('· 2 de 4') && document.querySelector('.air-h .air-t span').textContent.startsWith('Diapositiva 2 de 4 ')"), await subtituloAire());
+  await pulsar('.lthumb[data-i="2"]');
+  check('… y con la siguiente, «3 de 4»', await hasta("document.getElementById('air-t').textContent.endsWith('· 3 de 4') && document.querySelector('.air-h .air-t span').textContent.startsWith('Diapositiva 3 de 4 ')"), await subtituloAire());
+  const letraOrden = (await m.accion(cookie, 'order.add', { kind: 'lyrics', data: { number: 9 } })).body.result;
+  await m.accion(cookie, 'order.show', { id: letraOrden.id, step: 3 });
+  check('… y dentro del orden, igual: «Diapositiva 4 de 4 · del orden»', await hasta("document.querySelector('.air-h .air-t span').textContent === 'Diapositiva 4 de 4 · del orden'"), await subtituloAire());
+  await m.accion(cookie, 'order.remove', { id: letraOrden.id });
   await pulsar('[data-vista="categorias"]');
   check('… «Categorías»: cabeceras plegables con su rango y su cuenta, y la sección encima', await hasta("document.querySelectorAll('#r-panel .hcat-h[aria-expanded]').length > 1 && /\\d{3}/.test(document.querySelector('#r-panel .hcat-h .num')?.textContent || '') && document.querySelector('#r-panel .hcat-sec')"));
   const abiertasAntes = await run("return document.querySelectorAll('#r-panel .hcat-h[aria-expanded=\"true\"]').length");
@@ -874,6 +937,7 @@ try {
   check('… y en la última no hay después', await hasta("document.querySelector('#r-zona .sth[data-dir=\"1\"]')?.disabled"));
   await pulsar('#r-zona .sth[data-dir="-1"]');
   check('… «Antes» vuelve a la anterior', await hastaQue((s) => s.projection.item?.kind === 'slides' && s.projection.item.source?.step === 1));
+  check('la cabecera de una presentación dice por cuál diapositiva va (2 de 3)', await hasta("document.getElementById('air-t').textContent.endsWith('2 de 3') && document.querySelector('.air-h .air-t span').textContent.startsWith('Diapositiva 2 de 3')"), await subtituloAire());
 
   paso = 'Textos';
   await pulsar('[data-modulo="textos"]');
@@ -908,6 +972,7 @@ try {
   check('… y «Eliminar» lo quita (texts.remove)', await hastaQue((s) => s.texts.list.length === 1));
   await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
   await hastaQue(enAireTipo('verses'));
+  await sleep(500); // el panel se repinta con lo que llega de capas y de lo al aire: el foco, después
   await run("document.querySelector('#r-panel .prow').focus(); return true;");
   await tecla('Enter');
   check('Textos: Intro sobre un texto de la lista lo proyecta', await hastaQue(enAireTipo('text')));
@@ -1164,6 +1229,8 @@ try {
   check('… (Espacio)', await run(`return ${MARCADOS}.length === 0`));
   await tecla('a', { ctrl: true });
   check('… Ctrl+A elige todo', await run(`return ${MARCADOS}.length === ${UTILES.length}`));
+  // El aviso para lectores de pantalla («N elegidos», «Elegido: …») dice su texto y no se ve: 1 × 1 px, recortado, y ningún texto suelto igual a la vista.
+  check('el aviso para lectores de pantalla se dice y no se ve en esta pestaña', await hasta("document.getElementById('aviso').textContent.includes('elegido')") && await run("const a = document.getElementById('aviso'); const r = a.getBoundingClientRect(); return a.classList.contains('sr') && r.width <= 1 && r.height <= 1 && getComputedStyle(a).clip !== 'auto' && ![...document.querySelectorAll('body *')].some((e) => !e.closest('.sr') && e.childElementCount === 0 && /^(Elegido|\\d+ elegidos?)$/.test(e.textContent.trim()) && e.closest('.ex-foot') === null && e.offsetParent !== null)"), await run("const a = document.getElementById('aviso'); const r = a.getBoundingClientRect(); return { texto: a.textContent, clase: a.className, r: [r.left, r.top, r.width, r.height], clip: getComputedStyle(a).clip }"));
   await tecla('ArrowRight');
   check('… la rejilla es una sola parada de Tab y las flechas la recorren', await run("const f = document.activeElement; return document.querySelectorAll('.xgrid [tabindex=\"0\"]').length === 1 && f.classList.contains('fcell') && f !== document.querySelector('.xgrid .fcell')"));
   // Importar, con el servidor de verdad: 2 fotos y un video a Medios (con su avance), «Ver en Medios» los muestra elegidos, y una
@@ -1174,9 +1241,11 @@ try {
   if (conFfmpeg) await clicEn('Bienvenida.mp4', MOD.meta);
   const idsMedios = (s) => ['images', 'videos', 'audios'].flatMap((k) => s.media[k].map((x) => x.id));
   const antesMedios = idsMedios(await estado());
-  await run("window.__avance = false; new MutationObserver(() => { if (document.querySelector('.ex-foot [role=\"progressbar\"]')) window.__avance = true; }).observe(document.querySelector('.ex-foot'), { childList: true, subtree: true }); return true;");
+  await run("window.__avance = false; window.__orig = 0; const pie = document.querySelector('.ex-foot'); new MutationObserver(() => { if (pie.querySelector('[role=\"progressbar\"]')) window.__avance = true; window.__orig = Math.max(window.__orig, (pie.textContent.match(/el original no se toca/g) || []).length); }).observe(pie, { childList: true, subtree: true }); return true;");
   await pulsar('.ex-foot [data-act="importar-medios"]');
   check('Importar: 2 fotos y un video a Medios muestran su avance y terminan', await hasta("/^Listo/.test(document.querySelector('.ex-foot .pf-t b')?.textContent || '')", 30000) && await run('return window.__avance === true'), await run("return document.querySelector('.ex-foot').textContent"));
+  check('… el pie dice «el original no se toca» una sola vez, antes, durante y al terminar', await run("return window.__orig === 1 && (document.querySelector('.ex-foot').textContent.match(/el original no se toca/g) || []).length === 1"), await run('return window.__orig'));
+  check('… y al terminar, la elección se vacía y el pie dice «Listo» con «Ver en Medios»', await run(`return ${MARCADOS}.length === 0 && /^Listo/.test(document.querySelector('.ex-foot .pf-t b').textContent) && Boolean(document.querySelector('.ex-foot [data-act="ver-medios"]')) && !/elegido/.test(document.querySelector('.ex-foot').textContent)`), await run("return document.querySelector('.ex-foot').textContent"));
   const nuevosMedios = await hastaQue((st) => idsMedios(st).length >= antesMedios.length + (conFfmpeg ? 3 : 2), 20000);
   check('… quedan en Medios y los originales no se tocaron', nuevosMedios && fs.existsSync(path.join(FOTOS, 'Alabanza.png')) && fs.existsSync(path.join(FOTOS, 'Cena.png')));
   const nuevoId = idsMedios(await estado()).filter((id) => !antesMedios.includes(id));
@@ -1442,6 +1511,10 @@ try {
   // Un título largo: la mitad de la fila, como mínimo.
   const largo = (await m.accion(cookie, 'texts.save', { style: 'normal', text: 'Culto de acción de gracias por los cincuenta años de nuestra iglesia en la ciudad\n\nSegunda parte', author: '' })).body.result?.id;
   await m.accion(cookie, 'projection.show', { kind: 'text', data: { id: largo }, step: 0 });
+  check('la cabecera de un texto de dos partes dice «Parte 1 de 2»', await hasta("document.querySelector('.air-h .air-t span').textContent.startsWith('Parte 1 de 2')"), await subtituloAire());
+  await m.accion(cookie, 'projection.show', { kind: 'text', data: { id: largo }, step: 1 });
+  check('… y con la segunda, «Parte 2 de 2»', await hasta("document.querySelector('.air-h .air-t span').textContent.startsWith('Parte 2 de 2')"), await subtituloAire());
+  await m.accion(cookie, 'projection.show', { kind: 'text', data: { id: largo }, step: 0 });
   await tamano(1024, 700);
   check('Cabecera: con un título largo, a 1024 ocupa al menos la mitad de la fila y las píldoras se hacen icono', await hasta("(() => { const c = document.querySelector('.air-h'); const t = c.querySelector('.air-t'); return t.getBoundingClientRect().width >= c.clientWidth / 2 - 2 && c.querySelector('.status').dataset.nivel === '2'; })()"),
     await run("const c = document.querySelector('.air-h'); return { t: c.querySelector('.air-t').getBoundingClientRect().width, c: c.clientWidth, nivel: c.querySelector('.status').dataset.nivel }"));
@@ -1653,6 +1726,8 @@ try {
       ['explorador', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}`],
       ['explorador-elegidas', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}; for (const c of [...document.querySelectorAll('.xgrid .fcell[data-tipo="imagen"]')].slice(0, 3)) c.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, metaKey: true }))`],
       ['explorador-disco', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}; [...document.querySelectorAll('.ex-side [data-grupo="discos"] .place')].find((p) => p.textContent.includes('MANNACAPT'))?.click(); await new Promise((r) => setTimeout(r, 900))`],
+      // Tras importar: la elección vacía y el pie en «Listo» con «Ver en Medios».
+      ['explorador-listo', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}; document.querySelector('.xgrid .fcell[data-tipo="imagen"]').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); await new Promise((r) => setTimeout(r, 200)); document.querySelector('.ex-foot [data-act="importar-medios"]').click(); for (let i = 0; i < 100 && !/^Listo/.test(document.querySelector('.ex-foot .pf-t b')?.textContent || ''); i += 1) await new Promise((r) => setTimeout(r, 100))`],
       ['explorador-lista', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); if (document.querySelector('.xgrid')?.dataset.vista !== 'lista') document.querySelector('[data-act="vista"]').click(); for (const c of [...document.querySelectorAll('.xgrid .fcell[data-tipo="imagen"]')].slice(1, 3)) c.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, metaKey: true }))`],
       ['navegador', 'pestana=navegador', ''],
       ['himno', 'pestana=control&modulo=himnario', '', himno],

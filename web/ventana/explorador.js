@@ -163,9 +163,10 @@ export function createExplorador({ abrirMedios, alConectar }) {
   }
   const elegirTodo = () => { elegidos = new Set(filas.filter(util).map((f) => f.nombre)); marcar(); say(`${plural(elegidos.size, 'elegido', 'elegidos')}`); };
   const quitarEleccion = () => { elegidos = new Set(); ancla = null; marcar(); };
+  const pintarMarcas = () => grid.querySelectorAll('.fcell[aria-pressed]').forEach((c) => c.setAttribute('aria-pressed', String(elegidos.has(c.dataset.nombre))));
   function marcar() {
     if (importando?.fin) importando = null;
-    grid.querySelectorAll('.fcell[aria-pressed]').forEach((c) => c.setAttribute('aria-pressed', String(elegidos.has(c.dataset.nombre))));
+    pintarMarcas();
     pintarPie();
   }
   const bajo = (ev) => ev.target.closest('.fcell') && filas.find((f) => f.nombre === ev.target.closest('.fcell').dataset.nombre);
@@ -200,7 +201,7 @@ export function createExplorador({ abrirMedios, alConectar }) {
     if (!importando?.tarea || importando.fin) return;
     const j = (state.jobs?.list || []).find((x) => x.id === importando.tarea);
     if (j?.state === 'error') Object.assign(importando, { fin: 'error', error: j.error || 'No se pudo importar.' });
-    else if (j?.state === 'done' || (!j && Date.now() - importando.t0 > 3000)) importando.fin = 'listo';
+    else if (j?.state === 'done' || (!j && Date.now() - importando.t0 > 3000)) { importando.fin = 'listo'; elegidos = new Set(); ancla = null; pintarMarcas(); } // terminó bien: la elección ya cumplió
     else importando.p = j?.progress == null ? null : Math.round(j.progress * 100);
     pintarPie();
   }
@@ -294,6 +295,7 @@ export function createExplorador({ abrirMedios, alConectar }) {
     const original = 'Importar copia: el original no se toca.';
     let titulo;
     let sub;
+    let nota = null; // «el original no se toca», una sola vez en el pie
     let barraNodo = null;
     let botones;
     const imp = importando;
@@ -319,9 +321,9 @@ export function createExplorador({ abrirMedios, alConectar }) {
         : [h('button', { type: 'button', class: 'btn btn-acc', dataset: { act: 'importar-medios' }, disabled: true }, ic('download-simple'), DESTINOS.medios)];
       if (imp?.fin === 'error' && verMedios(imp, false)) botones.unshift(verMedios(imp));
       if (sel.length) botones.unshift(h('button', { type: 'button', class: 'btn btn-soft sm', dataset: { act: 'quitar-eleccion' }, onclick: quitarEleccion }, 'Quitar la elección'));
-      sub = sel.length ? sub : sub;
+      if (sel.length || imp) nota = original;
     }
-    repintar(foot, h('div', { class: 'pf-t', 'aria-live': 'polite' }, h('b', {}, titulo), h('span', {}, sub), sel.length || imp ? h('span', { class: 'ex-orig' }, original) : null, barraNodo),
+    repintar(foot, h('div', { class: 'pf-t', 'aria-live': 'polite' }, h('b', {}, titulo), h('span', {}, sub), nota && h('span', { class: 'ex-orig' }, nota), barraNodo),
       h('div', { class: 'ex-acc' }, ...botones));
   }
 
