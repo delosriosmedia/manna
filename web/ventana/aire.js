@@ -18,7 +18,8 @@ import { goToStep } from '/modules/projection/slot.js';
 import { createStage, lightLayer, withOver } from '/modules/projection/stage.js';
 import { readout } from '/modules/time/kind.js';
 import { createBarra } from './barra.js';
-import { ic, marcaAire, repintar, say, tapado, unidad, vigilarTapas } from './piezas.js';
+import { ic, marcaAire, repintar, roving, say, tapado, unidad, vigilarTapas } from './piezas.js';
+import { cuentaDe, itemsReloj } from './tiempo.js';
 
 // Lo que se ve, como lo dice el diseño: «aire», «negro», «fondo», «off» (ninguna pantalla proyecta) o «nada». El rojo, solo con «aire».
 export function modo(p = state.projection) {
@@ -105,7 +106,7 @@ export function createAire({ isLocal, control = () => true }) {
   const vivo = h('div', { class: 'vivo', role: 'group', 'aria-label': 'Mandos de lo que sale' });
   const volw = h('div', { class: 'volw' });
   const teclas = h('div', { class: 'keys', role: 'group', 'aria-label': 'Pantalla' });
-  const pila = h('div', { class: 'pile', role: 'group', 'aria-label': 'Capas, de la de encima a la de abajo' });
+  const pila = h('div', { class: 'pile', role: 'group', 'aria-label': 'Capas, de la de encima a la de abajo', dataset: { roving: 'y' } });
   const fx = h('div', { class: 'fx' }, volw, h('div', { class: 'col' }, teclas, pila));
   const zona = h('section', { class: 'panel zona wide', id: 'r-zona', dataset: { reg: 'zona' }, 'aria-labelledby': 'zona-t' },
     h('h2', { class: 'sr', id: 'zona-t', tabIndex: -1, dataset: { home: '1' } }, 'Mandos de lo que está al aire'), vivo, fx, guarda);
@@ -456,6 +457,25 @@ export function createAire({ isLocal, control = () => true }) {
     if (!opciones.length) { toast('Aún no hay nada que pueda ir en una capa: un reloj, una página web o un texto fijo.'); return; }
     menu(boton, opciones.map((it) => ({ label: it.title, icon: it.icon, note: it.group, onclick: guard(() => action('layers.set', { n, kind: it.kind, data: it.data })) })));
   };
+  // El ⋯ de cada capa con algo: lo de su reloj (si es un temporizador o un cronómetro), poner otra cosa, recargar (solo una
+  // página web) y quitar, que pregunta antes si está a la vista.
+  const capaDe = (n) => (state.layers?.slots || []).find((x) => x.n === n);
+  const relojDe = (s) => (s.kind === 'clock' && s.data?.id ? (state.time?.timers || []).find((t) => t.id === s.data.id) || null : null);
+  function quitar(n) {
+    const quita = guard(() => action('layers.clear', { n }));
+    if (!capaDe(n)?.visible) return quita();
+    const box = dialog(`Quitar la capa ${n}`, h('p', {}, `«${capaDe(n).title}» está a la vista: al quitarla dejará de verse en la pantalla.`),
+      h('div', { class: 'row', style: 'justify-content: flex-end;' }, h('button', { type: 'button', class: 'btn', onclick: () => box.close() }, 'Cancelar'),
+        h('button', { type: 'button', class: 'btn danger', dataset: { act: 'quitar-capa' }, onclick: async () => { await quita(); box.close(); } }, 'Quitar')));
+  }
+  const opcionesCapa = (boton, s) => menu(boton, [
+    ...(relojDe(s) ? [...itemsReloj(relojDe(s)), '-'] : []),
+    { label: 'Poner otra cosa', icon: 'stack', onclick: () => poner(pila.querySelector(`[data-act="capa-mas"][data-capa="${s.n}"]`) || boton, s.n) },
+    s.kind === 'web' && { label: 'Recargar', icon: 'arrow-clockwise', note: 'la carga otra vez desde el principio', onclick: guard(() => action('layers.reload', { n: s.n })) },
+    '-',
+    { label: 'Quitar', icon: 'trash', onclick: () => quitar(s.n) },
+  ]);
+  const cuentaCapa = (s) => cuentaDe(s.data?.id ? {} : { type: 'hora', format: s.data?.format }, relojDe(s));
   function pintarPila() {
     const p = state.projection || {};
     const slots = [...(state.layers?.slots || [])].sort((a, b) => b.n - a.n);
@@ -464,19 +484,34 @@ export function createAire({ isLocal, control = () => true }) {
       : p.mode === 'clear' && p.item ? [ic('selection-background'), h('span', { class: 'ell' }, 'Solo fondo ', h('em', {}, `· sin ${titulo}`))]
         : !p.item ? [ic('selection-background'), h('span', { class: 'ell' }, 'Nada al aire ', h('em', {}, '· se ve el fondo'))]
           : [h('span', { class: modo(p) === 'aire' ? 'dot' : 'dot off', 'aria-hidden': 'true' }), h('span', { class: 'ell' }, 'Al aire ', h('em', {}, `· ${titulo}`))];
-    repintar(pila, ...slots.map((s) => (s.kind
-      ? h('button', {
+    // Lo que no anda se dice con texto, no solo con color: una página que espera a que su dirección conteste, o algo que ya no está.
+    // [lo que cabe en la fila, lo entero para su ayuda y el lector de pantalla]
+    const aviso = (s) => (!s.content ? ['Pon otra', 'Ya no está: pon otra cosa'] : s.ready === false ? ['Esperando', 'Esperando a que la página conteste'] : null);
+    repintar(pila, ...slots.map((s) => h('div', { class: 'lw', dataset: { n: String(s.n) } }, s.kind
+      ? [h('button', {
         type: 'button', class: 'lay', role: 'switch', 'aria-checked': String(Boolean(s.visible)), dataset: { capa: String(s.n) },
-        'aria-label': `Capa ${s.n}${s.n === 4 ? ', encima de todo' : ''}: ${s.title}`,
-        title: `Capa ${s.n}: ${s.title}. ${s.visible ? 'A la vista: un toque la apaga' : 'Apagada: un toque la enciende'}`,
+        'aria-label': `Capa ${s.n}${s.n === 4 ? ', encima de todo' : ''}: ${s.title}${aviso(s) ? `. ${aviso(s)[1]}` : ''}`,
+        title: `Capa ${s.n}: ${s.title}. ${aviso(s) ? `${aviso(s)[1]}. ` : ''}${s.visible ? 'A la vista: un toque la apaga' : 'Apagada: un toque la enciende'}`,
         onclick: guard(() => action('layers.visible', { n: s.n, visible: !s.visible })),
       }, h('span', { class: 'n' }, String(s.n)),
-      h('span', { class: 'lb' }, h('b', {}, s.title), h('small', {}, !s.content ? 'Ya no está: pon otra cosa' : s.ready === false ? 'Esperando a que la página conteste' : kindOf(s.kind)?.label || '')),
-      h('span', { class: 'swt', 'aria-hidden': 'true' }, s.visible ? 'Se ve' : 'Oculta'), h('span', { class: 'sw', 'aria-hidden': 'true' }))
+      h('span', { class: 'lb' }, h('b', {}, s.title),
+        aviso(s) ? h('small', { class: 'si aviso' }, ic('warning'), aviso(s)[0])
+          : s.kind === 'clock' ? h('small', { class: 'si', dataset: { cuenta: String(s.n) } }, cuentaCapa(s))
+            : h('small', {}, kindOf(s.kind)?.label || '')),
+      h('span', { class: 'swt', 'aria-hidden': 'true' }, s.visible ? 'Se ve' : 'Oculta'), h('span', { class: 'sw', 'aria-hidden': 'true' })),
+      h('button', { type: 'button', class: 'rb sm ghost lay-mas x', tabIndex: -1, dataset: { act: 'capa-mas', capa: String(s.n) }, 'aria-haspopup': 'menu', 'aria-label': `Opciones de la capa ${s.n}: ${s.title}`, title: 'Más: otra cosa, recargar, quitar', onclick: (ev) => opcionesCapa(ev.currentTarget, s) }, ic('dots-three'))]
       : h('button', { type: 'button', class: 'lay empty', dataset: { capa: String(s.n), act: 'poner' }, 'aria-haspopup': 'menu', 'aria-label': `Capa ${s.n}: vacía. Poner algo`, title: `Capa ${s.n}: vacía. Un toque para poner algo`, onclick: (e) => poner(e.currentTarget, s.n) },
         h('span', { class: 'n' }, String(s.n)), h('span', { class: 'lb' }, h('b', {}, 'Vacía · poner algo'), h('small', {}, 'Un reloj, un texto fijo, una página…')), h('span', { class: 'add' }, ic('plus'))))),
     h('div', { class: 'base', role: 'note', 'aria-label': 'Debajo de todas las capas' }, ...base));
+    roving(fx);
   }
+  // La tecla de menú (o Mayús+F10) abre el ⋯ de la capa con el foco: el ⋯ no es una parada de Tab (una por lista).
+  pila.addEventListener('keydown', (ev) => {
+    const mas = (ev.key === 'ContextMenu' || (ev.key === 'F10' && ev.shiftKey)) && ev.target.closest?.('.lw')?.querySelector('.lay-mas');
+    if (mas) { ev.preventDefault(); mas.click(); }
+  });
+  // La cuenta de los relojes que están en una capa, con el reloj del servidor y no contando aquí.
+  setInterval(() => { for (const c of pila.querySelectorAll('[data-cuenta]')) { const s = capaDe(Number(c.dataset.cuenta)); if (s) c.textContent = cuentaCapa(s); } }, 250);
 
   // ---- Los mandos sobre la vista: reproducir y pausar y el avance de lo que suena (video, YouTube, audio, himno) ----
   // Son los nodos de clipControls (projection/clip.js), que los sigue gobernando: se mudan de sus mandos a la vista, no se

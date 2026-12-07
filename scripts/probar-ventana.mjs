@@ -271,7 +271,7 @@ try {
   await m.accion(cookie, 'layers.set', { n: 1, kind: 'clock', data: { type: 'hora' }, visible: true });
   await m.accion(cookie, 'layers.set', { n: 3, kind: 'clock', data: { type: 'hora' }, visible: true });
   await hasta("document.querySelector('.lay[data-capa=\"3\"][aria-checked]')");
-  check('la pila de capas va de la 4 (encima) a la 1, y debajo lo que está al aire', await run("return [...document.querySelectorAll('#r-zona .pile > .lay')].map((e) => e.dataset.capa).join() === '4,3,2,1' && document.querySelector('#r-zona .pile > :last-child').classList.contains('base') && document.querySelector('#r-zona .base').textContent.includes('Juan 3:17')"));
+  check('la pila de capas va de la 4 (encima) a la 1, y debajo lo que está al aire', await run("return [...document.querySelectorAll('#r-zona .pile .lay')].map((e) => e.dataset.capa).join() === '4,3,2,1' && document.querySelector('#r-zona .pile > :last-child').classList.contains('base') && document.querySelector('#r-zona .base').textContent.includes('Juan 3:17')"));
   for (const n of [1, 3]) {
     await pulsar(`.lay[data-capa="${n}"]`);
     check(`el interruptor de la capa ${n} la apaga (layers.visible)`, await hastaQue((s) => s.layers.slots[n - 1].visible === false) && await hasta(`document.querySelector('.lay[data-capa="${n}"]')?.getAttribute('aria-checked') === 'false'`));
@@ -877,9 +877,13 @@ try {
   await pulsar('[data-modulo="textos"]');
   await pulsar('[data-act="nuevo"]');
   await hasta("document.getElementById('t-texto')");
+  const guardarOff = "document.querySelector('[data-act=\"guardar\"]').disabled";
+  check('Textos: «Guardar» está desactivado mientras no hay cambios sin guardar', await run(`return ${guardarOff}`));
   await escribir('#t-texto', 'Bienvenidos a casa\n\nHoy celebramos juntos');
+  check('… y se activa al cambiar algo', await run(`return !${guardarOff}`));
   await pulsar('[data-act="guardar"]');
   check('Textos: escribir y «Guardar» (texts.save)', await hastaQue((s) => s.texts.list.length === 1));
+  check('… y «Guardar» vuelve a desactivarse al guardar', await hasta(guardarOff));
   check('… con sus dos partes a la vista', await hasta("document.querySelectorAll('#r-panel .txtprev p').length === 2"));
   await pulsar('#r-panel [data-act="proyectar"]');
   check('… «Proyectar» lo pone al aire (text)', await hastaQue(enAireTipo('text')));
@@ -900,6 +904,11 @@ try {
   await hasta("document.querySelector('.modal .btn.danger')");
   await pulsar('.modal .btn.danger');
   check('… y «Eliminar» lo quita (texts.remove)', await hastaQue((s) => s.texts.list.length === 1));
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  await hastaQue(enAireTipo('verses'));
+  await run("document.querySelector('#r-panel .prow').focus(); return true;");
+  await tecla('Enter');
+  check('Textos: Intro sobre un texto de la lista lo proyecta', await hastaQue(enAireTipo('text')));
 
   paso = 'Sitios';
   await pulsar('[data-modulo="web"]');
@@ -936,6 +945,132 @@ try {
   check('… y «Reiniciar» (time.reset)', await hastaQue((st) => elReloj(st)?.clock?.playing === false || elReloj(st)?.clock?.position === 0), JSON.stringify(elReloj(await estado())?.clock));
   await m.accion(cookie, 'projection.show', { kind: 'clock', data: { type: 'hora' } });
   check('la hora no tiene mandos: lo vivo desaparece', await hasta("document.getElementById('r-zona').classList.contains('sinvivo')"));
+  await m.accion(cookie, 'projection.show', { kind: 'web', data: { id: pagina.id } });
+  await hastaQue(enAireTipo('web'));
+
+  // ---- Tiempo (V10): el módulo, el aspecto con su vista previa y el manejo de las capas en la pila ----
+  paso = 'Tiempo';
+  await pulsar('[data-modulo="tiempo"]');
+  const tm = (st, titulo) => (st.time?.timers || []).find((t) => t.title === titulo);
+  const cnt = (id) => `document.querySelector('#r-panel .prow[data-id="${id}"] .cnt')?.textContent`;
+  const cifras = (js) => `/^\\d+:\\d\\d/.test(${js})`;
+  check('Tiempo: la lista trae la hora y los temporizadores, cada uno con su cuenta en cifras', await hasta(`${cifras(cnt('hora'))} && ${cifras(cnt(reloj))}`));
+  await pulsar('[data-act="nuevo"]');
+  await menuItem('Temporizador nuevo');
+  await hasta("document.getElementById('tm-nombre')");
+  await escribir('#tm-nombre', 'Prédica');
+  await escribir('#tm-min', '2');
+  await escribir('#tm-seg', '30');
+  await pulsar('.modal .btn.primary');
+  check('Tiempo: «Temporizador nuevo» lo crea con su duración (time.save)', await hastaQue((s) => tm(s, 'Prédica')?.type === 'timer' && tm(s, 'Prédica').seconds === 150));
+  const predica = tm(await estado(), 'Prédica')?.id;
+  const suyo = (st) => (st.time?.timers || []).find((t) => t.id === predica);
+  check('… su fila muestra 2:30 y queda elegido', await hasta(`${cnt(predica)} === '2:30' && document.querySelector('#r-panel .prow[data-id="${predica}"]').getAttribute('aria-pressed') === 'true'`));
+  await pulsar('[data-act="nuevo"]');
+  await menuItem('Cronómetro nuevo');
+  await hasta("document.getElementById('tm-nombre')");
+  await escribir('#tm-nombre', 'Alabanza');
+  await pulsar('.modal .btn.primary');
+  check('… y «Cronómetro nuevo» (time.save, stopwatch)', await hastaQue((s) => tm(s, 'Alabanza')?.type === 'stopwatch'));
+  const crono = tm(await estado(), 'Alabanza')?.id;
+  await pulsar(`[data-act="reloj-play"][data-id="${predica}"]`);
+  check('… «Empezar» desde la lista (time.start) y la cuenta baja sola, con el reloj del servidor', await hastaQue((s) => suyo(s)?.clock?.playing === true) && await hasta(`${cnt(predica)} !== '2:30'`, 4000), await run(`return ${cnt(predica)}`));
+  await pulsar(`[data-act="mas"][data-id="${predica}"]`);
+  await menuItem('Sumar 1 minuto');
+  check('… «Sumar 1 minuto» desde su ⋯ (time.adjust)', await hastaQue((s) => suyo(s)?.clock?.duration === 210), JSON.stringify(suyo(await estado())?.clock));
+  await pulsar(`[data-act="mas"][data-id="${predica}"]`);
+  await menuItem('Reiniciar');
+  check('… y «Reiniciar» (time.reset)', await hastaQue((s) => suyo(s)?.clock?.playing === false && suyo(s)?.clock?.position === 0), JSON.stringify(suyo(await estado())?.clock));
+  await run(`document.querySelector('#r-panel .prow[data-id="${predica}"]').focus(); return true;`);
+  await tecla('ContextMenu');
+  check('… la tecla de menú abre el ⋯ de la fila con el foco', await hasta("document.querySelector('.menu')"));
+  await tecla('Escape');
+  // El aspecto: se ve en la vista previa (el tipo clock de verdad) y se recuerda.
+  await pulsar(`.prow[data-id="${predica}"]`);
+  await pulsar('[data-aspecto="style:anillo"]');
+  check('Tiempo: cambiar el estilo se ve en la vista previa y este equipo lo recuerda', await hasta("document.querySelector('#r-panel .proj .clk')?.dataset.style === 'anillo'") && await run(`return localStorage.getItem('manna.tiempo.aspecto.${predica}')?.includes('anillo')`));
+  await pulsar('[data-aspecto="size:m"]');
+  await pulsar('[data-aspecto="place:tl"]');
+  await pulsar('[data-aspecto="look:sutil"]');
+  check('… y el tamaño, el sitio y el aspecto también', await hasta("(() => { const c = document.querySelector('#r-panel .proj .clk'); return c?.dataset.size === 'm' && c.dataset.place === 'tl' && c.dataset.look === 'sutil'; })()"));
+  check('… los cinco estilos, los tres tamaños, los nueve sitios y los dos aspectos están a la mano', await run("return document.querySelectorAll('[data-aspecto^=\"style:\"]').length === 5 && document.querySelectorAll('[data-aspecto^=\"size:\"]').length === 3 && document.querySelectorAll('[data-aspecto^=\"place:\"]').length === 9 && document.querySelectorAll('[data-aspecto^=\"look:\"]').length === 2"));
+  await pulsar('#r-panel [data-act="proyectar"]');
+  check('… «Proyectar» lo pone al aire con ese aspecto en su data (projection.show, clock)', await hastaQue((s) => s.projection.item?.kind === 'clock' && s.projection.item.id === predica && s.projection.item.style === 'anillo' && s.projection.item.size === 'm'), JSON.stringify((await aire()).item));
+  const nAntesOrden = (await estado()).order.items.length;
+  await pulsar('#r-panel [data-act="alorden"]');
+  check('… «Añadir al orden» lo pone al final (order.add)', await hastaQue((s) => s.order.items.length === nAntesOrden + 1 && s.order.items.at(-1).kind === 'clock'));
+  await m.accion(cookie, 'order.remove', { id: (await estado()).order.items.at(-1).id });
+  await pulsar('.prow[data-id="hora"]');
+  await pulsar('[data-aspecto="format:24"]');
+  check('Tiempo: la hora se ve en 24 h (sin «a. m.») y en 12 h (con ella)', await hasta(`!/m\\./.test(${cnt('hora')})`) && await (async () => { await pulsar('[data-aspecto="format:12"]'); return hasta(`/m\\./.test(${cnt('hora')})`); })());
+  await pulsar(`.prow[data-id="${predica}"]`);
+  // Poner en una capa y manejarlo desde la pila.
+  await pulsar('#r-panel [data-act="capa"]');
+  await menuItem('Capa 4');
+  check('Capas: «Poner en una capa» lo pone en la 4 (layers.set)', await hastaQue((s) => s.layers.slots[3]?.kind === 'clock' && s.layers.slots[3].data?.id === predica));
+  await m.accion(cookie, 'layers.visible', { n: 4, visible: true });
+  const mas4 = '[data-act="capa-mas"][data-capa="4"]';
+  check('… su fila de la pila muestra la cuenta en vivo (cifras), sin repetir lo de la lista', await hasta(cifras("document.querySelector('.lay[data-capa=\"4\"] [data-cuenta]')?.textContent")));
+  await pulsar(mas4);
+  await menuItem('Empezar');
+  check('… su ⋯ empieza el temporizador (time.start) y la cuenta de la fila avanza', await hastaQue((s) => suyo(s)?.clock?.playing === true) && await hasta("document.querySelector('.lay[data-capa=\"4\"] [data-cuenta]')?.textContent !== '3:30'", 4000));
+  await pulsar(mas4);
+  await menuItem('Sumar 1 minuto');
+  check('… «Sumar 1 minuto» (time.adjust)', await hastaQue((s) => suyo(s)?.clock?.duration === 270));
+  await pulsar(mas4);
+  await menuItem('Pausar');
+  check('… «Pausar» (time.pause)', await hastaQue((s) => suyo(s)?.clock?.playing === false));
+  await pulsar(mas4);
+  await menuItem('Reiniciar');
+  check('… y «Reiniciar» (time.reset)', await hastaQue((s) => suyo(s)?.clock?.position === 0));
+  check('… la pila sigue de la 4 (encima) a la 1, con lo que está al aire debajo', await run("return [...document.querySelectorAll('#r-zona .pile .lay')].map((e) => e.dataset.capa).join() === '4,3,2,1' && document.querySelector('#r-zona .pile > :last-child').classList.contains('base')"));
+  await pulsar(mas4);
+  await menuItem('Quitar');
+  check('… «Quitar» pregunta antes si está a la vista y no la quita todavía', await hasta("document.querySelector('.modal [data-act=\"quitar-capa\"]')") && (await estado()).layers.slots[3].kind === 'clock');
+  await pulsar('.modal [data-act="quitar-capa"]');
+  check('… y la quita al confirmar (layers.clear)', await hastaQue((s) => !s.layers.slots[3].kind));
+  await m.accion(cookie, 'layers.set', { n: 3, kind: 'clock', data: { type: 'hora' }, visible: false });
+  await hasta('document.querySelector(\'.lay[data-capa="3"]\')?.getAttribute(\'aria-checked\') === \'false\'');
+  await pulsar('[data-act="capa-mas"][data-capa="3"]');
+  await menuItem('Quitar');
+  check('… una capa apagada se quita sin preguntar', await hastaQue((s) => !s.layers.slots[2].kind) && await run("return !document.querySelector('.modal')"));
+  // Una página: «Recargar» (layers.reload) y el aviso de que su dirección no contesta.
+  const efimero = http.createServer((req, res) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end('<!doctype html><title>Efímera</title><body>Efímera</body>'); });
+  await new Promise((ok) => { efimero.listen(0, '127.0.0.1', ok); });
+  const sePerdio = (await m.accion(cookie, 'web.add', { url: `http://127.0.0.1:${efimero.address().port}/ok`, name: 'Se va' })).body.result;
+  await m.accion(cookie, 'layers.set', { n: 3, kind: 'web', data: { id: sePerdio.id }, visible: true });
+  await hastaQue((s) => s.layers.slots[2].ready === true);
+  const uid0 = (await estado()).layers.slots[2].uid;
+  await pulsar('[data-act="capa-mas"][data-capa="3"]');
+  await menuItem('Recargar');
+  check('Capas: «Recargar» una página (layers.reload) la carga otra vez', await hastaQue((s) => s.layers.slots[2].uid !== uid0));
+  await pulsar('[data-act="capa-mas"][data-capa="1"]');
+  check('… y «Recargar» no se ofrece en lo que no es una página web', await hasta("document.querySelector('.menu')") && await run("return ![...document.querySelectorAll('.menu button')].some((b) => b.textContent.includes('Recargar'))"));
+  await tecla('Escape');
+  efimero.close();
+  efimero.closeAllConnections();
+  await m.accion(cookie, 'layers.reload', { n: 3 });
+  check('… una página que espera porque su dirección no contesta lo dice en su fila, con texto', await hasta("document.querySelector('.lay[data-capa=\"3\"] .aviso')?.textContent.includes('Esperando') && document.querySelector('.lay[data-capa=\"3\"]').title.includes('Esperando a que la página conteste')"), await run("return document.querySelector('.lay[data-capa=\"3\"]')?.textContent"));
+  const efimeroTexto = (await m.accion(cookie, 'texts.save', { style: 'fixed', text: 'Se quitará', author: '' })).body.result?.id;
+  await m.accion(cookie, 'layers.set', { n: 2, kind: 'fixed', data: { id: efimeroTexto }, visible: true });
+  await m.accion(cookie, 'texts.remove', { id: efimeroTexto });
+  check('… y lo que ya no está también', await hasta("document.querySelector('.lay[data-capa=\"2\"] .aviso') && document.querySelector('.lay[data-capa=\"2\"]').textContent.includes('Ya no está')"), await run("return document.querySelector('.lay[data-capa=\"2\"]')?.textContent"));
+  for (const n of [2, 3]) await m.accion(cookie, 'layers.clear', { n });
+  await m.accion(cookie, 'web.remove', { id: sePerdio.id });
+  // Intro sobre un reloj de la lista lo proyecta; ⋯ → «Eliminar» pregunta antes.
+  await m.accion(cookie, 'projection.show', { kind: 'web', data: { id: pagina.id } });
+  await hastaQue(enAireTipo('web'));
+  await run(`document.querySelector('#r-panel .prow[data-id="${reloj}"]').focus(); return true;`);
+  await tecla('Enter');
+  check('Tiempo: Intro sobre un reloj de la lista lo proyecta', await hastaQue((s) => s.projection.item?.kind === 'clock' && s.projection.item.id === reloj));
+  await pulsar(`[data-act="mas"][data-id="${crono}"]`);
+  await menuItem('Eliminar');
+  check('… ⋯ → «Eliminar» pregunta antes', await hasta("document.querySelector('.modal .btn.danger')") && Boolean(tm(await estado(), 'Alabanza')));
+  await pulsar('.modal .btn.danger');
+  check('… y lo quita (time.remove)', await hastaQue((s) => !tm(s, 'Alabanza')));
+  await m.accion(cookie, 'time.remove', { id: predica });
+  check('Tiempo y capas, sin errores de JavaScript', !errores().length, errores());
+  limpiar();
   await m.accion(cookie, 'projection.show', { kind: 'web', data: { id: pagina.id } });
   await hastaQue(enAireTipo('web'));
 
@@ -1360,9 +1495,14 @@ try {
   await run("[...document.querySelectorAll('#res .ri')].find((r) => r.textContent.includes('Anuncios en línea')).click(); return true;");
   check('… y un Sitio, igual', await hasta(`document.querySelector('[data-modulo="web"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#r-panel .prow[data-id="${pagina.id}"]')?.getAttribute('aria-pressed') === 'true'`));
   await buscarEn('ofrenda');
-  await hasta("[...document.querySelectorAll('#res .ri')].some((r) => r.textContent.includes('Intro lo proyecta'))");
-  await run("[...document.querySelectorAll('#res .ri')].find((r) => r.textContent.includes('Intro lo proyecta')).click(); return true;");
-  check('… y lo proyecta, sin saltar a Atajos', await hastaQue(enAireTipo('clock')) && await run("return document.querySelector('[data-modulo=\"atajos\"]').getAttribute('aria-pressed') === 'false' && !document.getElementById('buscar').open"));
+  const filaReloj = "[...document.querySelectorAll('#res .ri')].find((r) => r.textContent.includes('Temporizador'))";
+  await hasta(filaReloj);
+  await run(`${filaReloj}.click(); return true;`);
+  check('… y un reloj abre Tiempo con ese reloj elegido, sin proyectarlo', await hasta(`document.querySelector('[data-modulo="tiempo"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#r-panel .prow[data-id="${reloj}"]')?.getAttribute('aria-pressed') === 'true' && !document.getElementById('buscar').open`) && (await aire()).item?.kind !== 'clock');
+  await buscarEn('ofrenda');
+  await hasta(filaReloj);
+  await run(`${filaReloj}.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })); return true;`);
+  check('… y con Mayús lo proyecta, sin saltar a Atajos', await hastaQue(enAireTipo('clock')) && await run("return document.querySelector('[data-modulo=\"atajos\"]').getAttribute('aria-pressed') === 'false' && !document.getElementById('buscar').open"));
   await m.accion(cookie, 'texts.remove', { id: textoBuscar });
   await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
   await sleep(300);
@@ -1375,6 +1515,14 @@ try {
     // Como en un culto: Juan 3:16 al aire desde el orden, el reloj en la capa 1 y una pantalla de proyección conectada.
     await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
     await m.accion(cookie, 'layers.visible', { n: 1, visible: true });
+    // La pila de capas (V10): la hora en la 1, un temporizador que corre en la 3 y, en la 4, un texto fijo que ya no está.
+    const predicador = (await m.accion(cookie, 'time.save', { type: 'timer', title: 'Predicador', seconds: 1800 })).body.result?.id;
+    const fijoPerdido = (await m.accion(cookie, 'texts.save', { style: 'fixed', text: 'Culto en vivo', author: '' })).body.result?.id;
+    for (const n of [2, 3, 4]) await m.accion(cookie, 'layers.clear', { n });
+    await m.accion(cookie, 'layers.set', { n: 3, kind: 'clock', data: { id: predicador }, visible: true });
+    await m.accion(cookie, 'layers.set', { n: 4, kind: 'fixed', data: { id: fijoPerdido }, visible: true });
+    await m.accion(cookie, 'texts.remove', { id: fijoPerdido });
+    await m.accion(cookie, 'time.start', { id: predicador });
     await m.accion(cookie, 'projection.volume', { volume: 0.8 });
     await chrome.send('Target.createTarget', { url: `${m.url}/proyeccion`, background: true });
     await sleep(1500);
@@ -1439,6 +1587,9 @@ try {
       ['medios-deck', 'pestana=control&modulo=medios', `${MEDIOS_CUADRICULA}; document.querySelector('[data-category=""]')?.click(); document.querySelector('.msec[aria-label="Presentaciones"] .mcard')?.click()`],
       ['medios-lista', 'pestana=control&modulo=medios', `document.querySelector('[data-category=""]')?.click(); if (!document.querySelector('.msecs[data-vista="lista"]')) document.querySelector('[data-act="vista"]')?.click(); document.querySelector('.msec[aria-label="Videos"] .mcard')?.click()`],
       ['textos', 'pestana=control&modulo=textos', "document.querySelector('#r-panel .prow')?.click()"],
+      // Tiempo: un temporizador elegido, con su aspecto a la vista; y la pila de capas con un reloj que corre y un aviso.
+      ['tiempo', 'pestana=control&modulo=tiempo', `document.querySelector('#r-panel .prow[data-id="${reloj}"]')?.click()`],
+      ['pila-capas', 'pestana=control&modulo=orden', ''],
       ['sitios', 'pestana=control&modulo=web', "document.querySelector('#r-panel .prow')?.click()"],
       ['atajos', 'pestana=control&modulo=atajos', ''],
       ['ajustes', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click()"],

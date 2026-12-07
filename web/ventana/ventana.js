@@ -1,7 +1,7 @@
 // La ventana principal de Manna rust (/ventana): el riel con las tres pestañas (Control, Explorador y Navegador) y los
 // módulos, el panel del módulo abierto, lo que está al aire y su zona de mandos. Diseño: la fusión de la rama
 // ui-prototipos (prototipos/ui-rust/fusion.html, auditada en la ronda 3); tarea: odd/tasks/ui-ventana.md.
-// Encargo 1: Orden, Biblia y Buscar. Encargo 2: Himnario, Medios, Textos, Sitios, Atajos, Ajustes, el Navegador (E7) y
+// Encargo 1: Orden, Biblia y Buscar. Encargo 2: Himnario, Medios, Textos, Sitios, Tiempo (V10), Atajos, Ajustes, el Navegador (E7) y
 // el Explorador (E8: lugares, discos y favoritos, y su importación a Medios). La interfaz anterior (/control) sigue igual en su dirección.
 import { action, connect, onConnection, reconnect, state, subscribe } from '/core/api.js';
 import { watchBlocked } from '/core/blocked.js';
@@ -24,6 +24,7 @@ import { createMedios } from './medios.js';
 import { createNavegador } from './navegador.js';
 import { createSitios } from './sitios.js';
 import { createTextos } from './textos.js';
+import { createTiempo } from './tiempo.js';
 import { createOrden } from './orden.js';
 import { cortados, ic, repintar, rove } from './piezas.js';
 
@@ -41,6 +42,7 @@ const MODULES = [
   { id: 'medios', name: 'Medios', full: 'Medios', icon: 'images' },
   { id: 'textos', name: 'Textos', full: 'Textos', icon: 'quotes' },
   { id: 'web', name: 'Sitios', full: 'Sitios web guardados', icon: 'globe' },
+  { id: 'tiempo', name: 'Tiempo', full: 'Tiempo', icon: 'timer' },
   { id: 'atajos', name: 'Atajos', full: 'Atajos', icon: 'star' },
 ];
 const S = { tab: 'control', module: prefs.get('ventana.modulo', 'orden'), tema: prefs.get('ventana.tema', 'sistema') };
@@ -56,14 +58,15 @@ const medios = createMedios({ abrir, can });
 const textos = createTextos({ abrir, can });
 const navegador = createNavegador({ activa: () => S.tab === 'navegador', abrirMedios: (id) => { openModule('medios'); if (id) medios.ir(id); } });
 const web = createSitios({ abrir, can, abrirEnNavegador: (url) => { setTab('navegador'); navegador.abrirUrl(url); } });
+const tiempo = createTiempo({ abrir, can });
 const atajos = createAtajos();
 const explorador = createExplorador({ abrirMedios: (id) => { openModule('medios'); if (id) medios.ir(id); },
   // Un disco nuevo, desde cualquier pestaña menos la del Explorador (ahí ya se ve aparecer en su lista).
   alConectar: (d) => { if (S.tab === 'explorador') return; disco = d; descartados.delete(`disco:${d.id}`); pintarAvisos(); setTimeout(() => { if (disco === d) { disco = null; pintarAvisos(); } }, 10_000); } });
 let disco = null; // el último disco que se conectó y aún se avisa
-const LISTOS = { orden, biblia, himnario, medios, textos, web, atajos };
+const LISTOS = { orden, biblia, himnario, medios, textos, web, tiempo, atajos };
 const buscar = createBuscar({ abrir, preparar: (id) => orden.preparar(id), irBiblia: (ref, versionId) => biblia.ir(ref, versionId),
-  irHimno: (n) => himnario.ir(n), irMedio: (id) => medios.ir(id), irTexto: (id) => textos.ir(id), irSitio: (id) => web.ir(id) });
+  irHimno: (n) => himnario.ir(n), irMedio: (id) => medios.ir(id), irTexto: (id) => textos.ir(id), irSitio: (id) => web.ir(id), irReloj: (id) => tiempo.ir(id) });
 // Una capa a la vez (D-13): Buscar cierra Ajustes, y Ajustes cierra Buscar.
 const ajustes = createAjustes({ me, puede: can, tema: () => S.tema, setTema: (k) => { S.tema = k; prefs.set('ventana.tema', k); aplicarTema(); escribirHash(); }, alAbrir: () => buscar.cerrar() });
 const abrirBuscar = (letra) => { ajustes.cerrar(); buscar.abrir(letra); };

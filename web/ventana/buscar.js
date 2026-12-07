@@ -3,7 +3,7 @@
 // projection/search.js: la Biblia y el himnario en el servidor, lo demás por el nombre en el estado) y, además, en el
 // orden de hoy. Intro abre lo elegido en su módulo; Mayús+Intro lo proyecta; Ctrl+Intro (o su +) lo añade al final del orden.
 // Lo del orden solo se prepara en el Orden: desde aquí nunca se proyecta (A-9). El velo cubre solo el panel del módulo: lo que
-// está al aire sigue a la vista (A-22). Tiempo no tiene módulo en la ventana: su Intro lo proyecta (la fila lo dice).
+// está al aire sigue a la vista (A-22).
 import { action, state } from '/core/api.js';
 import { guard, h, marked } from '/core/dom.js';
 import { prefs } from '/core/prefs.js';
@@ -13,9 +13,9 @@ import { ic, kindIco, say } from './piezas.js';
 const PAUSA_MS = 150;
 const fold = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 // En qué módulo de la ventana se abre cada tipo; un himno o un medio queda elegido allí.
-const MODULO = { verses: 'biblia', compare: 'biblia', song: 'himnario', lyrics: 'himnario', image: 'medios', video: 'medios', audio: 'medios', youtube: 'medios', slides: 'medios', text: 'textos', web: 'web' };
+const MODULO = { verses: 'biblia', compare: 'biblia', song: 'himnario', lyrics: 'himnario', image: 'medios', video: 'medios', audio: 'medios', youtube: 'medios', slides: 'medios', text: 'textos', web: 'web', clock: 'tiempo' };
 
-export function createBuscar({ abrir, preparar, irBiblia, irHimno, irMedio, irTexto, irSitio }) {
+export function createBuscar({ abrir, preparar, irBiblia, irHimno, irMedio, irTexto, irSitio, irReloj }) {
   const q = h('input', {
     id: 'q', name: 'buscar', placeholder: 'Busca una cita, un himno, un medio o algo del orden…', autocomplete: 'off',
     role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'res', 'aria-autocomplete': 'list', 'aria-label': 'Buscar en todo',
@@ -79,7 +79,7 @@ export function createBuscar({ abrir, preparar, irBiblia, irHimno, irMedio, irTe
         return h('div', { class: 'ri', role: 'option', id: `ri-${n}`, 'aria-selected': String(n === activa), onclick: (e) => abrirResultado(n, e.shiftKey) },
           kindIco(r.kind),
           h('span', { class: 'tt' }, h('b', { class: 'ell' }, r.head || r.title),
-            h('span', { class: 'ell' }, ...(r.text ? marked(r.text, r.marks) : [r.kind === 'clock' ? `${r.subtitle} · Intro lo proyecta` : r.subtitle || '']))),
+            h('span', { class: 'ell' }, ...(r.text ? marked(r.text, r.marks) : [r.subtitle || '']))),
           !r.orden && h('button', { type: 'button', class: 'rb sm ghost', tabIndex: -1, dataset: { act: 'mas' }, 'aria-label': `Añadir «${r.title}» al orden`, title: 'Añadir al final del orden · Ctrl Intro',
             onclick: (e) => { e.stopPropagation(); alOrden(n); } }, ic('list-plus')));
       })))
@@ -106,13 +106,14 @@ export function createBuscar({ abrir, preparar, irBiblia, irHimno, irMedio, irTe
     if (!r) return;
     cerrar();
     if (r.orden) { abrir('orden'); preparar(r.orden); return; }
-    if (ahora || r.kind === 'clock') { guard(() => action('projection.show', { kind: r.kind, data: r.data, step: r.step ?? null }))(); return; }
+    if (ahora) { guard(() => action('projection.show', { kind: r.kind, data: r.data, step: r.step ?? null }))(); return; }
     if (r.kind === 'verses') { abrir('biblia'); irBiblia(r.data.ref, r.data.versionId); return; }
     abrir(MODULO[r.kind] || 'orden');
     if ((r.kind === 'song' || r.kind === 'lyrics') && r.data?.number) irHimno(r.data.number);
     else if (MODULO[r.kind] === 'medios' && r.data?.id) irMedio(r.data.id);
     else if (r.kind === 'text') irTexto(r.data.id);
     else if (r.kind === 'web') irSitio(r.data.id);
+    else if (r.kind === 'clock') irReloj(r.data.id);
   }
   q.addEventListener('keydown', async (e) => {
     if (e.isComposing) return;
