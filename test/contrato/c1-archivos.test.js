@@ -688,7 +688,7 @@ test('lo oculto no entra por enlaces internos, ni por un nombre ni por una marca
   }
 });
 
-test('el perfil real del navegador no aparece y la carpeta personal entera no se marca', rust, async () => {
+test('el perfil real del navegador no aparece y la carpeta personal entera no se marca', favs || rust, async () => {
   const casa = carpetaTemporal('casa-');
   const perfiles = ['Library/WebKit', 'Library/HTTPStorages', 'Library/Caches', 'Library/Application Support', 'AppData/Local'];
   for (const dir of perfiles) {
