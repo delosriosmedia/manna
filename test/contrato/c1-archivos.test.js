@@ -1,9 +1,10 @@
-// Contrato C1: explorador de archivos y memorias USB (solo Manna rust, fase E8).
+// Contrato C1: explorador de archivos, discos externos y favoritos (solo Manna rust, fase E8).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { arrancar, BAJO_PRUEBA } from './arnes.mjs';
@@ -12,6 +13,8 @@ import { sleep } from '../../scripts/lib/chrome.mjs';
 
 const NO_WEB = BAJO_PRUEBA === 'web' && 'Manna web no tiene explorador (nuevo en Manna rust, E8)';
 const parte = (n) => ({ skip: NO_WEB || (BAJO_PRUEBA === 'rust' && `pendiente en Manna rust: E8, parte ${n}`) });
+// Las partes 1 y 2 (lugares, discos, favoritos y recorrer carpetas) ya corren contra Manna rust.
+const rust = { skip: NO_WEB };
 
 const SOLO_VENTANA = 'El explorador solo funciona en la ventana principal de Manna.';
 const SIN_LUGAR = 'Ese lugar ya no está.';
@@ -46,7 +49,7 @@ async function esperar(cumple, ms = 3000, paso = 50) {
   return await cumple();
 }
 
-test('solo la ventana principal puede consultar lugares, listar e importar', parte(2), async (t) => {
+test('solo la ventana principal puede consultar lugares, listar e importar', rust, async (t) => {
   const lugar = carpetaTemporal('ventana-');
   const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
   try {
@@ -101,7 +104,7 @@ test('solo la ventana principal puede consultar lugares, listar e importar', par
   }
 });
 
-test('lo que nunca aparece: carpeta de datos, perfil del navegador y archivos ocultos', parte(2), async () => {
+test('lo que nunca aparece: carpeta de datos, perfil del navegador y archivos ocultos', rust, async () => {
   const lugar = carpetaTemporal('ocultos-');
   const datos = path.join(lugar, 'datos');
   fs.mkdirSync(path.join(datos, 'navegador-proyeccion'), { recursive: true });
@@ -149,7 +152,7 @@ test('lo que nunca aparece: carpeta de datos, perfil del navegador y archivos oc
   }
 });
 
-test('enlaces simbólicos: los que salen del lugar no aparecen ni se abren; los internos sí', parte(2), async (t) => {
+test('enlaces simbólicos: los que salen del lugar no aparecen ni se abren; los internos sí', rust, async (t) => {
   const lugar = carpetaTemporal('enlaces-');
   const exterior = carpetaTemporal('afuera-');
   let m;
@@ -201,7 +204,7 @@ test('enlaces simbólicos: los que salen del lugar no aparecen ni se abren; los 
   }
 });
 
-test('rutas no válidas y lugar o carpeta desconocidos devuelven 400 y 404 con sus textos', parte(2), async () => {
+test('rutas no válidas y lugar o carpeta desconocidos devuelven 400 y 404 con sus textos', rust, async () => {
   const lugar = carpetaTemporal('rutas-');
   const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
   try {
@@ -226,7 +229,7 @@ test('rutas no válidas y lugar o carpeta desconocidos devuelven 400 y 404 con s
   }
 });
 
-test('listar por páginas, tope de 500 y filtro por tipo manteniendo carpetas', parte(2), async () => {
+test('listar por páginas, tope de 500 y filtro por tipo manteniendo carpetas', rust, async () => {
   const lugar = carpetaTemporal('paginas-');
   const carpetas = ['carpeta-b', 'Carpeta-a', 'carpeta-c'];
   for (const c of carpetas) fs.mkdirSync(path.join(lugar, c));
@@ -331,7 +334,7 @@ test('importar copia a Medios, deja el original intacto y valida el destino', pa
   }
 });
 
-test('lugares sin rutas del equipo y nada del explorador en /api/state', parte(1), async () => {
+test('lugares sin rutas del equipo y nada del explorador en /api/state', rust, async () => {
   const base = carpetaTemporal('lugares-');
   const dirA = path.join(base, 'EscritorioPrueba');
   const dirB = path.join(base, 'DescargasPrueba');
@@ -381,7 +384,7 @@ test('lugares sin rutas del equipo y nada del explorador en /api/state', parte(1
   }
 });
 
-test('una memoria de mentira aparece y desaparece en menos de 3 s y avisa solo a la ventana', parte(1), async (t) => {
+test('un disco de mentira aparece y desaparece en menos de 3 s y avisa solo a la ventana', rust, async (t) => {
   if (process.platform !== 'darwin') { t.skip('solo en Mac'); return; }
 
   const tmp = carpetaTemporal('memoria-');
@@ -391,7 +394,7 @@ test('una memoria de mentira aparece y desaparece en menos de 3 s y avisa solo a
   let evVentana;
   let evOtra;
   try {
-    execFileSync('hdiutil', ['create', '-size', '20m', '-fs', 'MS-DOS FAT32', '-volname', 'MANNAPRUEBA', dmg], { stdio: 'ignore' });
+    execFileSync('hdiutil', ['create', '-size', '20m', '-fs', 'ExFAT', '-volname', 'MANNAPRUEBA', dmg], { stdio: 'ignore' });
 
     m = await arrancar({ env: { MANNA_LUGARES: tmp } });
     const cookie = await m.entrar();
@@ -411,7 +414,7 @@ test('una memoria de mentira aparece y desaparece en menos de 3 s y avisa solo a
       const r = await m.pedir('/api/archivos/lugares', { cookie: ventana });
       if (!r.ok) return null;
       const { lugares } = await r.json();
-      return lugares.find((l) => l.nombre === 'MANNAPRUEBA' && l.tipo === 'memoria') || null;
+      return lugares.find((l) => l.nombre === 'MANNAPRUEBA' && l.tipo === 'disco') || null;
     };
 
     const conectada = await esperar(buscarMemoria, 3000, 100);
@@ -438,5 +441,219 @@ test('una memoria de mentira aparece y desaparece en menos de 3 s y avisa solo a
     }
     if (m) await m.parar();
     limpiar(tmp);
+  }
+});
+
+// --- Discos externos y favoritos (pedido del dueño, 2026-12-06) ---
+
+const lugaresDe = async (m, cookie) => (await (await m.pedir('/api/archivos/lugares', { cookie })).json()).lugares;
+
+// Una imagen de disco ExFAT montada en /Volumes: sysinfo no la tiene por «extraíble», y aun así es un disco externo.
+function montarDisco(tmp, nombre) {
+  const dmg = path.join(tmp, `${nombre}.dmg`);
+  execFileSync('hdiutil', ['create', '-size', '20m', '-fs', 'ExFAT', '-volname', nombre, dmg], { stdio: 'ignore' });
+  const salida = execFileSync('hdiutil', ['attach', dmg, '-nobrowse'], { encoding: 'utf8' });
+  const linea = salida.split('\n').find((l) => l.includes('/Volumes/'));
+  assert.ok(linea, `hdiutil attach no devolvió punto de montaje:\n${salida}`);
+  return linea.slice(linea.indexOf('/Volumes/')).trim();
+}
+const soltarDisco = (punto) => { try { execFileSync('hdiutil', ['detach', punto, '-force'], { stdio: 'ignore' }); } catch { /* ya desmontado */ } };
+
+test('un disco que sysinfo no marca como extraíble también aparece, se recorre, y el del sistema no se ofrece', rust, async (t) => {
+  if (process.platform !== 'darwin') { t.skip('solo en Mac'); return; }
+  const tmp = carpetaTemporal('disco-');
+  let punto = null;
+  let m;
+  try {
+    punto = montarDisco(tmp, 'MANNADISCO');
+    fs.mkdirSync(path.join(punto, 'fotos'));
+    fs.writeFileSync(path.join(punto, 'fotos', 'hola.txt'), 'hola');
+    m = await arrancar({ env: { MANNA_LUGARES: tmp } });
+    const ventana = cookieVentana(m, await m.entrar());
+
+    const lugares = await lugaresDe(m, ventana);
+    const disco = lugares.find((l) => l.nombre === 'MANNADISCO');
+    assert.ok(disco, 'el disco debía aparecer');
+    assert.equal(disco.tipo, 'disco');
+    assert.equal(JSON.stringify(lugares).includes('/Volumes'), false, 'sin rutas del equipo');
+    for (const l of lugares.filter((x) => x.tipo === 'disco')) {
+      assert.notEqual(fs.realpathSync(path.join('/Volumes', l.nombre)), '/', `«${l.nombre}» es el disco del sistema`);
+    }
+
+    const r = await (await m.pedir(`/api/archivos?lugar=${disco.id}&ruta=fotos`, { cookie: ventana })).json();
+    assert.deepEqual(r.entradas.map((e) => e.nombre), ['hola.txt']);
+
+    // Un favorito dentro del disco: al quitar el disco sigue en la lista, no disponible y sin abrirse.
+    const fav = await m.accion(ventana, 'archivos.favorito', { lugar: disco.id, ruta: 'fotos' });
+    assert.equal(fav.status, 200, JSON.stringify(fav.body));
+    soltarDisco(punto);
+    punto = null;
+    const sinDisco = await esperar(async () => {
+      const ls = await lugaresDe(m, ventana);
+      return ls.some((l) => l.id === disco.id) ? null : ls;
+    }, 4000, 100);
+    assert.ok(sinDisco, 'el disco debía desaparecer');
+    const guardado = sinDisco.find((l) => l.tipo === 'favorito');
+    assert.equal(guardado.nombre, 'fotos');
+    assert.equal(guardado.disponible, false);
+    const abrir = await m.pedir(`/api/archivos?lugar=${guardado.id}`, { cookie: ventana });
+    assert.equal(abrir.status, 404);
+    assert.equal((await leerJson(abrir)).error, SIN_LUGAR);
+  } finally {
+    if (punto) soltarDisco(punto);
+    if (m) await m.parar();
+    limpiar(tmp);
+  }
+});
+
+test('favoritos: marcar desde un lugar, abrirlos, quitarlos sin borrar nada y que vuelvan al reiniciar', rust, async () => {
+  const lugar = carpetaTemporal('favoritos-');
+  const datos = path.join(lugar, 'datos');
+  fs.mkdirSync(path.join(lugar, 'fotos', 'viejas'), { recursive: true });
+  fs.writeFileSync(path.join(lugar, 'fotos', 'a.png'), makePng(8, 8));
+  fs.mkdirSync(path.join(lugar, 'bodas'));
+  const env = { MANNA_DATA: datos, MANNA_LUGARES: lugar };
+  let m = await arrancar({ env });
+  try {
+    let ventana = cookieVentana(m, await m.entrar());
+    const antes = (await lugaresDe(m, ventana)).length;
+
+    const fav = await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'fotos' });
+    assert.equal(fav.status, 200, JSON.stringify(fav.body));
+    const id = fav.body.result.id;
+    // Marcar dos veces la misma carpeta no la duplica.
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'fotos' })).body.result.id, id);
+    const subfav = await m.accion(ventana, 'archivos.favorito', { lugar: id, ruta: 'viejas' });
+    assert.equal(subfav.status, 200, JSON.stringify(subfav.body));
+
+    let lugares = await lugaresDe(m, ventana);
+    assert.equal(lugares.length, antes + 2);
+    const f = lugares.find((l) => l.id === id);
+    assert.deepEqual({ ...f }, { id, nombre: 'fotos', tipo: 'favorito', disponible: true });
+    assert.equal(JSON.stringify(lugares).includes(fs.realpathSync(lugar)), false, 'sin rutas del equipo');
+
+    // Se recorre como un lugar, y sin salir de él.
+    const dentro = await (await m.pedir(`/api/archivos?lugar=${id}`, { cookie: ventana })).json();
+    assert.deepEqual(dentro.entradas.map((e) => e.nombre), ['viejas', 'a.png']);
+    assert.equal((await m.pedir(`/api/archivos?lugar=${id}&ruta=${encodeURIComponent('../bodas')}`, { cookie: ventana })).status, 400);
+
+    // Vuelven al reiniciar.
+    await m.parar();
+    m = await arrancar({ datos, env });
+    ventana = cookieVentana(m, await m.entrar());
+    lugares = await lugaresDe(m, ventana);
+    assert.equal(lugares.filter((l) => l.tipo === 'favorito').length, 2);
+    assert.equal(lugares.find((l) => l.id === id).disponible, true);
+
+    // Una carpeta que ya no existe sigue en la lista, no disponible y sin abrirse.
+    fs.renameSync(path.join(lugar, 'fotos'), path.join(lugar, 'fotos-movida'));
+    lugares = await lugaresDe(m, ventana);
+    assert.equal(lugares.find((l) => l.id === id).disponible, false);
+    const cerrada = await m.pedir(`/api/archivos?lugar=${id}`, { cookie: ventana });
+    assert.equal(cerrada.status, 404);
+    assert.equal((await leerJson(cerrada)).error, SIN_LUGAR);
+    fs.renameSync(path.join(lugar, 'fotos-movida'), path.join(lugar, 'fotos'));
+
+    // Quitar el favorito nunca borra nada del disco, y lo que no es favorito no se quita.
+    assert.equal((await m.accion(ventana, 'archivos.quitarFavorito', { lugar: id })).status, 200);
+    assert.equal((await m.accion(ventana, 'archivos.quitarFavorito', { lugar: 'lugar-0' })).status, 404);
+    assert.equal((await m.accion(ventana, 'archivos.quitarFavorito', { lugar: id })).status, 404);
+    assert.equal(fs.existsSync(path.join(lugar, 'fotos', 'a.png')), true);
+    assert.equal((await lugaresDe(m, ventana)).some((l) => l.id === id), false);
+    assert.equal((await lugaresDe(m, ventana)).some((l) => l.id === 'lugar-0'), true);
+
+    // Ni lugares inventados ni rutas malas se marcan.
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-inventado', ruta: '' })).status, 404);
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'no-existe' })).body.error, SIN_CARPETA);
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: '../' })).body.error, RUTA_MALA);
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'fotos/a.png' })).body.error, SIN_CARPETA);
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('favoritos: la raíz del disco del sistema y la carpeta de datos se rechazan', rust, async () => {
+  const lugar = carpetaTemporal('favoritos-raiz-');
+  const datos = path.join(lugar, 'datos');
+  fs.mkdirSync(path.join(datos, 'navegador-proyeccion'), { recursive: true });
+  const raiz = process.platform === 'win32' ? `${process.env.SystemDrive || 'C:'}\\` : '/';
+  const m = await arrancar({ env: { MANNA_DATA: datos, MANNA_LUGARES: [lugar, raiz].join(path.delimiter) } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const antes = await lugaresDe(m, ventana);
+
+    // lugar-1 es la raíz del sistema (solo en pruebas): no se puede marcar entera.
+    const r = await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-1', ruta: '' });
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.match(r.body.error, /disco del sistema/);
+
+    // La carpeta de datos y el perfil del navegador ni se ven ni se marcan.
+    for (const ruta of ['datos', 'datos/navegador-proyeccion']) {
+      const d = await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta });
+      assert.equal(d.status, 404, ruta);
+      assert.equal(d.body.error, SIN_CARPETA);
+    }
+    assert.deepEqual(await lugaresDe(m, ventana), antes, 'no debía guardarse nada');
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('las órdenes de favoritos dan 403 desde la red con PIN, sin la clave y desde otro navegador', rust, async (t) => {
+  const lugar = carpetaTemporal('favoritos-403-');
+  fs.mkdirSync(path.join(lugar, 'fotos'));
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
+  try {
+    const cookie = await m.entrar();
+    const ventana = cookieVentana(m, cookie);
+    const ordenes = [['archivos.favorito', { lugar: 'lugar-0', ruta: 'fotos' }], ['archivos.quitarFavorito', { lugar: 'lugar-0' }]];
+
+    for (const c of [null, cookie]) { // sin sesión y con sesión pero sin la clave del arranque
+      for (const [tipo, datos] of ordenes) {
+        const r = await m.accion(c, tipo, datos);
+        assert.equal(r.status, 403, `${tipo} (${c ? 'sin clave' : 'sin sesión'})`);
+        assert.equal(r.body.error, SOLO_VENTANA);
+      }
+    }
+
+    // Con la cookie de la ventana, pero con un Host que no es de Manna (DNS rebinding): 403.
+    const { status } = await new Promise((ok, mal) => {
+      const cuerpo = JSON.stringify({ type: 'archivos.favorito', payload: { lugar: 'lugar-0', ruta: 'fotos' } });
+      const req = http.request({ host: '127.0.0.1', port: m.port, path: '/api/action', method: 'POST',
+        headers: { host: 'ajeno.example', cookie: ventana, 'content-type': 'application/json', 'content-length': Buffer.byteLength(cuerpo) } },
+      (res) => { res.resume(); ok({ status: res.statusCode }); });
+      req.on('error', mal).end(cuerpo);
+    });
+    assert.equal(status, 403);
+
+    if (m.urlRed) {
+      const u = await m.accion(cookie, 'users.create', { name: 'Admin red', pin: '4321', admin: true });
+      const cookieRed = await m.entrar({ role: 'control', user: u.body.result.id, pin: '4321' }, { desde: m.urlRed });
+      for (const [tipo, payload] of ordenes) {
+        const r = await pedirDesde(m.urlRed, '/api/action', { method: 'POST', cookie: cookieRed, body: { type: tipo, payload } });
+        assert.equal(r.status, 403, `${tipo} desde la red`);
+        assert.equal(r.body.error, SOLO_VENTANA);
+      }
+    } else t.diagnostic('sin red local: falta el caso de la red con PIN');
+
+    // Nada se guardó, y la ventana sí puede.
+    assert.equal((await lugaresDe(m, ventana)).some((l) => l.tipo === 'favorito'), false);
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'fotos' })).status, 200);
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('GET /api/system/disk dice lo libre y el tamaño del disco de los datos', rust, async () => {
+  const m = await arrancar();
+  try {
+    const disco = await (await m.pedir('/api/system/disk', { cookie: await m.entrar() })).json();
+    assert.ok(Number.isInteger(disco.free) && disco.free > 0, JSON.stringify(disco));
+    assert.ok(Number.isInteger(disco.size) && disco.size >= disco.free, JSON.stringify(disco));
+  } finally {
+    await m.parar();
   }
 });
