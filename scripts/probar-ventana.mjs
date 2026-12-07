@@ -40,7 +40,7 @@ const check = (nombre, ok, detalle = '') => {
 // imagen, un video corto y un PDF de tres páginas, y un sitio local con una página que se deja enmarcar y otra que no.
 // VENTANA_WEB=<carpeta> sirve otra interfaz (la de un commit anterior): así se ve fallar cada prueba antes de su parte.
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'manna-ventana-'));
-seedHymnal(path.join(TMP, 'himnario'), { count: 10, seconds: 1 });
+seedHymnal(path.join(TMP, 'himnario'), { count: 10, seconds: 30 }); // 30 s: un himno sigue sonando mientras se prueban sus mandos
 const ARCH = {
   png: path.join(TMP, 'Logo de la iglesia.png'),
   mp4: path.join(TMP, 'Bienvenida.mp4'),
@@ -296,7 +296,7 @@ try {
   await pulsar('#r-panel [data-act="proyectar"]');
   check('… «Proyectar» pone el himno cantado al aire (projection.show, song)', await hastaQue((s) => s.projection.item?.kind === 'song' && s.projection.item.number === 2));
   check('… y su fila dice AL AIRE', await hasta("document.querySelector('.hrow[data-n=\"2\"] .tag.live')"));
-  check('… sus mandos en la zona no repiten el volumen (el fijo ya está a la derecha)', await hasta("!!document.querySelector('.zctl .clip-time') && !!document.querySelector('.blk .volume') && ![...document.querySelectorAll('.zctl .volume')].some((v) => v.offsetParent)"));
+  check('… sus mandos en la zona no repiten el volumen (el fijo ya está a la derecha)', await hasta("!!document.querySelector('.air-view .vmandos .clip-time') && !!document.querySelector('.blk .volume') && ![...document.querySelectorAll('.zctl .volume')].some((v) => v.offsetParent)"));
   await pulsar('[data-act="fav"]');
   check('… la estrella lo marca como favorito (hymns.favorite)', await hastaQue((s) => (s.hymns.favorites || []).includes(2)));
   await escribir('#hymq', '');
@@ -312,6 +312,83 @@ try {
   await pulsar('.lthumb[data-i="1"]');
   check('… y tocar una la proyecta desde ahí (lyrics)', await hastaQue((s) => s.projection.item?.kind === 'lyrics' && s.projection.item.number === 9 && s.projection.item.source?.step === 1));
   await pulsar('[data-vista="todos"]');
+
+  // ---- Los mandos sobre la vista (reproducir y pausar, y el avance de lo que suena), con el ratón de verdad ----
+  paso = 'mandos sobre la vista';
+  await m.accion(cookie, 'projection.show', { kind: 'song', data: { number: 3 } });
+  await m.accion(cookie, 'projection.control', { playing: true });
+  await hastaQue((s) => s.projection.item?.number === 3 && s.live?.state?.clock?.playing);
+  const VM = "document.querySelector('.air-view .vmandos')";
+  const seVen = `(${VM} && !${VM}.hidden && getComputedStyle(${VM}).opacity === '1')`;
+  const escondidos = `(${VM} && !${VM}.hidden && getComputedStyle(${VM}).opacity === '0')`;
+  const raton = (type, x, y, boton = 'none') => chrome.send('Input.dispatchMouseEvent', { type, x, y, button: boton, clickCount: boton === 'none' ? 0 : 1 });
+  const clic = async (x, y) => { await raton('mousePressed', x, y, 'left'); await raton('mouseReleased', x, y, 'left'); };
+  const caja = (sel) => run(`const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r && { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, t: r.top, r: r.right, b: r.bottom };`);
+  const vista = await caja('.air-view');
+  await raton('mouseMoved', 5, 5);
+  await raton('mouseMoved', vista.x - 40, vista.y - 30);
+  check('mandos sobre la vista: aparecen al mover el puntero sobre ella', await hasta(seVen));
+  check('… con reproducir y pausar y el avance con su tiempo', await run(`const v = ${VM}; return Boolean(v && /^(Pausar|Reproducir|Otra vez)$/.test(v.querySelector('button')?.getAttribute('aria-label')) && v.querySelector('input[type=range][aria-label="Avance"]') && v.querySelectorAll('.clip-time').length === 2)`));
+  await clic(vista.x - 40, vista.y - 30);
+  check('… un clic dentro del video los esconde', await hasta(escondidos));
+  check('… y no cambia nada al aire: sigue sonando', (await estado()).live?.state?.clock?.playing === true && (await aire()).mode === 'live');
+  await raton('mouseMoved', vista.x - 39, vista.y - 30); // el temblor de la mano al soltar el clic
+  await sleep(350);
+  check('… siguen escondidos con el puntero quieto (un temblor de 1 px no cuenta)', await run(`return ${escondidos}`));
+  await raton('mouseMoved', vista.x, vista.y - 20);
+  check('… moverlo los vuelve a mostrar', await hasta(seVen));
+  await raton('mouseMoved', 5, 5);
+  check('… y salir de la vista los esconde', await hasta(escondidos));
+  await raton('mouseMoved', vista.x, vista.y);
+  await hasta(seVen);
+  const pausa = await caja('.air-view .vmandos button');
+  const sonaba = (await estado()).live?.state?.clock?.playing === true;
+  if (pausa) await clic(pausa.x, pausa.y);
+  check('… pausar desde la vista (projection.control)', sonaba && Boolean(pausa) && await hastaQue((s) => s.live?.state?.clock?.playing === false), JSON.stringify({ sonaba, live: (await estado()).live?.state }));
+  check('… y el botón lo dice: Reproducir', await hasta(`${VM}.querySelector('button')?.getAttribute('aria-label') === 'Reproducir'`));
+  // Lo que se ve en cada sitio, por su nombre: nada se repite, y la zona se queda con lo que complementa.
+  const nombres = (sel) => `[...document.querySelectorAll('${sel} :is(button, input, select)')].filter((el) => el.getClientRects().length).map((el) => el.getAttribute('aria-label') || el.textContent.trim() || el.title)`;
+  const reparto = await run(`return { vista: ${nombres('.air-view')}, zona: ${nombres('#r-zona')} };`);
+  check('ningún mando aparece a la vez en la vista y en la zona', reparto && reparto.vista.length >= 2 && !reparto.vista.some((n) => reparto.zona.includes(n)) && !reparto.zona.some((n) => /^(Pausar|Reproducir|Otra vez|Avance)$/.test(n)), JSON.stringify(reparto));
+  check('… la zona se queda con Cantado o Pista, la letra, el principio y ±10 s', reparto && ['Cantado', 'Pista', 'Letra', 'Volver al principio', '−10', '+10'].every((n) => reparto.zona.includes(n)), JSON.stringify(reparto?.zona));
+  await raton('mouseMoved', 5, 5);
+  await hasta(escondidos);
+  await run("document.querySelector('#r-zona .zctl button:not([disabled])')?.focus(); return true;");
+  await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: MOD.shift });
+  await chrome.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: MOD.shift });
+  check('… con el teclado se llega a ellos (Mayús+Tab desde la zona), y con el foco dentro se ven', await hasta(`document.activeElement?.closest('.vmandos') && ${seVen}`), await run("return document.activeElement?.outerHTML.slice(0, 120)"));
+  // Sobre un video blanco y sobre uno negro: el texto a 4,5:1 y los iconos a 3:1, en los dos temas.
+  const contraste = `(() => {
+    const v = ${VM}; const rgba = (c) => { const n = c.match(/[\\d.]+/g).map(Number); return [n[0], n[1], n[2], n[3] ?? 1]; };
+    const lum = (c) => { const [r, g, b] = c.slice(0, 3).map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const razon = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const fondo = rgba(getComputedStyle(v).backgroundColor);
+    const sobre = (base) => base.map((c, i) => fondo[i] * fondo[3] + c * (1 - fondo[3]));
+    const texto = rgba(getComputedStyle(v.querySelector('.clip-time')).color);
+    const icono = rgba(getComputedStyle(v.querySelector('button')).color);
+    return [[255, 255, 255], [0, 0, 0]].map((base) => [razon(texto, sobre(base)), razon(icono, sobre(base))]);
+  })()`;
+  const medidas = [];
+  for (const tema of ['light', 'dark']) medidas.push(await run(`document.documentElement.dataset.theme = '${tema}'; return ${contraste};`));
+  await run("document.documentElement.dataset.theme = 'light'; return true;");
+  check('… se leen sobre un video blanco y uno negro, en claro y en oscuro (texto 4,5:1, iconos 3:1)', medidas.every((t) => t && t.every(([tx, ico]) => tx >= 4.5 && ico >= 3)), JSON.stringify(medidas));
+  await tecla('2', { ctrl: true });
+  await hasta("document.getElementById('app').dataset.tab === 'explorador'");
+  await sleep(300);
+  const chica = await caja('.air-view');
+  await raton('mouseMoved', chica.x - 10, chica.y - 10);
+  check('… en la vista pequeña del Explorador también aparecen, y caben en ella', await hasta(seVen) && await run(`const a = document.querySelector('.air-view').getBoundingClientRect(); const b = ${VM}.getBoundingClientRect(); return b.width > 120 && b.left >= a.left && b.right <= a.right && b.top >= a.top && b.bottom <= a.bottom;`));
+  await clic(chica.x - 10, chica.y - 10);
+  check('… y un clic los esconde', await hasta(escondidos));
+  await tecla('3', { ctrl: true });
+  await hasta("document.getElementById('app').dataset.tab === 'navegador'");
+  await sleep(300);
+  const nave = await caja('.air-view');
+  await raton('mouseMoved', nave.x + 20, nave.y); // en el mismo sitio que el clic de antes no contaría: no se movió
+  check('… y en la del Navegador', await hasta(seVen));
+  await raton('mouseMoved', 5, 5);
+  await tecla('1', { ctrl: true });
+  await hasta("document.getElementById('app').dataset.tab === 'control'");
 
   paso = 'Medios';
   await pulsar('[data-modulo="medios"]');
@@ -499,6 +576,23 @@ try {
     await sleep(1500);
     const dir = path.join(ROOT, 'capturas-ui-ventana');
     fs.mkdirSync(dir, { recursive: true });
+    // Lo que suena al aire, en pausa y con el puntero encima (sus mandos a la vista): un himno y un video blanco y uno negro.
+    const videos = {};
+    if (conFfmpeg) {
+      await ir('/ventana#pestana=control&modulo=medios');
+      await hasta("document.documentElement.dataset.listo === '1'");
+      for (const [tono, color] of [['claro', 'white'], ['oscuro', 'black']]) {
+        const archivo = path.join(TMP, `Video ${tono}.mp4`);
+        spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${color}:size=320x180:rate=15:duration=6`, '-pix_fmt', 'yuv420p', archivo]);
+        const antes = new Set((await estado()).media.videos.map((v) => v.id));
+        await elegirArchivos('#m-subir', [archivo]);
+        await hasta("document.querySelector('.modal .btn.primary:not(:disabled)')", 10000);
+        await pulsar('.modal .btn.primary');
+        await hastaQue((s) => s.media.videos.some((v) => !antes.has(v.id) && v.status === 'ready'), 20000);
+        videos[tono] = (await estado()).media.videos.find((v) => !antes.has(v.id))?.id;
+      }
+    }
+    const himno = { kind: 'song', data: { number: 3 }, en: 12 };
     // Cada vista con algo elegido, como la vería el voluntario. CAPTURAS_SOLO=himnario,medios y
     // CAPTURAS_TAMANOS=1366x768 acotan la tanda (para corregir, una pasada rápida; las seis, al cerrar).
     const VISTAS = [
@@ -512,15 +606,31 @@ try {
       ['ajustes', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click()"],
       ['explorador', 'pestana=explorador', ''],
       ['navegador', 'pestana=navegador', ''],
+      ['himno', 'pestana=control&modulo=himnario', '', himno],
+      ...Object.entries(videos).map(([tono, id]) => [`video-${tono}`, 'pestana=control&modulo=medios', '', { kind: 'video', data: { id }, en: 2 }]),
+      ['explorador-himno', 'pestana=explorador', '', himno],
+      ['navegador-himno', 'pestana=navegador', '', himno],
     ].filter(([n]) => !process.env.CAPTURAS_SOLO || process.env.CAPTURAS_SOLO.split(',').includes(n));
     const TAMANOS = [[1024, 700], [1366, 768], [1920, 1080]].filter(([w, hh]) => !process.env.CAPTURAS_TAMANOS || process.env.CAPTURAS_TAMANOS.split(',').includes(`${w}x${hh}`));
+    let puesto = 'juan';
     for (const [w, hgt] of TAMANOS) {
       for (const tema of ['claro', 'oscuro']) {
         await tamano(w, hgt);
-        for (const [nombre, hash, preparar] of VISTAS) {
+        for (const [nombre, hash, preparar, suena] of VISTAS) {
+          const quiero = suena ? JSON.stringify(suena) : 'juan';
+          if (quiero !== puesto) {
+            puesto = quiero;
+            if (!suena) await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+            else {
+              await m.accion(cookie, 'projection.show', { kind: suena.kind, data: suena.data });
+              await m.accion(cookie, 'projection.control', { playing: false, position: suena.en });
+            }
+          }
           await ir(`/ventana?captura=${w}${tema}${nombre}#${hash}&tema=${tema}`);
           await hasta("document.documentElement.dataset.listo === '1'");
           if (preparar) await run(`${preparar}; return true;`);
+          await raton('mouseMoved', 1, 1);
+          if (suena) { await sleep(500); const v = await caja('.air-view'); if (v) await raton('mouseMoved', v.x, v.y - 20); }
           await sleep(700);
           const { data } = (await chrome.send('Page.captureScreenshot', { format: 'png' })).result;
           fs.writeFileSync(path.join(dir, `${nombre}-${w}x${hgt}-${tema}.png`), Buffer.from(data, 'base64'));

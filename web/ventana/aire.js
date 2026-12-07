@@ -1,11 +1,13 @@
 // Lo que está al aire y su zona de mandos, en la ventana principal (/ventana). La vista es un escenario de verdad
-// (createStage, el mismo dibujo que /proyeccion) y los mandos de cada tipo son los suyos (createLiveControls). Aquí van
+// (createStage, el mismo dibujo que /proyeccion) y los mandos de cada tipo son los suyos (createLiveControls); los de lo
+// que suena (reproducir y pausar y el avance) se mudan encima de la vista y solo salen al pasar el puntero. Aquí van
 // además el paso a paso dentro de lo que está al aire, lo que sale al pasar y el bloque fijo: Volver, Negro, Solo fondo,
 // el volumen y las capas. El orden solo se maneja en su módulo: «Siguiente» nunca salta a otro elemento del orden.
 import { action, connectionId, serverNow, state, stepAir, subscribe } from '/core/api.js';
 import { alCambiar, efectivo, vigilarInterfaz } from '/core/ajustes-equipo.js';
 import { guard, h } from '/core/dom.js';
 import { kindOf, titleOf } from '/core/kinds.js';
+import { everyFrame, formatTime, positionAt } from '/core/playback.js';
 import { describeDisplay, toggleMode } from '/modules/projection/controls.js';
 import { createLiveControls } from '/modules/projection/live.js';
 import { createStage, lightLayer, withOver } from '/modules/projection/stage.js';
@@ -65,7 +67,9 @@ export function createAire({ isLocal }) {
     alCambiar(() => stage.setLite(efectivo('fondo')));
   }
   const nota = h('div', { class: 'air-note', hidden: true }, h('span', {}));
-  const vista = h('div', { class: 'air-view' }, screen, nota);
+  // Encima de la vista, reproducir y pausar y el avance de lo que suena (ver «Los mandos sobre la vista»)
+  const vmandos = h('div', { class: 'vmandos', role: 'group', 'aria-label': 'Reproducción', hidden: true });
+  const vista = h('div', { class: 'air-view' }, screen, nota, vmandos);
   const cabeza = h('header', { class: 'air-h' });
   const pie = h('div', { class: 'air-tip status' });
   const air = h('section', { class: 'panel air', id: 'r-air', dataset: { reg: 'air' }, 'aria-labelledby': 'air-t' }, cabeza, vista, pie);
@@ -77,7 +81,10 @@ export function createAire({ isLocal }) {
   const zctl = h('div', { class: 'zctl' });
   createLiveControls(zctl);
   const zpasos = h('div', { class: 'zpasos' });
-  const main = h('div', { class: 'main' }, zhead, znote, zctl, zpasos);
+  const quedaTx = h('span', {});
+  const quedaN = h('b', { class: 'num' });
+  const queda = h('div', { class: 'zqueda', hidden: true }, quedaTx, quedaN);
+  const main = h('div', { class: 'main' }, zhead, znote, queda, zctl, zpasos);
   const slot = h('div', { class: 'slot' });
   const slotStage = h('div', { class: 'proj' });
   const siguiente = createStage(slotStage, { thumbnail: true });
@@ -303,6 +310,53 @@ export function createAire({ isLocal }) {
   }
   setInterval(pintarVolver, 500);
 
+  // ---- Los mandos sobre la vista: reproducir y pausar y el avance de lo que suena (video, YouTube, audio, himno) ----
+  // Son los nodos de clipControls (projection/clip.js), que los sigue gobernando: se mudan de la zona a la vista, no se
+  // copian. La zona se queda con lo que complementa: Cantado o Pista, la letra, el principio, ±10 s y los subtítulos.
+  function mudar() {
+    const fila = zctl.querySelector('.clip-jump')?.parentElement; // la fila de reproducir, con −10 y +10
+    if (!fila) { vmandos.replaceChildren(); vmandos.hidden = true; return; }
+    const boton = fila.querySelector(':scope > .btn.grow');
+    const barra = zctl.querySelector('.clip-seek');
+    if (boton && barra) vmandos.replaceChildren(boton, barra); // si no, ya se mudaron
+    vmandos.hidden = false;
+  }
+  // Salen al mover el puntero sobre la vista y se van al salir de ella. Un clic en la vista (fuera de ellos) los esconde
+  // sin tocar lo que está al aire, y siguen escondidos mientras el puntero no se mueva. Con el foco dentro se ven (CSS).
+  let clicEn = null; // dónde fue el clic que los escondió
+  const verMandos = (si) => { vista.dataset.mandos = si ? '1' : ''; };
+  vista.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType === 'touch') return;
+    if (clicEn && Math.hypot(ev.clientX - clicEn.x, ev.clientY - clicEn.y) < 4) return; // el temblor del clic no cuenta
+    clicEn = null;
+    verMandos(true);
+  });
+  vista.addEventListener('pointerleave', (ev) => {
+    if (ev.pointerType === 'touch') return;
+    // Arrastrando el avance hasta fuera de la vista, se van al soltar.
+    if (ev.buttons) addEventListener('pointerup', () => { if (!vista.matches(':hover')) verMandos(false); }, { once: true });
+    else verMandos(false);
+  });
+  vista.addEventListener('click', (ev) => {
+    if (vmandos.contains(ev.target)) return;
+    // Con el dedo no hay puntero que se mueva: un toque los muestra y otro los esconde.
+    const esconder = ev.pointerType !== 'touch' || vista.dataset.mandos === '1';
+    clicEn = esconder ? { x: ev.clientX, y: ev.clientY } : null;
+    verMandos(!esconder);
+  });
+  // Lo que falta de lo que suena, siempre a la vista en la zona: los mandos de la vista solo salen al pasar el puntero.
+  const relojAlAire = () => { const item = state.projection?.item; return item && state.live?.uid === item.uid ? state.live.state?.clock : null; };
+  function pintarQueda() {
+    const c = relojAlAire();
+    queda.hidden = !c;
+    if (!c) return;
+    const falta = c.duration == null ? null : c.duration - positionAt(c);
+    quedaTx.textContent = falta !== null && falta <= 0 ? 'Terminó' : c.playing ? (falta === null ? 'Suena' : 'Quedan') : (falta === null ? 'En pausa' : 'En pausa · quedan');
+    quedaN.textContent = falta > 0 ? formatTime(Math.ceil(falta)) : '';
+  }
+  const tic = everyFrame(pintarQueda, 250);
+  const vigilarQueda = () => { pintarQueda(); if (relojAlAire()?.playing) tic.start(); else tic.stop(); };
+
   // ---- Al día ----
   const pintarCapasVista = () => stage.setLayers(withOver((state.layers?.slots || []).map(lightLayer(isLocal)), state.projection));
   let antes = null;
@@ -311,12 +365,14 @@ export function createAire({ isLocal }) {
     pintarCapasVista();
     pintarAire();
     pintarZona();
+    mudar(); // después de createLiveControls, que se suscribió antes y ya montó los mandos del tipo
+    vigilarQueda();
     // Lo que sale al aire se dice al lector de pantalla.
     const ahora = p.item ? `${p.item.uid}|${p.item.source?.step}` : '';
     if (antes !== null && ahora !== antes && p.item) say(`Al aire: ${titleOf(p.item)}`);
     antes = ahora;
   });
-  subscribe('live', (l) => { stage.setLive(l); pintarSlot(state.projection || {}, { ...pasoActual(), o: delOrden() }); });
+  subscribe('live', (l) => { stage.setLive(l); pintarSlot(state.projection || {}, { ...pasoActual(), o: delOrden() }); vigilarQueda(); });
   subscribe('pointer', (pt) => stage.setPointer(pt));
   subscribe('layers', () => { pintarCapasVista(); pintarCapas(); });
   subscribe('conexiones', ({ sonido }) => { stage.setSound(Boolean(sonido) && sonido === connectionId()); pintarAire(); pintarZona(); });
