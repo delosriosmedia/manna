@@ -13,8 +13,19 @@ import { positionAt } from '../../core/playback.js';
 // onAudible(false | true): el navegador no deja sonar a esta página (aún nadie la ha tocado), o ya sí.
 const SEEK_OVER = 0.45;   // con más desfase que esto se salta al punto
 const NUDGE_OVER = 0.07;  // con menos no se toca; entre medias se acelera o frena un poco
+const STALLS_OVER = 0.15; // donde cambiar la velocidad congela el video, se salta con más que esto
+const CALM_MS = 1500;     // tras un salto no se corrige nada hasta que se asienta
 const EVERY_MS = 400;
 export const FADE_MS = 300;
+
+// WebKit (Safari y la ventana de Manna rust en Mac) congela el video cerca de 1 s en cada cambio de
+// playbackRate: acelerar para alcanzar el reloj lo atrasa más, y el salto siguiente cae tarde y vuelve a
+// saltar, sin fin (medido el 2026-12-03). Se nota en el primer cambio que no se aplica, y desde entonces
+// esa página solo salta.
+let rateStalls = false;
+// Lo que se atrasa un salto hasta que el video vuelve a andar (en WebKit, unos 0,4 s con 1080p): se salta
+// ese tanto más adelante para caer en el punto. Lo ajusta cada salto al asentarse.
+let lead = 0;
 
 // Donde terminan de desvanecerse los reproductores que ya no están en pantalla. Tienen que seguir
 // dentro de la página: un <video> que se saca de ella se detiene en seco.
@@ -35,6 +46,9 @@ export function createPlayer(media, { onDuration = () => {}, onAudible = () => {
   let timer = null;
   let fade = null;     // desvanecido en curso: { timer }
   let settled = null;  // punto en el que quedó tras desvanecerse (ver más abajo)
+  let calm = 0;        // hasta cuándo se deja asentar el último salto (performance.now())
+  let landing = false; // al asentarse, lo que quede de desfase corrige `lead`
+  let nudged = null;   // último cambio de velocidad, para ver si se aplicó: { t, position }
   // El navegador de una pestaña corriente no deja sonar hasta que alguien toca la página (la
   // ventana de proyección sí puede). Mientras tanto se reproduce en silencio, y suena en cuanto se pueda.
   let needsTouch = false;
@@ -79,6 +93,34 @@ export function createPlayer(media, { onDuration = () => {}, onAudible = () => {
     });
   }
 
+  // Lleva el video al reloj mientras suena: saltando si va lejos y, si no, acelerando o frenando un poco.
+  function correct(target, drift) {
+    const now = performance.now();
+    if (now < calm) return;
+    if (landing) {
+      lead = Math.max(0, Math.min(2, lead - drift));
+      landing = false;
+    }
+    // ¿Se aplicó la velocidad? A 1,05 o 0,95, el video tiene que haber andado al menos el 60 % del tiempo que pasó.
+    if (nudged && now - nudged.t >= 300) {
+      if (!media.paused && media.currentTime - nudged.position < (now - nudged.t) * 0.0006) rateStalls = true;
+      nudged = null;
+    }
+    if (Math.abs(drift) > (rateStalls ? STALLS_OVER : SEEK_OVER)) {
+      media.playbackRate = 1;
+      media.currentTime = target + lead;
+      calm = now + CALM_MS;
+      landing = true;
+      nudged = null;
+      return;
+    }
+    if (rateStalls) return;
+    const rate = Math.abs(drift) < NUDGE_OVER ? 1 : drift > 0 ? 0.95 : 1.05;
+    if (rate === media.playbackRate) return;
+    media.playbackRate = rate;
+    nudged = media.paused ? null : { t: now, position: media.currentTime };
+  }
+
   function sync() {
     if (!clock || !media.getAttribute('src')) return;
     if (needsTouch && navigator.userActivation?.hasBeenActive) {
@@ -96,12 +138,7 @@ export function createPlayer(media, { onDuration = () => {}, onAudible = () => {
       settled = null;
       media.volume = level();
       if (!media.paused) media.muted = !audible();
-      if (ready) {
-        if (Math.abs(drift) > SEEK_OVER) {
-          media.currentTime = target;
-          media.playbackRate = 1;
-        } else media.playbackRate = Math.abs(drift) < NUDGE_OVER ? 1 : drift > 0 ? 0.95 : 1.05;
-      }
+      if (ready) correct(target, drift);
       // Si el archivo termina un poco antes que su reloj, se queda en el final: play() en un video
       // terminado lo vuelve a empezar, y sonaría su principio hasta que llegue la pausa.
       if (media.paused && !media.ended) start();
@@ -155,6 +192,11 @@ export function createPlayer(media, { onDuration = () => {}, onAudible = () => {
       if (media.getAttribute('src') !== url) media.src = url;
     },
     apply(next, { volume: general = 1, sound: mine = false } = {}) {
+      // Alguien movió la reproducción: se atiende ya, sin esperar a que se asiente el salto anterior.
+      if (clock && next && (next.position !== clock.position || next.at !== clock.at)) {
+        calm = 0;
+        landing = false;
+      }
       clock = next;
       volume = general;
       sound = mine;
