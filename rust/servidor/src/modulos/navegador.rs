@@ -8,6 +8,8 @@
 //! perfil entero); `sesiones` dice si hay, y si Manna se cerró sin que nadie eligiera, al abrir `recordarSesiones` lo avisa.
 //! Parte 5 (decisión 86): compartir una pestaña al aire con el tipo `share` (`nativa: true`); la app pone la imagen.
 //! Parte 6: AvPág y RePág sin modificadores llegan a la ventana principal en `tecla` aunque el foco esté en una pestaña.
+//! V9: con la pestaña compartida en la proyección, la web dice con `navegador.espejo` dónde ve el Control lo que está al
+//! aire, y la app pinta ahí la misma imagen que sale; si no puede, `espejoFallo` dice por qué.
 use crate::{
     ahora_ms,
     almacen::Almacen,
@@ -50,6 +52,7 @@ const DE_MANNA: &str = "Las direcciones de Manna no se abren en el navegador.";
 const PESTANA_MALA: &str = "Falta la pestaña: su número.";
 const SIN_PESTANA: &str = "Esa pestaña ya no está.";
 const HUECO_MALO: &str = "El hueco del navegador no es válido: x, y, ancho y alto en píxeles, sin negativos.";
+const ESPEJO_MALO: &str = "El sitio del espejo no es válido: x, y, ancho y alto en píxeles, sin negativos, o null.";
 const VISIBLE_MALO: &str = "Falta si el navegador se ve: verdadero o falso.";
 const DESCARGA_MALA: &str = "Falta la descarga: su número.";
 const SIN_DESCARGA: &str = "Esa descarga ya no está.";
@@ -121,6 +124,10 @@ struct Interior {
     siguiente_descarga: u64,
     /// Sin área es como no tener hueco: las vistas, ocultas.
     hueco: Option<Hueco>,
+    /// Dónde pinta la app la pestaña compartida en el Control (V9), en píxeles CSS de la ventana principal.
+    espejo: Option<Hueco>,
+    /// Por qué la app no pudo pintar el espejo; `None` si va bien o no hay espejo.
+    espejo_fallo: Option<String>,
     visible: bool,
     /// Las ventanas emergentes abiertas: `(etiqueta, pestaña que la abrió, título)`.
     emergentes: Vec<(String, u64, String)>,
@@ -146,7 +153,7 @@ impl Interior {
         let tecla = self.tecla.as_ref().map(|(nombre, n)| json!({ "nombre": nombre, "n": n }));
         json!({
             "disponible": self.motor.is_ok(), "visible": self.visible, "activa": self.activa, "compartida": self.compartida, "tecla": tecla, "pestanas": pestanas, "descargas": descargas,
-            "emergentes": emergentes, "sesiones": self.sesiones, "recordarSesiones": self.recordar,
+            "emergentes": emergentes, "sesiones": self.sesiones, "recordarSesiones": self.recordar, "espejoFallo": self.espejo_fallo,
         })
     }
 
@@ -197,7 +204,7 @@ pub struct Navegador {
 type Orden = fn(&Navegador, &Value) -> Result<Value, HttpError>;
 
 // Todas piden la ventana principal y un administrador; las que nombran una pestaña llevan su `id`.
-const ORDENES: [(&str, Orden); 12] = [
+const ORDENES: [(&str, Orden); 13] = [
     ("navegador.abrir", Navegador::abrir),
     ("navegador.elegir", Navegador::elegir),
     ("navegador.ir", Navegador::ir),
@@ -205,6 +212,7 @@ const ORDENES: [(&str, Orden); 12] = [
     ("navegador.adelante", |n, d| n.mover(d, Paso::Adelante)),
     ("navegador.recargar", |n, d| n.mover(d, Paso::Recargar)),
     ("navegador.hueco", Navegador::hueco),
+    ("navegador.espejo", Navegador::poner_espejo),
     ("navegador.mostrar", Navegador::mostrar),
     ("navegador.quitarDescarga", Navegador::quitar_descarga),
     ("navegador.borrarHistorial", Navegador::borrar_historial),
@@ -321,7 +329,7 @@ impl Navegador {
         });
         let interior = Interior {
             motor: Err(SIN_APP.into()), descargas: vivas, bajando: HashMap::new(), siguiente_descarga, lista: Vec::new(), activa: None, compartida: None, uid_compartida: None, tecla: None, siguiente: 0,
-            hueco: None, visible: false, emergentes: Vec::new(), sesiones, recordar, vaciando: false,
+            hueco: None, espejo: None, espejo_fallo: None, visible: false, emergentes: Vec::new(), sesiones, recordar, vaciando: false,
         };
         Navegador { interior: Mutex::new(interior), estado, guardado, tareas, carpeta, nombre_red, ips }
     }
@@ -358,6 +366,16 @@ impl Navegador {
             && p["item"]["id"] == id
             && uid.as_ref().is_some_and(|u| p["item"]["uid"] == *u);
         Some((id, mostrando))
+    }
+
+    /// Dónde va el espejo de la pestaña compartida en el Control; `None` si la web no lo quiere ver ahora.
+    pub fn espejo(&self) -> Option<Hueco> {
+        bloquear(&self.interior).espejo
+    }
+
+    /// La app dice si pudo pintar el espejo (`None`) o por qué no.
+    pub fn espejo_fallo(&self, motivo: Option<String>) {
+        self.cambiar(|i| i.espejo_fallo = motivo);
     }
 
     /// Regla 3: una vista del navegador nunca carga Manna ni nada de este equipo.
@@ -537,13 +555,13 @@ impl Navegador {
     fn cambiar<T>(&self, f: impl FnOnce(&mut Interior) -> T) -> T {
         let (r, colocar) = {
             let mut i = bloquear(&self.interior);
-            let (antes, delante, compartida) = (i.json(), i.delante(), i.compartida_lista());
+            let (antes, delante, compartida, espejo) = (i.json(), i.delante(), i.compartida_lista(), i.espejo);
             let r = f(&mut i);
             let ahora = i.json();
             if ahora != antes {
                 self.estado.poner(NS, ahora);
             }
-            (r, i.motor.clone().ok().filter(|_| i.delante() != delante || i.compartida_lista() != compartida))
+            (r, i.motor.clone().ok().filter(|_| i.delante() != delante || i.compartida_lista() != compartida || i.espejo != espejo))
         };
         if let Some(m) = colocar {
             m.colocar();
@@ -849,6 +867,17 @@ impl Navegador {
         })
     }
 
+    /// `{ x, y, ancho, alto }` del Control, o `null` para esconderlo (`/api/action` lo entrega como `{}`). Como el hueco,
+    /// llega en ráfagas.
+    fn poner_espejo(&self, d: &Value) -> Result<Value, HttpError> {
+        let vacio = d.is_null() || d.as_object().is_some_and(|o| o.is_empty());
+        let espejo = if vacio { None } else { rectangulo(d, ESPEJO_MALO)? };
+        self.ordenar(|i, _| {
+            i.espejo = espejo;
+            Ok(Value::Null)
+        })
+    }
+
     fn mostrar(&self, d: &Value) -> Result<Value, HttpError> {
         let visible = d["visible"].as_bool().ok_or_else(|| HttpError::new(400, VISIBLE_MALO))?;
         self.ordenar(|i, _| {
@@ -897,7 +926,11 @@ fn id(d: &Value) -> Result<u64, HttpError> {
 
 /// `{ x, y, ancho, alto }` en píxeles CSS; con ancho o alto en 0, sin hueco.
 fn hueco(d: &Value) -> Result<Option<Hueco>, HttpError> {
-    let n = |k: &str| d[k].as_f64().filter(|v| (0.0..=MAX_PIXELES).contains(v)).ok_or_else(|| HttpError::new(400, HUECO_MALO));
+    rectangulo(d, HUECO_MALO)
+}
+
+fn rectangulo(d: &Value, malo: &'static str) -> Result<Option<Hueco>, HttpError> {
+    let n = |k: &str| d[k].as_f64().filter(|v| (0.0..=MAX_PIXELES).contains(v)).ok_or_else(|| HttpError::new(400, malo));
     let h = Hueco { x: n("x")?, y: n("y")?, ancho: n("ancho")?, alto: n("alto")? };
     Ok(Some(h).filter(|h| h.ancho > 0.0 && h.alto > 0.0))
 }
@@ -1031,7 +1064,7 @@ mod pruebas {
     #[test]
     fn sin_app_responde_409_pero_revisa_antes_lo_que_llega() {
         let (nav, estado) = navegador();
-        assert_eq!(estado.leer(NS), json!({ "disponible": false, "visible": false, "activa": null, "compartida": null, "tecla": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
+        assert_eq!(estado.leer(NS), json!({ "disponible": false, "visible": false, "activa": null, "compartida": null, "tecla": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false, "espejoFallo": null }));
         let e = nav.abrir(&json!({ "url": "https://example.org" })).unwrap_err();
         assert_eq!((e.0.as_u16(), e.1.as_str()), (409, SIN_APP));
         assert_eq!(nav.cerrar(None, &json!({ "id": 1 })).unwrap_err().0.as_u16(), 409);
@@ -1045,7 +1078,7 @@ mod pruebas {
     #[test]
     fn abrir_elegir_cerrar_y_lo_que_se_ve() {
         let (nav, estado, motor) = con_motor();
-        assert_eq!(estado.leer(NS), json!({ "disponible": true, "visible": false, "activa": null, "compartida": null, "tecla": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
+        assert_eq!(estado.leer(NS), json!({ "disponible": true, "visible": false, "activa": null, "compartida": null, "tecla": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false, "espejoFallo": null }));
         assert_eq!(nav.abrir(&json!({ "url": "https://example.org" })).unwrap(), json!({ "id": 1 }));
         assert_eq!(nav.abrir(&json!({ "url": "example.com" })).unwrap(), json!({ "id": 2 }));
         let e = estado.leer(NS);
@@ -1090,6 +1123,35 @@ mod pruebas {
         nav.mostrar(&json!({ "visible": true })).unwrap();
         nav.hueco(&json!({ "x": 0, "y": 0, "ancho": 0, "alto": 0 })).unwrap();
         assert_eq!(nav.delante(), None);
+    }
+
+    #[test]
+    fn el_espejo_se_revisa_avisa_al_motor_y_dice_por_que_falla() {
+        let (nav, estado) = navegador();
+        assert_eq!(nav.poner_espejo(&json!({ "x": 0, "y": 0, "ancho": 10, "alto": 10 })).unwrap_err().0.as_u16(), 409);
+        for malo in [json!({ "x": -1, "y": 0, "ancho": 10, "alto": 10 }), json!({ "x": 0, "y": 0, "ancho": "10", "alto": 10 }), json!({ "x": 0 })] {
+            assert_eq!(nav.poner_espejo(&malo).unwrap_err().1, ESPEJO_MALO, "debía rechazar {malo}");
+        }
+        let motor = Arc::new(Falso::default());
+        nav.conectar(motor.clone());
+        let e = json!({ "x": 900, "y": 60.5, "ancho": 640, "alto": 360 });
+        nav.poner_espejo(&e).unwrap();
+        assert_eq!((nav.espejo(), motor.colocadas.load(SeqCst)), (Some(Hueco { x: 900.0, y: 60.5, ancho: 640.0, alto: 360.0 }), 1));
+        // La ráfaga del mismo sitio no vuelve a colocar; `null` o sin área lo esconde.
+        nav.poner_espejo(&e).unwrap();
+        assert_eq!(motor.colocadas.load(SeqCst), 1);
+        nav.poner_espejo(&json!({})).unwrap();
+        assert_eq!((nav.espejo(), motor.colocadas.load(SeqCst)), (None, 2));
+        nav.poner_espejo(&e).unwrap();
+        nav.poner_espejo(&Value::Null).unwrap();
+        assert_eq!((nav.espejo(), motor.colocadas.load(SeqCst)), (None, 4));
+        nav.poner_espejo(&json!({ "x": 0, "y": 0, "ancho": 0, "alto": 10 })).unwrap();
+        assert_eq!((nav.espejo(), motor.colocadas.load(SeqCst)), (None, 4));
+        // El motivo de un fallo se publica (la tarjeta lo dice) sin volver a colocar.
+        nav.espejo_fallo(Some("sin permiso".into()));
+        assert_eq!((estado.leer(NS)["espejoFallo"].as_str(), motor.colocadas.load(SeqCst)), (Some("sin permiso"), 4));
+        nav.espejo_fallo(None);
+        assert_eq!(estado.leer(NS)["espejoFallo"], Value::Null);
     }
 
     #[test]

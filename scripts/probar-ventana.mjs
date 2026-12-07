@@ -1121,7 +1121,7 @@ try {
   check('… dice que hay sesiones guardadas y pregunta qué hacer con ellas', await hasta("document.querySelector('.br-ses') && document.querySelector('[data-act=\"dejar-sesiones\"]') && document.querySelector('[data-act=\"cerrar-sesiones-ya\"]')"));
   await pulsar('[data-act="dejar-sesiones"]');
   check('… «Dejarlas» quita el aviso (navegador.dejarSesiones)', await (async () => { for (const fin = Date.now() + 5000; Date.now() < fin; await sleep(100)) if ((await nav()).recordarSesiones === false) return true; return false; })() && await hasta("!document.querySelector('[data-act=\"dejar-sesiones\"]')"));
-  check('… sin la app no manda órdenes que fallarían', !(await run("return window.__ordenes.some((t) => /^navegador\\.(hueco|mostrar|abrir|ir)/.test(t))")), await run('return window.__ordenes'));
+  check('… sin la app no manda órdenes que fallarían', !(await run("return window.__ordenes.some((t) => /^navegador\\.(hueco|mostrar|abrir|ir|espejo)/.test(t))")), await run('return window.__ordenes'));
   // Compartir la pestaña viva (E7 parte 5): sin la app no hay pestañas, así que se simula una en el estado de la página.
   const conPestana = async (compartida) => {
     await run(`const { state } = await import('/core/api.js'); window.__navAntes ??= state.navegador; state.navegador = { ...window.__navAntes, disponible: true, activa: 7, pestanas: [{ id: 7, url: 'https://ejemplo.org/', titulo: 'Ejemplo' }], compartida: ${compartida} }; return true;`);
@@ -1136,6 +1136,20 @@ try {
   check('… compartiéndola, el botón dice «Compartiendo» y la barra lo avisa', await hasta("document.querySelector('[data-act=\"proyectar\"]')?.disabled && document.querySelector('[data-act=\"proyectar\"]').textContent.includes('Compartiendo') && document.querySelector('.br-pop[data-compartida]')?.textContent.includes('Se comparte «Ejemplo»')"));
   await pulsar('[data-act="dejar-de-compartir"]');
   check('… «Dejar de compartir» (navegador.dejarDeCompartir)', await hasta("window.__ordenes.includes('navegador.dejarDeCompartir')"));
+  // V9: con la pestaña compartida al aire y Control delante, la web le dice a la app dónde pintar el espejo (el rectángulo de
+  // la vista al aire), y null mientras algo de la página cae encima. Sin la app, lo que está al aire también se simula.
+  await run("window.__espejo = []; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/api/action')) { try { const b = JSON.parse(o.body); if (b.type === 'navegador.espejo') window.__espejo.push(b.payload); } catch {} } return f(u, o); }; return true;");
+  await run("const { state } = await import('/core/api.js'); window.__proyAntes = state.projection; state.projection = { ...state.projection, mode: 'live', item: { kind: 'share', id: 7, nativa: true, uid: 'espejo-prueba', title: 'Pestaña compartida' } }; return true;");
+  await tecla('1', { ctrl: true });
+  const sitioDeLaVista = "(() => { const e = window.__espejo.at(-1); const r = document.querySelector('.air-view').getBoundingClientRect(); return Boolean(e) && Math.abs(e.x - r.left) <= 1 && Math.abs(e.y - r.top) <= 1 && Math.abs(e.ancho - r.width) <= 1 && Math.abs(e.alto - r.height) <= 1; })()";
+  check('Espejo: con la pestaña compartida al aire y Control delante, manda el rectángulo de la vista (navegador.espejo)', await hasta(sitioDeLaVista), await run('return window.__espejo'));
+  await pulsar('[data-act="settings"]');
+  check('… al abrir Ajustes manda null', await hasta("document.getElementById('ajustes').matches(':popover-open') && window.__espejo.length > 1 && window.__espejo.at(-1) === null"), await run('return window.__espejo'));
+  await pulsar('[data-act="settings"]');
+  check('… y al cerrarlo, otra vez el rectángulo', await hasta(`!document.getElementById('ajustes').matches(':popover-open') && ${sitioDeLaVista}`), await run('return window.__espejo'));
+  await tecla('3', { ctrl: true });
+  check('… y fuera de Control, null', await hasta("window.__espejo.at(-1) === null"), await run('return window.__espejo'));
+  await run("const { state } = await import('/core/api.js'); state.projection = window.__proyAntes; return true;");
   await run("const { state } = await import('/core/api.js'); state.navegador = window.__navAntes; return true;");
   await tecla('1', { ctrl: true });
 

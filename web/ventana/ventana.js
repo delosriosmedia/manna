@@ -48,7 +48,7 @@ if (!MODULES.some((m) => m.id === S.module)) S.module = 'orden';
 
 // ---- Las piezas ----
 const abrir = (m) => openModule(m);
-const aire = createAire({ isLocal: me.isLocal });
+const aire = createAire({ isLocal: me.isLocal, control: () => S.tab === 'control' });
 const orden = createOrden({ abrir });
 const biblia = createBiblia({ abrir, can });
 const himnario = createHimnario({ abrir, can });
@@ -111,6 +111,7 @@ function pintarPanel() {
   if (panel.firstChild !== pieza.el) panel.replaceChildren(pieza.el);
   pieza.mostrar();
   navegador.colocar(); // fuera de su pestaña, sus vistas se esconden
+  aire.colocarEspejo(); // y el espejo de la pestaña compartida solo se ve en Control
   cortados(panel);
 }
 function pintarTodo() {

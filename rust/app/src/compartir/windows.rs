@@ -1,8 +1,10 @@
-//! Captura en vivo de una región de la ventana principal en Windows.
+//! Captura en vivo de una región de una ventana propia en Windows.
 //!
-//! Usa Windows.Graphics.Capture sobre la ventana propia (sin diálogo del sistema ni
-//! solicitud de permiso) y DirectComposition encima de la ventana de proyección para
-//! pintar el recorte ajustado sin deformar y centrado sobre el fondo negro.
+//! Usa Windows.Graphics.Capture sobre la ventana de origen (sin diálogo del sistema ni
+//! solicitud de permiso) y DirectComposition encima de la ventana de destino para
+//! pintar el recorte ajustado sin deformar y centrado: en toda la ventana, sobre el fondo
+//! negro de la proyección, o (V9) en un rectángulo de la principal (el espejo del Control).
+//! Los visuales de DirectComposition no reciben el ratón: la página de debajo sigue igual.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -47,20 +49,23 @@ use super::Recorte;
 
 /// Estado gráfico compartido entre el hilo principal y el hilo que recibe los cuadros.
 struct Salida {
-    hwnd_principal: HWND,
-    hwnd_proyeccion: HWND,
+    hwnd_origen: HWND,
+    hwnd_destino: HWND,
     dispositivo_winrt: IDirect3DDevice,
     contexto: ID3D11DeviceContext,
     cadena: IDXGISwapChain1,
     composicion: IDCompositionDevice,
-    destino: IDCompositionTarget,
+    /// Se suelta al parar: una ventana solo admite un destino de DirectComposition por encima.
+    destino: Option<IDCompositionTarget>,
     visual: IDCompositionVisual,
     matriz: IDCompositionMatrixTransform,
     recorte: Recorte,
+    /// Dónde se pinta, en píxeles del área de cliente de `hwnd_destino`; `None`, la ventana entera.
+    donde: Option<Recorte>,
     /// Tamaño actual de los búferes de `cadena` en píxeles físicos.
     tam_cadena: (u32, u32),
-    /// Último tamaño aplicado del área de cliente de `hwnd_proyeccion`.
-    tam_proyeccion: (u32, u32),
+    /// Último rectángulo aplicado de `hwnd_destino` (posición y tamaño).
+    tam_proyeccion: (i32, i32, u32, u32),
     /// Último tamaño configurado en el pool de cuadros de Windows.Graphics.Capture.
     tam_captura: SizeInt32,
     visible: bool,
@@ -71,8 +76,8 @@ unsafe impl Send for Salida {}
 
 /// Sesión de captura activa; solo se crea, actualiza o destruye desde el hilo principal.
 struct Captura {
-    hwnd_principal: HWND,
-    hwnd_proyeccion: HWND,
+    hwnd_origen: HWND,
+    hwnd_destino: HWND,
     _elemento: GraphicsCaptureItem,
     piscina: Direct3D11CaptureFramePool,
     sesion: GraphicsCaptureSession,
@@ -91,36 +96,36 @@ fn bloquear<T>(cerrojo: &Mutex<T>) -> MutexGuard<'_, T> {
     cerrojo.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn mismo_recorte(a: &Recorte, b: &Recorte) -> bool {
-    a.x == b.x && a.y == b.y && a.ancho == b.ancho && a.alto == b.alto
-}
-
-/// Empieza a capturar `recorte` de la ventana `principal` y lo pinta encima de todo en la
-/// ventana `proyeccion`, ajustado sin deformar y centrado. Si ya captura, solo cambia el
-/// recorte (repetir el mismo no hace nada). Se llama en el hilo principal.
+/// Empieza a capturar `recorte` de la ventana `origen` y lo pinta encima de todo en
+/// `destino` (entera, o en `donde`), ajustado sin deformar y centrado. Si ya captura entre
+/// las mismas ventanas, solo cambia el recorte y el sitio (repetir lo mismo no hace nada).
+/// Se llama en el hilo principal.
 pub fn empezar(
-    principal: &tauri::Window,
-    proyeccion: &tauri::Window,
+    origen: &tauri::Window,
     recorte: Recorte,
+    destino: &tauri::Window,
+    donde: Option<Recorte>,
 ) -> Result<(), String> {
-    let hwnd_principal = principal
+    let hwnd_origen = origen
         .hwnd()
-        .map_err(|e| format!("No se pudo obtener la ventana principal: {e}"))?;
-    let hwnd_proyeccion = proyeccion
+        .map_err(|e| format!("No se pudo obtener la ventana de origen: {e}"))?;
+    let hwnd_destino = destino
         .hwnd()
-        .map_err(|e| format!("No se pudo obtener la ventana de proyección: {e}"))?;
+        .map_err(|e| format!("No se pudo obtener la ventana de destino: {e}"))?;
 
-    // Si ya hay una captura activa sobre las mismas ventanas, solo actualizamos el recorte.
+    // Si ya hay una captura activa sobre las mismas ventanas, solo actualizamos el recorte y el sitio.
     let reiniciar = {
         let guarda = bloquear(&CAPTURA);
         if let Some(captura) = guarda.as_ref() {
-            if captura.hwnd_principal == hwnd_principal
-                && captura.hwnd_proyeccion == hwnd_proyeccion
+            let mut salida = bloquear(&captura.salida);
+            if captura.hwnd_origen == hwnd_origen
+                && captura.hwnd_destino == hwnd_destino
+                && salida.donde.is_some() == donde.is_some()
             {
-                let mut salida = bloquear(&captura.salida);
-                if mismo_recorte(&salida.recorte, &recorte) {
+                if salida.recorte == recorte && salida.donde == donde {
                     return Ok(());
                 }
+                salida.donde = donde;
                 return actualizar_recorte(&mut salida, recorte);
             }
             true
@@ -133,7 +138,7 @@ pub fn empezar(
         parar();
     }
 
-    let captura = iniciar_captura(hwnd_principal, hwnd_proyeccion, recorte)?;
+    let captura = iniciar_captura(hwnd_origen, hwnd_destino, recorte, donde)?;
     *bloquear(&CAPTURA) = Some(captura);
     Ok(())
 }
@@ -181,8 +186,10 @@ pub fn parar() {
     salida.visible = false;
     // unsafe: quita el contenido del visual raíz antes de soltar la cadena de intercambio.
     let _ = unsafe { salida.visual.SetContent(None::<&IUnknown>) };
-    // unsafe: desconecta el árbol visual de la ventana de proyección.
-    let _ = unsafe { salida.destino.SetRoot(None::<&IDCompositionVisual>) };
+    if let Some(destino) = salida.destino.take() {
+        // unsafe: desconecta el árbol visual de la ventana de destino antes de soltar su destino.
+        let _ = unsafe { destino.SetRoot(None::<&IDCompositionVisual>) };
+    }
     // unsafe: publica el desmontaje en DirectComposition para limpiar la ventana al instante.
     let _ = unsafe { salida.composicion.Commit() };
 }
@@ -190,9 +197,10 @@ pub fn parar() {
 /// Crea el dispositivo Direct3D11 (hardware o WARP como respaldo), la cadena de intercambio
 /// de composición, el árbol de DirectComposition y la sesión de Windows.Graphics.Capture.
 fn iniciar_captura(
-    hwnd_principal: HWND,
-    hwnd_proyeccion: HWND,
+    hwnd_origen: HWND,
+    hwnd_destino: HWND,
     recorte: Recorte,
+    donde: Option<Recorte>,
 ) -> Result<Captura, String> {
     let (dispositivo_d3d, contexto) = crear_dispositivo_d3d11()?;
 
@@ -216,13 +224,13 @@ fn iniciar_captura(
 
     let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
         .map_err(|e| format!("No se pudo preparar la captura de ventanas de Windows: {e}"))?;
-    // unsafe: `hwnd_principal` es el identificador vivo de la ventana principal de Tauri.
-    let elemento: GraphicsCaptureItem = unsafe { interop.CreateForWindow(hwnd_principal) }
-        .map_err(|e| format!("No se pudo capturar la ventana principal: {e}"))?;
+    // unsafe: `hwnd_origen` es el identificador vivo de la ventana principal de Tauri.
+    let elemento: GraphicsCaptureItem = unsafe { interop.CreateForWindow(hwnd_origen) }
+        .map_err(|e| format!("No se pudo capturar la ventana de origen: {e}"))?;
 
     let tam_elemento = elemento
         .Size()
-        .map_err(|e| format!("No se pudo leer el tamaño de la ventana principal: {e}"))?;
+        .map_err(|e| format!("No se pudo leer el tamaño de la ventana de origen: {e}"))?;
     let tam_captura = SizeInt32 {
         Width: tam_elemento.Width.max(1),
         Height: tam_elemento.Height.max(1),
@@ -235,9 +243,9 @@ fn iniciar_captura(
     // unsafe: crea el dispositivo DirectComposition ligado al `IDXGIDevice` de la captura.
     let composicion: IDCompositionDevice = unsafe { DCompositionCreateDevice(&dxgi) }
         .map_err(|e| format!("No se pudo iniciar DirectComposition: {e}"))?;
-    // unsafe: crea un destino por encima de WebView2 (`topmost = true`) sobre `hwnd_proyeccion`.
-    let destino = unsafe { composicion.CreateTargetForHwnd(hwnd_proyeccion, true) }
-        .map_err(|e| format!("No se pudo asociar la salida a la ventana de proyección: {e}"))?;
+    // unsafe: crea un destino por encima de WebView2 (`topmost = true`) sobre `hwnd_destino`.
+    let destino = unsafe { composicion.CreateTargetForHwnd(hwnd_destino, true) }
+        .map_err(|e| format!("No se pudo asociar la salida a la ventana de destino: {e}"))?;
     // unsafe: crea el visual raíz que mostrará la cadena de intercambio.
     let visual = unsafe { composicion.CreateVisual() }
         .map_err(|e| format!("No se pudo crear el visual de proyección: {e}"))?;
@@ -258,18 +266,19 @@ fn iniciar_captura(
         .map_err(|e| format!("No se pudo fijar el visual raíz en la proyección: {e}"))?;
 
     let mut salida_inicial = Salida {
-        hwnd_principal,
-        hwnd_proyeccion,
+        hwnd_origen,
+        hwnd_destino,
         dispositivo_winrt: dispositivo_winrt.clone(),
         contexto,
         cadena,
         composicion,
-        destino,
+        destino: Some(destino),
         visual,
         matriz,
         recorte,
+        donde,
         tam_cadena: (ancho_cadena, alto_cadena),
-        tam_proyeccion: (0, 0),
+        tam_proyeccion: (0, 0, 0, 0),
         tam_captura,
         visible: true,
     };
@@ -334,8 +343,8 @@ fn iniciar_captura(
     }
 
     Ok(Captura {
-        hwnd_principal,
-        hwnd_proyeccion,
+        hwnd_origen,
+        hwnd_destino,
         _elemento: elemento,
         piscina,
         sesion,
@@ -355,11 +364,13 @@ fn limpiar_al_fallar(
     viva.store(false, Ordering::SeqCst);
     let _ = sesion.Close();
     let _ = piscina.Close();
-    let s = bloquear(salida);
+    let mut s = bloquear(salida);
     // unsafe: quita el contenido del visual tras un fallo de arranque.
     let _ = unsafe { s.visual.SetContent(None::<&IUnknown>) };
-    // unsafe: desconecta el visual raíz de la ventana de proyección tras un fallo de arranque.
-    let _ = unsafe { s.destino.SetRoot(None::<&IDCompositionVisual>) };
+    if let Some(destino) = s.destino.take() {
+        // unsafe: desconecta el visual raíz de la ventana de destino tras un fallo de arranque.
+        let _ = unsafe { destino.SetRoot(None::<&IDCompositionVisual>) };
+    }
     // unsafe: publica la limpieza en DirectComposition.
     let _ = unsafe { s.composicion.Commit() };
 }
@@ -437,6 +448,8 @@ fn actualizar_recorte(salida: &mut Salida, recorte: Recorte) -> Result<(), Strin
     let nuevo_ancho = recorte.ancho.max(1);
     let nuevo_alto = recorte.alto.max(1);
     salida.recorte = recorte;
+    // El sitio pudo cambiar sin cambiar el tamaño: se recoloca siempre.
+    let _ = actualizar_transformacion(salida, true);
 
     if salida.tam_cadena != (nuevo_ancho, nuevo_alto) {
         // unsafe: no quedan referencias vivas al búfer trasero porque se suelta al terminar cada cuadro.
@@ -457,19 +470,22 @@ fn actualizar_recorte(salida: &mut Salida, recorte: Recorte) -> Result<(), Strin
 }
 
 /// Recalcula la transformación de escala y centrado cuando cambia el tamaño de la ventana
-/// de proyección (o del recorte) y publica el cambio en DirectComposition.
+/// de destino, el sitio (o el recorte) y publica el cambio en DirectComposition.
 fn actualizar_transformacion(salida: &mut Salida, forzar: bool) -> Result<(), String> {
-    let mut rect = RECT::default();
-    // unsafe: lee el tamaño actual del área de cliente de la ventana de proyección.
-    unsafe { GetClientRect(salida.hwnd_proyeccion, &mut rect) }
-        .map_err(|e| format!("No se pudo leer el tamaño de la ventana de proyección: {e}"))?;
-
-    let ancho_proy = (rect.right - rect.left).max(0) as u32;
-    let alto_proy = (rect.bottom - rect.top).max(0) as u32;
+    let (base_x, base_y, ancho_proy, alto_proy) = match salida.donde {
+        Some(d) => (d.x, d.y, d.ancho, d.alto),
+        None => {
+            let mut rect = RECT::default();
+            // unsafe: lee el tamaño actual del área de cliente de la ventana de destino.
+            unsafe { GetClientRect(salida.hwnd_destino, &mut rect) }
+                .map_err(|e| format!("No se pudo leer el tamaño de la ventana de destino: {e}"))?;
+            (0, 0, (rect.right - rect.left).max(0) as u32, (rect.bottom - rect.top).max(0) as u32)
+        }
+    };
     if ancho_proy == 0 || alto_proy == 0 {
         return Ok(());
     }
-    if !forzar && salida.tam_proyeccion == (ancho_proy, alto_proy) {
+    if !forzar && salida.tam_proyeccion == (base_x, base_y, ancho_proy, alto_proy) {
         return Ok(());
     }
 
@@ -479,8 +495,8 @@ fn actualizar_transformacion(salida: &mut Salida, forzar: bool) -> Result<(), St
     let factor = escala_x.min(escala_y);
     let pintado_ancho = ancho_cad as f32 * factor;
     let pintado_alto = alto_cad as f32 * factor;
-    let despl_x = ((ancho_proy as f32 - pintado_ancho) * 0.5).floor();
-    let despl_y = ((alto_proy as f32 - pintado_alto) * 0.5).floor();
+    let despl_x = base_x as f32 + ((ancho_proy as f32 - pintado_ancho) * 0.5).floor();
+    let despl_y = base_y as f32 + ((alto_proy as f32 - pintado_alto) * 0.5).floor();
 
     let aplicar = || -> windows_core::Result<()> {
         // unsafe: actualiza la matriz 3x2 en filas (0,0)=escalaX, (1,1)=escalaY, (2,0)=desplX, (2,1)=desplY y publica.
@@ -496,7 +512,7 @@ fn actualizar_transformacion(salida: &mut Salida, forzar: bool) -> Result<(), St
     aplicar()
         .map_err(|e| format!("No se pudo actualizar la posición de la imagen proyectada: {e}"))?;
 
-    salida.tam_proyeccion = (ancho_proy, alto_proy);
+    salida.tam_proyeccion = (base_x, base_y, ancho_proy, alto_proy);
     Ok(())
 }
 
@@ -539,7 +555,7 @@ fn procesar_cuadro(
     };
 
     // Desplazamiento del área de cliente dentro del cuadro (la captura incluye el marco DWM).
-    let Some((despl_x, despl_y)) = desplazamiento_cliente(salida.hwnd_principal) else {
+    let Some((despl_x, despl_y)) = desplazamiento_cliente(salida.hwnd_origen) else {
         return;
     };
 

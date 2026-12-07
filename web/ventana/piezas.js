@@ -202,3 +202,20 @@ export function crearPie({ abrir, pintar }) {
 export const alAire = () => state.projection?.mode === 'live' && Boolean(state.projection?.item) && (state.conexiones?.porRol?.proyeccion || 0) > 0;
 // La marca de una fila con lo que está al aire: «AL AIRE» en rojo o «Oculto».
 export const marcaAire = () => (alAire() ? h('span', { class: 'tag live' }, 'AL AIRE') : h('span', { class: 'tag' }, 'Oculto'));
+
+// ---- Lo que la app pinta encima de la página (las pestañas del Navegador, el espejo del Control) ----
+// Nada de la página puede ir encima de eso: mientras se abre algo que caiga encima (Buscar, Ajustes u otro popover, un
+// menú, una ventana de dom.js o un diálogo, como «Cerrar todas las sesiones»), se esconde.
+export const tapado = () => Boolean(document.querySelector('dialog[open], :popover-open, .menu, .modal-backdrop'));
+const alTapar = new Set();
+// `fn` corre cada vez que algo pudo abrirse o cerrarse encima. Los vigilantes se ponen una sola vez para todos.
+export function vigilarTapas(fn) {
+  if (!alTapar.size) {
+    const todos = () => alTapar.forEach((f) => f());
+    new MutationObserver(todos).observe(document.body, { childList: true }); // menús y ventanas de dom.js
+    new MutationObserver(todos).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] }); // Buscar
+    document.addEventListener('toggle', todos, true);
+    document.addEventListener('close', todos, true);
+  }
+  alTapar.add(fn);
+}
