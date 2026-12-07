@@ -2,12 +2,16 @@
 // módulos, el panel del módulo abierto, lo que está al aire y su zona de mandos. Diseño: la fusión de la rama
 // ui-prototipos (prototipos/ui-rust/fusion.html, auditada en la ronda 3); tarea: odd/tasks/ui-ventana.md.
 // Encargo 1: Orden, Biblia y Buscar. Encargo 2: Himnario, Medios, Textos, Sitios, Atajos, Ajustes, el Navegador (E7) y
-// el Explorador (E8: lugares, discos y favoritos, y su importación a Medios). La interfaz anterior (/control) sigue igual, a un enlace en Ajustes.
-import { action, connect, onConnection, state, subscribe } from '/core/api.js';
+// el Explorador (E8: lugares, discos y favoritos, y su importación a Medios). La interfaz anterior (/control) sigue igual en su dirección.
+import { action, connect, onConnection, reconnect, state, subscribe } from '/core/api.js';
 import { watchBlocked } from '/core/blocked.js';
+import { chooseContent, contentMissing } from '/core/contenido.js';
 import { guard, h } from '/core/dom.js';
+import { joinNames, missingFor, toolsOf } from '/core/needs.js';
 import { prefs } from '/core/prefs.js';
 import { can, ensureRole } from '/core/session.js';
+import himnarioModulo from '/modules/hymns/workspace.js';
+import mediosModulo from '/modules/media/workspace.js';
 import { toggleMode } from '/modules/projection/controls.js';
 import { aviso, createAire, modo, pasar } from './aire.js';
 import { createAjustes } from './ajustes.js';
@@ -55,14 +59,14 @@ const web = createSitios({ abrir, can, abrirEnNavegador: (url) => { setTab('nave
 const atajos = createAtajos();
 const explorador = createExplorador({ abrirMedios: (id) => { openModule('medios'); if (id) medios.ir(id); },
   // Un disco nuevo, desde cualquier pestaña menos la del Explorador (ahí ya se ve aparecer en su lista).
-  alConectar: (d) => { if (S.tab === 'explorador') return; disco = d; pintarAvisos(); setTimeout(() => { if (disco === d) { disco = null; pintarAvisos(); } }, 10_000); } });
+  alConectar: (d) => { if (S.tab === 'explorador') return; disco = d; descartados.delete(`disco:${d.id}`); pintarAvisos(); setTimeout(() => { if (disco === d) { disco = null; pintarAvisos(); } }, 10_000); } });
 let disco = null; // el último disco que se conectó y aún se avisa
 const LISTOS = { orden, biblia, himnario, medios, textos, web, atajos };
 const buscar = createBuscar({ abrir, preparar: (id) => orden.preparar(id), irBiblia: (ref, versionId) => biblia.ir(ref, versionId),
-  irHimno: (n) => himnario.ir(n), irMedio: (id) => medios.ir(id) });
+  irHimno: (n) => himnario.ir(n), irMedio: (id) => medios.ir(id), irTexto: (id) => textos.ir(id), irSitio: (id) => web.ir(id) });
 // Una capa a la vez (D-13): Buscar cierra Ajustes, y Ajustes cierra Buscar.
 const ajustes = createAjustes({ me, puede: can, tema: () => S.tema, setTema: (k) => { S.tema = k; prefs.set('ventana.tema', k); aplicarTema(); escribirHash(); }, alAbrir: () => buscar.cerrar() });
-const abrirBuscar = () => { ajustes.cerrar(); buscar.abrir(); };
+const abrirBuscar = (letra) => { ajustes.cerrar(); buscar.abrir(letra); };
 
 const rail = h('nav', { class: 'rail', id: 'r-rail', dataset: { reg: 'rail' }, 'aria-label': 'Manna' });
 const panel = h('section', { class: 'panel mod', id: 'r-panel', dataset: { reg: 'panel', region: '1' } });
@@ -75,6 +79,8 @@ ajustes.caja.addEventListener('toggle', (e) => { rail.querySelector('[data-act="
 const abrirAjustes = () => ajustes.abrir();
 
 // ---- El riel ----
+// La versión de Manna, en la ayuda del botón de Ajustes: se ve sin entrar a Ajustes.
+const tituloAjustes = () => (state.system?.version ? `Ajustes · Manna ${state.system.version}` : 'Ajustes');
 function pintarRiel() {
   const p = state.projection;
   const sigueEnOrden = p?.item?.source?.orderId && p.next?.orderId && !p.next.inside && !(S.tab === 'control' && S.module === 'orden');
@@ -92,7 +98,7 @@ function pintarRiel() {
     h('div', { class: 'grow' }),
     h('div', { class: 'tools' },
       h('button', { type: 'button', class: 'mb plain', dataset: { act: 'search' }, 'aria-keyshortcuts': 'Control+K', title: 'Buscar en todo · Ctrl+K', onclick: () => abrirBuscar() }, h('span', { class: 'disc' }, ic('magnifying-glass')), h('span', { class: 'lbl' }, 'Buscar')),
-      h('button', { type: 'button', class: 'mb plain', dataset: { act: 'settings' }, 'aria-expanded': String(ajustes.abierto()), 'aria-controls': 'ajustes', title: 'Ajustes', onclick: () => (ajustes.abierto() ? ajustes.cerrar() : abrirAjustes()) },
+      h('button', { type: 'button', class: 'mb plain', dataset: { act: 'settings' }, 'aria-expanded': String(ajustes.abierto()), 'aria-controls': 'ajustes', title: tituloAjustes(), onclick: () => (ajustes.abierto() ? ajustes.cerrar() : abrirAjustes()) },
         h('span', { class: 'disc' }, ic('gear-six')), h('span', { class: 'lbl' }, 'Ajustes'))));
 }
 
@@ -185,7 +191,8 @@ document.addEventListener('keydown', (ev) => {
     if (k === 'b') { ev.preventDefault(); toggleMode('black'); return; }
     if (k === 'c') { ev.preventDefault(); toggleMode('clear'); return; }
   }
-  if (ev.key === 'Escape') { aviso.cerrar?.(); disco = null; return; }
+  // Esc: una tarjeta de arriba la cierra el navegador; si no, apaga «Señalar» o «Mover» y, si no había, cierra el aviso.
+  if (ev.key === 'Escape') { if (!document.querySelector(':popover-open') && !aire.apagarHerramienta()) aviso.cerrar?.(); return; }
   if (ev.key === 'F6') {
     ev.preventDefault();
     const regiones = [rail, panel, aire.zona];
@@ -204,22 +211,62 @@ document.addEventListener('keydown', (ev) => {
   }
   if (S.tab === 'control' && LISTOS[S.module]?.tecla?.(ev)) return;
   if (t.type === 'range') return;
+  // Escribe y busca (S50, como shell.js): una letra o una cifra fuera de un campo y sin una capa abierta va al buscador del
+  // módulo abierto o, si no tiene, a «Buscar en todo» con esa letra.
+  if (/^[\p{L}\p{N}]$/u.test(ev.key) && !ev.isComposing && !document.querySelector(':popover-open')) {
+    const campo = S.tab === 'control' && [...panel.querySelectorAll('input[type=search], #cita')].find((c) => c.offsetParent);
+    if (campo) { campo.focus(); campo.select(); } else { ev.preventDefault(); abrirBuscar(ev.key); }
+    return;
+  }
   if ((ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') && state.projection?.item) { ev.preventDefault(); pasar(ev.key === 'ArrowRight' ? 1 : -1); }
 });
 
 // ---- Avisos del sistema, en el hueco del estado de los equipos ----
+// Uno a la vez, por prioridad: sin conexión, Manna se actualizó, la carpeta de contenido, los programas que faltan para el
+// módulo abierto y las sesiones del navegador. Los que se pueden cerrar (× o Esc) no vuelven hasta que cambie lo que dicen.
+const DE_MODULO = { medios: mediosModulo, himnario: himnarioModulo }; // los que declaran `needs`
+const CARPETA = {
+  lost: 'No se encuentra la carpeta de contenido: puede estar en un disco desconectado.',
+  unchosen: 'Falta elegir la carpeta de contenido, donde están el himnario y más versiones de la Biblia.',
+  empty: 'La carpeta de contenido está vacía: no tiene himnario ni más versiones de la Biblia.',
+};
 let conectada = true;
+let largo = false; // más de 10 s sin conexión: ya vale explicar qué revisar
+let esperaLargo;
+const descartados = new Set();
+const cerrable = (clave, a) => ({ ...a, clave, cerrable: true, alCerrar: () => descartados.add(clave) });
 function pintarAvisos() {
-  if (!conectada) aviso.poner({ texto: 'Sin conexión con Manna: reconectando…', icono: 'wifi-slash' });
-  else if (state.system?.stale) aviso.poner({ texto: 'Manna se actualizó', boton: { t: 'Reiniciar', fn: guard(() => action('system.restart')) } });
-  else if (disco) aviso.poner({ texto: `Se conectó ${disco.nombre}`, icono: 'hard-drives', cerrable: true, boton: { t: 'Abrirlo', fn: () => { const id = disco.id; disco = null; setTab('explorador'); explorador.abrir(id); } } });
-  // E7 parte 4: Manna se cerró de golpe con sesiones abiertas en el navegador; se decide en su pestaña.
-  else if (state.navegador?.recordarSesiones && S.tab !== 'navegador') aviso.poner({ texto: 'Quedaron sesiones abiertas en el navegador', icono: 'key', boton: { t: 'Revisar', fn: () => setTab('navegador') } });
-  else aviso.poner(null);
+  const modulo = S.tab === 'control' && DE_MODULO[S.module];
+  const falta = modulo ? missingFor(modulo, state.tools?.list || []).filter((m) => !m.soon && m.tools.some((t) => t.level !== 'optional')) : [];
+  const programas = toolsOf(falta);
+  const instalar = programas.filter((t) => t.installable && !t.installing);
+  const carpeta = contentMissing();
+  const quien = me.isLocal && can('system.admin');
+  aviso.poner([
+    !conectada && (largo
+      ? { texto: 'Sin conexión', nota: 'Comprueba que Manna siga abierto en el equipo principal y que este dispositivo esté en la wifi de la iglesia.', icono: 'wifi-slash', boton: { t: 'Reintentar', fn: reconnect } }
+      : { texto: 'Sin conexión con Manna: reconectando…', icono: 'wifi-slash' }),
+    state.system?.stale && { texto: 'Manna se actualizó', boton: { t: 'Reiniciar', fn: guard(() => action('system.restart')) } },
+    disco && cerrable(`disco:${disco.id}`, { texto: `Se conectó ${disco.nombre}`, icono: 'hard-drives', boton: { t: 'Abrirlo', fn: () => { const id = disco.id; disco = null; setTab('explorador'); explorador.abrir(id); } } }),
+    carpeta && cerrable(`carpeta:${carpeta}`, { texto: CARPETA[carpeta] + (quien ? '' : ' Se elige en el equipo principal, en Ajustes.'), icono: 'folder-simple',
+      boton: quien ? { t: 'Elegir la carpeta…', fn: () => chooseContent() } : null }),
+    programas.length && cerrable(`programas:${S.module}:${programas.map((t) => t.id)}`, { icono: 'warning',
+      texto: `${programas.length > 1 ? 'Faltan' : 'Falta'} ${joinNames(programas.map((t) => t.name))}`,
+      ayuda: `${programas.length > 1 ? 'Faltan' : 'Falta'} ${joinNames(programas.map((t) => t.name))}: aquí no se podrá ${joinNames(falta.map((m) => m.feature))}.`,
+      boton: can('system.admin') && instalar.length ? { t: 'Instalar', fn: guard(() => Promise.all(instalar.map((t) => action('tools.install', { id: t.id })))) } : null }),
+    // E7 parte 4: Manna se cerró de golpe con sesiones abiertas en el navegador; se decide en su pestaña.
+    state.navegador?.recordarSesiones && S.tab !== 'navegador' && { texto: 'Quedaron sesiones abiertas en el navegador', icono: 'key', boton: { t: 'Revisar', fn: () => setTab('navegador') } },
+  ].find((a) => a && !descartados.has(a.clave)) || null);
 }
-onConnection((on) => { conectada = on; if (state.projection) pintarAvisos(); });
-subscribe('system', pintarAvisos);
-subscribe('navegador', pintarAvisos);
+onConnection((on) => {
+  conectada = on;
+  largo = false;
+  clearTimeout(esperaLargo);
+  if (!on) esperaLargo = setTimeout(() => { largo = true; pintarAvisos(); }, 10_000);
+  if (state.projection) pintarAvisos();
+});
+for (const ns of ['system', 'navegador', 'tools', 'hymns', 'bible']) subscribe(ns, pintarAvisos);
+subscribe('system', () => rail.querySelector('[data-act="settings"]')?.setAttribute('title', tituloAjustes()));
 // AvPág y RePág con el foco dentro de una pestaña del Navegador: la página no las recibe y la app las cuenta en
 // `navegador.tecla` ({ nombre, n }, E7 parte 6). Un `n` nuevo es una pulsación; el primero que llega solo se anota.
 let teclaVista;

@@ -98,5 +98,14 @@ export function createSitios({ abrir, can, abrirEnNavegador }) {
   }
   subscribe('web', pintar);
   subscribe('projection', pintar);
-  return { el, mostrar: pintar };
+  return {
+    el,
+    mostrar: pintar,
+    // Lo que abre «Buscar en todo»: ese sitio, elegido y a la vista.
+    ir(id) {
+      elegido = id;
+      pintar();
+      requestAnimationFrame(() => el.querySelector(`.prow[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }));
+    },
+  };
 }
