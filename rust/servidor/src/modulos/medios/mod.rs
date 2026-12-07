@@ -1450,10 +1450,14 @@ async fn guardar_clip(app: &App, id: String, archivo: String, kind: &str, bytes:
 /// Abre para leer un archivo ya resuelto, comprobando que sea de verdad el que se resolvió: un archivo normal y no un
 /// enlace puesto en su lugar entre resolverlo y abrirlo (compara el abierto con lo que hay ahora en esa ruta).
 pub fn abrir_validado(ruta: &Ruta) -> std::io::Result<fs::File> {
+    // Antes de abrir: abrir una tubería se queda esperando, y abrir un enlace toca (y en Windows descarga) lo que apunta.
     let ahora = fs::symlink_metadata(ruta)?;
+    if !ahora.is_file() {
+        return Err(std::io::Error::other("no es un archivo normal"));
+    }
     let archivo = fs::File::open(ruta)?;
     let abierto = archivo.metadata()?;
-    if !ahora.is_file() || !abierto.is_file() || !es_el_mismo(&ahora, &abierto) {
+    if !abierto.is_file() || !es_el_mismo(&ahora, &abierto) {
         return Err(std::io::Error::other("el archivo cambió mientras se abría"));
     }
     Ok(archivo)
@@ -2341,6 +2345,24 @@ mod pruebas {
         let mut nombres: Vec<_> = fs::read_dir(dir.join("sub")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         nombres.sort();
         assert_eq!(nombres, ["copia.bin"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Una tubería no se abre (abrirla espera a que alguien escriba): se rechaza al momento, también por un enlace.
+    #[cfg(unix)]
+    #[test]
+    fn abrir_validado_no_se_cuelga_en_una_tuberia() {
+        let dir = temporal();
+        let tuberia = dir.join("tuberia.png");
+        assert!(std::process::Command::new("mkfifo").arg(&tuberia).status().unwrap().success());
+        std::os::unix::fs::symlink(&tuberia, dir.join("atajo.png")).unwrap();
+        for ruta in [tuberia, dir.join("atajo.png")] {
+            let (envia, recibe) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = envia.send(abrir_validado(&ruta).is_err());
+            });
+            assert_eq!(recibe.recv_timeout(std::time::Duration::from_secs(3)), Ok(true), "se quedó esperando en la tubería");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

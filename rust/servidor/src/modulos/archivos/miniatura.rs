@@ -204,9 +204,14 @@ fn generar(app: &App, o: Origen, limite: Duration, servicio: &Archivos) -> Resul
         let parcial = o.cache.with_extension(format!("{}.parcial", azar_hex(4)));
         let mut hijo = app.programas.lanzar_silencioso("ffmpeg", args_ffmpeg(entrada, o.formato, &parcial, o.ancho, *segundo), stdin)?;
         let pid = hijo.id();
-        bloquear(&servicio.vivos).insert(pid);
+        // Si Manna ya se cierra, este ffmpeg no se queda (ni se lanza el intento siguiente).
+        if !bloquear(&servicio.vivos).registrar(pid) {
+            programas::cerrar_arbol(&mut hijo);
+            let _ = fs::remove_file(&parcial);
+            return Err(HttpError::new(503, "Manna se está cerrando."));
+        }
         let resultado = esperar(&mut hijo, fin.saturating_duration_since(Instant::now()));
-        bloquear(&servicio.vivos).remove(&pid);
+        bloquear(&servicio.vivos).soltar(pid);
         match resultado {
             None => {
                 let _ = fs::remove_file(&parcial);
@@ -278,9 +283,39 @@ fn esperar(hijo: &mut Child, limite: Duration) -> Option<bool> {
     }
 }
 
-/// Cierra los ffmpeg que siguen vivos (al apagar Manna): no quedan procesos sueltos.
-pub(super) fn cerrar(vivos: &Mutex<HashSet<u32>>) {
-    for pid in bloquear(vivos).drain() {
+/// Los ffmpeg que están corriendo y si Manna ya se cierra, en un solo candado: así no hay un hueco entre «cerrar los vivos»
+/// y «lanzar uno más» (un intento que se cierra no debe dar paso a otro).
+#[derive(Default)]
+pub(super) struct Vivos {
+    cerrado: bool,
+    pids: HashSet<u32>,
+}
+
+impl Vivos {
+    /// Apunta un proceso recién lanzado; `false` si Manna ya se cierra (quien lo lanzó debe cerrarlo).
+    fn registrar(&mut self, pid: u32) -> bool {
+        if self.cerrado {
+            return false;
+        }
+        self.pids.insert(pid);
+        true
+    }
+
+    fn soltar(&mut self, pid: u32) {
+        self.pids.remove(&pid);
+    }
+
+    /// Marca el cierre y da los procesos a cerrar.
+    fn cerrar(&mut self) -> Vec<u32> {
+        self.cerrado = true;
+        self.pids.drain().collect()
+    }
+}
+
+/// Cierra los ffmpeg que siguen vivos (al apagar Manna): no quedan procesos sueltos, ni nacen otros después.
+pub(super) fn cerrar(vivos: &Mutex<Vivos>) {
+    let pids = bloquear(vivos).cerrar();
+    for pid in pids {
         programas::cerrar_arbol_pid(pid);
     }
 }
@@ -350,6 +385,16 @@ mod pruebas {
         assert_eq!(imagen[pos(&imagen, "-i") + 1], "pipe:0");
         assert!(!imagen.contains(&"-ss".to_string()), "una imagen no se busca en el tiempo");
         assert!(imagen.iter().any(|a| a == "scale='min(640,iw)':-2"));
+    }
+
+    #[test]
+    fn tras_cerrar_no_se_apunta_ningun_proceso_nuevo() {
+        let mut v = Vivos::default();
+        assert!(v.registrar(10) && v.registrar(11));
+        v.soltar(10);
+        assert_eq!(v.cerrar(), [11]);
+        assert!(!v.registrar(12), "ya se cierra: el intento siguiente no debe lanzarse");
+        assert!(v.cerrar().is_empty());
     }
 
     #[test]

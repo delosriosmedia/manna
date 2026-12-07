@@ -356,17 +356,24 @@ fn reservar_ventana() -> Result<VentanaAbierta, HttpError> {
 /// Abre la ventana del sistema y espera a que se cierre. `MANNA_CARPETA_PRUEBA` (solo pruebas): la ruta que «elige» la
 /// persona, sin abrir ninguna ventana. `mensaje` es lo que dice la ventana. También la usa el explorador (`archivos.favoritoElegir`).
 pub(crate) async fn elegir_carpeta(actual: String, mensaje: &'static str) -> Result<Option<String>, HttpError> {
-    let _ventana = reservar_ventana()?;
+    // La guarda viaja con el trabajo, no con esta petición: si se cancela o se recarga, la ventana sigue abierta y sigue
+    // contando como abierta hasta que se cierre de verdad.
+    let ventana = reservar_ventana()?;
     if let Some(ruta) = std::env::var("MANNA_CARPETA_PRUEBA").ok().filter(|r| !r.is_empty()) {
         // `MANNA_CARPETA_PRUEBA_DEMORA` (ms, solo pruebas): la persona tarda en elegir.
-        if let Some(ms) = std::env::var("MANNA_CARPETA_PRUEBA_DEMORA").ok().and_then(|d| d.parse().ok()) {
-            tokio::time::sleep(Duration::from_millis(ms)).await;
-        }
-        return Ok(Some(ruta));
+        let demora = std::env::var("MANNA_CARPETA_PRUEBA_DEMORA").ok().and_then(|d| d.parse().ok()).unwrap_or(0);
+        return tokio::task::spawn_blocking(move || {
+            let _ventana = ventana;
+            std::thread::sleep(Duration::from_millis(demora));
+            Some(ruta)
+        })
+        .await
+        .map_err(HttpError::interno);
     }
     let (programa, args, entorno) = plan_elegir(&actual, mensaje, std::env::consts::OS)
         .ok_or_else(|| HttpError::new(501, "En este equipo no se puede abrir la ventana para elegir carpetas."))?;
     let salida = tokio::task::spawn_blocking(move || {
+        let _ventana = ventana;
         let mut orden = Command::new(programa);
         orden.args(args).envs(entorno).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]

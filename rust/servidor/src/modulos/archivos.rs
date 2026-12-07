@@ -18,7 +18,6 @@ use crate::{
 use axum::{extract::State, http::Uri, response::Response, routing::get, Router};
 use serde_json::{json as valor, Value};
 use std::{
-    collections::HashSet,
     fs::{self, Metadata},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -73,7 +72,7 @@ pub struct Archivos {
     /// Las miniaturas en preparación: no más de `miniatura::A_LA_VEZ` a la vez.
     miniaturas: Arc<Semaphore>,
     /// Los ffmpeg de miniaturas que están corriendo, para cerrarlos al apagar Manna.
-    vivos: Mutex<HashSet<u32>>,
+    vivos: Mutex<miniatura::Vivos>,
 }
 
 pub fn registrar(app: &App) -> Router<App> {

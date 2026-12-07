@@ -1514,3 +1514,25 @@ test('archivos.favoritoElegir: una carpeta dentro de otra oculta por el sistema 
     assert.equal(r.body.error, SIN_CARPETA);
   });
 });
+
+test('archivos.favoritoElegir: si se cancela la petición, la ventana sigue contando como abierta', rust, async () => {
+  const lugar = carpetaTemporal('elegir-cancelar-');
+  fs.mkdirSync(path.join(lugar, 'fotos'));
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar, MANNA_CARPETA_PRUEBA: path.join(lugar, 'fotos'), MANNA_CARPETA_PRUEBA_DEMORA: '2000' } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const corte = new AbortController();
+    const primera = m.pedir('/api/action', { method: 'POST', cookie: ventana, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'archivos.favoritoElegir', payload: {} }), signal: corte.signal }).catch(() => null);
+    await sleep(300);
+    corte.abort(); // el navegador cancela o recarga con la ventana todavía abierta
+    await primera;
+    await sleep(200);
+    const segunda = await m.accion(ventana, 'archivos.favoritoElegir');
+    assert.equal(segunda.status, 409, JSON.stringify(segunda.body));
+    await sleep(2200); // al cerrarse de verdad, se puede abrir otra
+    assert.equal((await m.accion(ventana, 'archivos.favoritoElegir')).status, 200);
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
