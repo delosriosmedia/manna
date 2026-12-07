@@ -51,8 +51,12 @@ $ruta = (Resolve-Path -LiteralPath $Base).Path
 if (-not $ruta.StartsWith($raiz + '\manna-pruebas-')) { throw "Ruta fuera de %TEMP%\claude\manna-pruebas-*: $ruta" }
 
 function Cerrar-Lo-Lanzado {
-  # Todo proceso cuya linea de comandos o programa cuelgue de la carpeta (manna.exe, node, Chrome sin ventana con su perfil aqui).
-  Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.CommandLine -and $_.CommandLine.Contains($ruta)) -or ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($ruta))) } | ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
+  # Procesos cuyo programa o linea de comandos cuelgan de la carpeta (manna.exe, node, Chrome sin ventana con su perfil aqui).
+  # Se salvan este script y sus ancestros: la sesion ssh que lo lanza lleva la misma ruta en su linea de comandos.
+  $todos = Get-CimInstance Win32_Process
+  $propios = @{}; $id = $PID
+  while ($id -and -not $propios.ContainsKey([int]$id)) { $propios[[int]$id] = 1; $id = ($todos | Where-Object { $_.ProcessId -eq $id } | Select-Object -First 1).ParentProcessId }
+  $todos | Where-Object { -not $propios.ContainsKey([int]$_.ProcessId) -and (($_.CommandLine -and $_.CommandLine.Contains($ruta)) -or ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($ruta))) } | ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
 }
 
 if ($Accion -eq 'limpiar') {
