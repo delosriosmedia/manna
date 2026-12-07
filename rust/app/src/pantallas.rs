@@ -115,7 +115,8 @@ impl Abierta {
     fn cerrar(self, app: &AppHandle) {
         self.propia.store(true, Ordering::Relaxed);
         crate::navegador::soltar_proyeccion(app);
-        if let Some(v) = app.get_webview_window(VENTANA) {
+        // La ventana, no `get_webview_window`: con una pestaña compartida dentro Tauri ya no la da como «ventana con vista».
+        if let Some(v) = app.get_window(VENTANA) {
             let _ = v.destroy();
         }
         self.candado.soltar();
@@ -184,7 +185,7 @@ async fn reconciliar(app: &AppHandle, servidor: &App, candado: &PantallaExterna,
     let preferida = servidor.ajustes.con(|v| v["projection"]["display"]["screen"].as_str().map(String::from));
     let segunda = elegir(&pantallas, preferida.as_deref()).or_else(|| pantallas.iter().find(|p| p.principal).filter(|_| en_ventana_de_prueba()));
     // Si alguien la cerró a mano, ya no hay ventana aunque aquí siga anotada.
-    if app.get_webview_window(VENTANA).is_none() {
+    if app.get_window(VENTANA).is_none() {
         *abierta = None;
     }
     let objetivo = segunda.filter(|_| !bloqueado && on == Some(true));

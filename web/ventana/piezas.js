@@ -74,6 +74,9 @@ export function pasosDe(item, listo) {
 // El foco vuelve al elemento con la misma firma (su id o sus atributos data-), y si ya no está, a la lista donde estaba o
 // al inicio de la región ([data-home]). Lo desplazado se recuerda por su data-sk.
 const DESPLAZADO = {};
+// Se apunta al desplazarse, no al repintar: al armar lo nuevo, un nodo que se reutiliza (la lista del himnario) ya salió de
+// la región vieja y la dejó en 0, y repintar guardaba ese 0 (al elegir el himno 400, la lista volvía arriba).
+document.addEventListener('scroll', (e) => { const x = e.target; if (x?.dataset?.sk) DESPLAZADO[x.dataset.sk] = [x.scrollTop, x.scrollLeft]; }, { capture: true, passive: true });
 function firmaDe(el) {
   if (el.id) return `#${CSS.escape(el.id)}`;
   const d = Object.keys(el.dataset || {}).filter((k) => k !== 'tick');
@@ -85,7 +88,6 @@ export function repintar(el, ...nodos) {
   const dentro = Boolean(a) && a !== document.body && el.contains(a);
   const firma = dentro ? firmaDe(a) : null;
   const lista = dentro ? a.closest('[data-roving]')?.getAttribute('aria-label') : null;
-  el.querySelectorAll('[data-sk]').forEach((x) => { DESPLAZADO[x.dataset.sk] = [x.scrollTop, x.scrollLeft]; });
   el.replaceChildren(...nodos.flat().filter(Boolean));
   el.querySelectorAll('[data-sk]').forEach((x) => { const s = DESPLAZADO[x.dataset.sk]; if (s) [x.scrollTop, x.scrollLeft] = s; });
   roving(el);
