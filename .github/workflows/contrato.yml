@@ -1,10 +1,45 @@
-# El contrato de Manna rust (fase E2): C1 y C2 contra Manna web 1.73.2 y, cuando exista, contra Manna rust.
+# El contrato de Manna rust (fase E2) y sus comprobaciones. Desde 2026-12-07 la compilación y las pruebas de Rust las hace el
+# Mac del dueño (scripts/publicar-rust.sh y scripts/probar-windows.sh, que prueba en el PC de Leidy). Al subir a `app` solo
+# corren `dependencias` y, si cambia algo en test/contrato/, el contrato contra Manna web. A pedido (Actions > Contrato >
+# Run workflow, o `gh workflow run contrato.yml --ref app -f rust_windows=true`): las pruebas de Rust en Windows y, como
+# respaldo si el Mac no está, la compilación y publicación de «Manna rust de pruebas».
 name: Contrato
 on:
   push:
     branches: [app]
+  workflow_dispatch:
+    inputs:
+      rust_windows:
+        description: Pruebas de Rust y contrato contra Manna rust en Windows
+        type: boolean
+        default: false
+      publicar_pruebas:
+        description: Respaldo - compilar y publicar manna-rust-pruebas (Windows y Mac)
+        type: boolean
+        default: false
+# Una corrida nueva de lo mismo en la misma rama cancela a la vieja.
+concurrency:
+  group: contrato-${{ github.ref }}-${{ github.event_name }}-${{ inputs.rust_windows }}-${{ inputs.publicar_pruebas }}
+  cancel-in-progress: true
 jobs:
+  # ¿Cambió algo en test/contrato/ con este push? Si no se puede saber (empuje forzado), se corre.
+  cambios:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      contrato: ${{ steps.d.outputs.contrato }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: d
+        run: |
+          if git diff --quiet "${{ github.event.before }}" "$GITHUB_SHA" -- test/contrato 2>/dev/null; then v=false; else v=true; fi
+          echo "contrato=$v" >> "$GITHUB_OUTPUT"
+
   contrato:
+    needs: cambios
+    if: needs.cambios.outputs.contrato == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -20,13 +55,10 @@ jobs:
           node-version: 22
       - run: npm run contrato
 
-  # Manna rust compila, pasa clippy y sus pruebas en Windows y Mac (fase E3, parte 8).
+  # Manna rust compila, pasa clippy y sus pruebas en Windows (fase E3, parte 8). A pedido: en Mac lo hace el Mac del dueño.
   rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch' && inputs.rust_windows
+    runs-on: windows-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -37,6 +69,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          cache-on-failure: true
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       # El contrato entero contra Manna rust (sin ventanas), como contra Manna web en el trabajo de arriba.
@@ -48,21 +81,22 @@ jobs:
       - run: npm run contrato
         working-directory: .
         env:
-          MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna${{ runner.os == 'Windows' && '.exe' || '' }}
+          MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna.exe
       - run: node scripts/banco-red.mjs --juez
         working-directory: .
         env:
-          MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna${{ runner.os == 'Windows' && '.exe' || '' }}
+          MANNA_CONTRATO: ${{ github.workspace }}/rust/target/debug/manna.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: banco-red-${{ matrix.os }}
+          name: banco-red-windows
           path: data/banco-red/
           retention-days: 7
           if-no-files-found: ignore
 
   # Manna rust para Windows, optimizado, para probarlo y medirlo en el PC de Leidy (fase E3: las metas de la sección 9).
   windows-prueba:
+    if: github.event_name == 'workflow_dispatch' && inputs.publicar_pruebas
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -72,6 +106,7 @@ jobs:
         with:
           workspaces: rust
           key: release
+          cache-on-failure: true
       - run: cargo build --release -p manna-servidor -p manna-app
         working-directory: rust
       - uses: actions/upload-artifact@v4
@@ -85,6 +120,7 @@ jobs:
 
   # Manna rust para Mac (Apple Silicon), optimizado: la versión de pruebas que usa el dueño en su Mac.
   mac-prueba:
+    if: github.event_name == 'workflow_dispatch' && inputs.publicar_pruebas
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -94,6 +130,7 @@ jobs:
         with:
           workspaces: rust
           key: release
+          cache-on-failure: true
       - run: cargo build --release -p manna-app
         working-directory: rust
       - uses: actions/upload-artifact@v4
@@ -104,7 +141,8 @@ jobs:
             rust/target/release/manna-app
             web/
 
-  # «Manna rust de pruebas»: una versión preliminar fija que se rehace con cada cambio de `app`. La bajan los iconos de
+  # «Manna rust de pruebas»: una versión preliminar fija. Lo normal es que la rehaga scripts/publicar-rust.sh desde el Mac; estos
+  # tres trabajos (con `publicar_pruebas`) son el respaldo. La bajan los iconos de
   # Manna rust del Mac del dueño y del PC de Leidy al abrirse. Preliminar y nunca «la última», para que la nube y los
   # instaladores de Manna web (que usan releases/latest) no la tomen.
   publicar-pruebas:
@@ -131,6 +169,7 @@ jobs:
   # Licencias, avisos de seguridad y origen de las dependencias de Rust (regla S17; decisión 91), con rust/deny.toml.
   # Los avisos nuevos, además, cada día desde main (.github/workflows/dependencias.yml).
   dependencias:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
