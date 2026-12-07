@@ -32,6 +32,8 @@ export function createNavegador({ activa, abrirMedios }) {
   const pestanas = () => nav()?.pestanas || [];
   const activaP = () => pestanas().find((p) => p.id === nav()?.activa) || null;
   const emergentes = () => nav()?.emergentes || [];
+  // Lo que va encima de la proyección y la pestaña compartida tapa (S48: se nombra, sin decir «capas»).
+  const tapa = () => (state.layers?.slots || []).filter((c) => c.kind && c.visible);
 
   // Una orden del navegador: los errores se dicen en la barra, sin el aviso rojo de guard().
   async function orden(tipo, datos = {}) {
@@ -59,13 +61,16 @@ export function createNavegador({ activa, abrirMedios }) {
     nueva = false;
     campo.blur();
   };
-  const proyectarPestana = guard(async () => {
+  // Proyectar es compartir la pestaña viva, con sus sesiones (E7 parte 5, decisión de Ángel 2026-12-06).
+  const compartir = () => { const p = activaP(); if (p) orden('navegador.compartir', { id: p.id }); };
+  // Lo de antes, solo la dirección, queda para dejar la página lista en el orden del culto.
+  const alOrden = guard(async () => {
     const p = activaP();
     if (!p?.url) return;
     const ya = (state.web?.pages || []).find((x) => x.url === p.url);
     const pagina = ya || await action('web.add', { url: p.url, name: nombreDe(p) });
-    await action('projection.show', { kind: 'web', data: { id: pagina.id } });
-    say(`Al aire: ${pagina.name}`);
+    await action('order.add', { kind: 'web', data: { id: pagina.id } });
+    say(`Añadida al orden: ${pagina.name}`);
   });
 
   // ---- «Cerrar todas las sesiones»: su propia ventana, que dice lo que se pierde ----
@@ -162,8 +167,8 @@ export function createNavegador({ activa, abrirMedios }) {
     const n = nav();
     const ps = pestanas();
     const p = activaP();
-    const vivoWeb = state.projection?.item?.kind === 'web' ? state.projection.item : null;
-    const enAire = (x) => vivoWeb && x?.url && vivoWeb.url === x.url;
+    const compartida = n?.compartida ?? null;
+    const enAire = (x) => x?.id === compartida && state.projection?.item?.kind === 'share';
     if (document.activeElement !== campo) campo.value = nueva ? '' : p?.url || '';
     const descargas = (n?.descargas || []).filter((d) => d.estado === 'lista').length;
     const tabs = h('div', { class: 'br-tabs', role: 'group', 'aria-label': 'Pestañas de sitios', dataset: { roving: 'x' } },
@@ -191,8 +196,13 @@ export function createNavegador({ activa, abrirMedios }) {
         h('button', { type: 'button', class: 'rb line', dataset: { act: 'adelante' }, 'aria-label': 'Adelante', disabled: !p?.adelante || sinNada, onclick: () => orden('navegador.adelante', { id: p.id }) }, ic('arrow-left', 'flip')),
         h('button', { type: 'button', class: 'rb line', dataset: { act: 'recargar' }, 'aria-label': 'Recargar', disabled: !p || sinNada, onclick: () => orden('navegador.recargar', { id: p.id }) }, ic('arrow-clockwise')),
         h('form', { class: 'field', onsubmit: (e) => { e.preventDefault(); ir(); } }, ic('lock-simple', 'sm'), campo),
-        enAire(p) ? h('button', { type: 'button', class: 'btn btn-line', disabled: true }, ic('check'), 'Ya está al aire')
-          : h('button', { type: 'button', class: 'btn btn-acc', dataset: { act: 'proyectar' }, disabled: !p?.url || sinNada, title: 'Proyecta esta dirección (el proyector la abre sin las sesiones de esta pestaña)', onclick: () => proyectarPestana() }, ic('screencast'), 'Proyectar esta pestaña')),
+        h('button', { type: 'button', class: 'rb line', dataset: { act: 'al-orden' }, 'aria-label': 'Añadir esta página al orden', title: 'Añadir esta página al orden del culto (solo la dirección)', disabled: !p?.url || sinNada, onclick: () => alOrden() }, ic('list-plus')),
+        p && p.id === compartida ? h('button', { type: 'button', class: 'btn btn-line', dataset: { act: 'proyectar' }, disabled: true }, ic('check'), 'Compartiendo')
+          : h('button', { type: 'button', class: 'btn btn-acc', dataset: { act: 'proyectar' }, disabled: !p?.url || sinNada, title: 'Muestra en el proyector esta pestaña tal como se ve aquí, con sus sesiones', onclick: compartir }, ic('screencast'), 'Proyectar esta pestaña')),
+      compartida != null && h('div', { class: 'br-pop', role: 'status', dataset: { compartida: String(compartida) } }, ic('screencast', 'sm'),
+        h('span', { class: 'grow' }, `Se comparte «${nombreDe(pestanas().find((x) => x.id === compartida) || {})}»: el proyector la muestra tal cual${tapa().length ? `, encima de ${tapa().map((c) => `«${c.title}»`).join(' y ')}` : ''}.`),
+        tapa().length > 0 && h('button', { type: 'button', class: 'btn btn-line sm', dataset: { act: 'ocultar-tapadas' }, onclick: guard(() => Promise.all(tapa().map((c) => action('layers.visible', { n: c.n, visible: false })))) }, 'Ocultarlos'),
+        h('button', { type: 'button', class: 'btn btn-ink sm', dataset: { act: 'dejar-de-compartir' }, onclick: () => orden('navegador.dejarDeCompartir', {}) }, 'Dejar de compartir')),
       emergentes().map((e) => h('div', { class: 'br-pop', role: 'status' }, ic('key', 'sm'), h('span', { class: 'grow' }, `Hay una ventana de ingreso abierta${e.titulo ? `: ${e.titulo}` : ''}.`),
         h('button', { type: 'button', class: 'btn btn-line sm', dataset: { act: 'cerrar-emergente' }, onclick: () => orden('navegador.cerrarEmergente', { de: e.de }) }, ic('x', 'sm'), 'Cerrar la ventana de ingreso'))),
       n?.recordarSesiones && h('div', { class: 'br-pop', role: 'status' }, ic('key', 'sm'),
@@ -238,6 +248,7 @@ export function createNavegador({ activa, abrirMedios }) {
   document.addEventListener('close', () => colocar(), true);
   subscribe('navegador', () => { if (el.isConnected) pintar(); });
   subscribe('projection', () => { if (el.isConnected && pestanas().length) pintar(); });
+  subscribe('layers', () => { if (el.isConnected && nav()?.compartida != null) pintar(); });
 
   return {
     el,

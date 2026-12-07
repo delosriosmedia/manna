@@ -112,7 +112,7 @@ registerKind('share', {
   key: (item) => item.id,
   background: false,
   slot(host) {
-    host.replaceChildren(notaMando('Sin mandos. Se detiene en Páginas web.'));
+    host.replaceChildren(notaMando('Sin mandos. Se detiene donde se compartió.'));
     return {};
   },
 
