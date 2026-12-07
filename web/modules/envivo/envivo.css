@@ -23,7 +23,7 @@ html .ev-top .brand { height: var(--ev-h); gap: 0; padding: 0; flex: none; box-s
 .ev-top .brand-mark img { width: 24px; height: 24px; }
 .ev-top .brand-switch::before { left: 0; top: 8px; bottom: 8px; }
 .ev-status { flex: 1; min-width: 0; height: var(--ev-h); display: flex; align-items: center; gap: 5px; padding: 0 9px 0 4px; border-radius: 999px; box-sizing: border-box; }
-.ev-pill { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--line-2); color: var(--ink); font: 600 10px/1 var(--font, 'Sora'), sans-serif; letter-spacing: 0.05em; white-space: nowrap; }
+.ev-pill { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--line-2); color: var(--ink); font: 600 10px/1 var(--font, 'Geist'), sans-serif; letter-spacing: 0.05em; white-space: nowrap; }
 .ev[data-state='live'] .ev-pill { background: var(--live-strong); color: var(--on-live); }
 .ev-pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .ev[data-state='black'] .ev-pill, .ev[data-state='clear'] .ev-pill { background: var(--ink); color: var(--canvas); }
@@ -292,7 +292,7 @@ html[data-disposicion^='tableta'] .ev .ev-top .brand-mark, html[data-disposicion
 html[data-disposicion^='tableta'] .ev-pill { height: 22px; font-size: 11px; }
 html[data-disposicion^='tableta'] .ev-title { font-size: 14px; }
 html[data-disposicion^='tableta'] .ev-where { font-size: 12px; }
-html[data-disposicion^='tableta'] .ev-where[data-name]::before { content: attr(data-name) ' · '; font-family: var(--font, 'Sora'), sans-serif; }
+html[data-disposicion^='tableta'] .ev-where[data-name]::before { content: attr(data-name) ' · '; font-family: var(--font, 'Geist'), sans-serif; }
 html[data-disposicion^='tableta'] .ev-slot { grid-template-columns: repeat(8, minmax(0, 1fr)); height: var(--ev-h); }
 html[data-disposicion^='tableta'] .ev .ev-btn, html[data-disposicion^='tableta'] .ev-cell, html[data-disposicion^='tableta'] .ev-seg-btn { font-size: 12px; }
 html[data-disposicion^='tableta'] .ev-note { font-size: 12px; }
