@@ -45,6 +45,8 @@ const ICONS = [
   'timer', 'clock', 'hourglass-medium', 'lock-simple',
   // usuarios (fase 35)
   'key', 'user-plus',
+  // explorador (V8c): discos, lo que solo está en la nube, audios y archivos sin tipo
+  'hard-drives', 'cloud', 'music-note', 'file',
 ];
 
 // Iconos propios (a petición del dueño, no son de Phosphor): un QR que se lee desde 14 px y, para «Negro», una
