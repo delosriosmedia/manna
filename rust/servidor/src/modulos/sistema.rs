@@ -416,24 +416,23 @@ struct UsoDisco {
 }
 
 impl UsoDisco {
-    fn como_json(&self) -> Value {
+    fn como_json(&self, espacio: Option<(u64, u64)>) -> Value {
         let grupos: Vec<Value> = self
             .grupos
             .iter()
             .map(|(id, etiqueta, bytes)| valor!({ "id": id, "label": etiqueta, "bytes": bytes }))
             .collect();
-        // shortcut: free y size quedan en null hasta sumar sysinfo en E8.
-        valor!({ "groups": grupos, "total": self.total, "free": null, "size": null })
+        valor!({ "groups": grupos, "total": self.total, "free": espacio.map(|e| e.0), "size": espacio.map(|e| e.1) })
     }
 }
 
 async fn disco(State(app): State<App>, ctx: Ctx) -> Result<Response, HttpError> {
     ctx.exigir(Some("system.admin"))?;
     let dir = app.datos.clone();
-    let uso = tokio::task::spawn_blocking(move || uso_disco(&dir))
+    let (uso, espacio) = tokio::task::spawn_blocking(move || (uso_disco(&dir), crate::modulos::archivos::espacio(&dir)))
         .await
         .map_err(HttpError::interno)?;
-    Ok(json(uso.como_json()))
+    Ok(json(uso.como_json(espacio)))
 }
 
 fn bytes_carpeta(dir: &Path) -> u64 {

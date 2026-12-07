@@ -43,6 +43,8 @@ struct Cliente {
     id: String,
     rol: String,
     local: bool,
+    /// La ventana principal: lleva la cookie de la clave del arranque.
+    ventana: bool,
     puede_sonar: bool,
     ip: String,
     senales: mpsc::UnboundedSender<Value>,
@@ -64,6 +66,13 @@ impl TiempoReal {
     /// Un aviso solo para esa conexión (`realtime.tell`). Dice si la conexión sigue.
     pub fn avisar(&self, id: &str, datos: Value) -> bool {
         bloquear(&self.clientes).iter().find(|c| c.id == id).is_some_and(|c| c.senales.send(datos).is_ok())
+    }
+
+    /// Un aviso solo para las conexiones de la ventana principal.
+    pub fn avisar_ventana(&self, datos: Value) {
+        for c in bloquear(&self.clientes).iter().filter(|c| c.ventana) {
+            let _ = c.senales.send(datos.clone());
+        }
     }
 
     /// Suena una sola pantalla, siempre del equipo principal: su primera pantalla de proyección y, si no hay, su control.
@@ -90,7 +99,7 @@ async fn eventos(State(app): State<App>, ctx: Ctx, uri: Uri) -> Response {
     let rol = parametro(uri.query(), "rol").filter(|r| !r.is_empty()).unwrap_or_else(|| "otro".into());
     let id = format!("c{}", app.tiempo_real.serie.fetch_add(1, SeqCst) + 1);
     let (senales_tx, senales) = mpsc::unbounded_channel();
-    bloquear(&app.tiempo_real.clientes).push(Cliente { id: id.clone(), rol: recortar(&rol, 20), local: ctx.local, puede_sonar: true, ip: ctx.ip.clone(), senales: senales_tx });
+    bloquear(&app.tiempo_real.clientes).push(Cliente { id: id.clone(), rol: recortar(&rol, 20), local: ctx.local, ventana: ctx.ventana, puede_sonar: true, ip: ctx.ip.clone(), senales: senales_tx });
     // Suscrito antes de leer el estado: así no se pierde un cambio que llegue en medio.
     let cambios = app.estado.suscribir();
     let (tx, rx) = mpsc::channel(16);
@@ -236,7 +245,7 @@ mod pruebas {
         // Un celular con la wifi dormida: su conexión sigue abierta, pero no se lleva nada (nadie lee `_pantalla`).
         let (tx, _pantalla) = mpsc::channel(1);
         let (senales_tx, senales) = mpsc::unbounded_channel();
-        bloquear(&app.tiempo_real.clientes).push(Cliente { id: "c1".into(), rol: "control".into(), local: false, puede_sonar: true, ip: "10.0.0.2".into(), senales: senales_tx });
+        bloquear(&app.tiempo_real.clientes).push(Cliente { id: "c1".into(), rol: "control".into(), local: false, ventana: false, puede_sonar: true, ip: "10.0.0.2".into(), senales: senales_tx });
         tokio::spawn(atender(app.clone(), "c1".into(), None, false, app.estado.suscribir(), senales, tx));
         for n in 1..5 {
             app.estado.poner("prueba", valor!({ "n": n }));

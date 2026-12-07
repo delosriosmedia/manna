@@ -20,6 +20,8 @@ serde_json = { version = "=1.0.154", features = ["preserve_order"] }
 # La ventana: Tauri con las versiones de la prueba E1 (el servidor no depende de él).
 tauri = { version = "=2.13.0" }
 tauri-build = { version = "=2.8.0" }
+# Discos y su espacio (E8): solo la parte de discos, sin hilos ni procesos.
+sysinfo = { version = "=0.40.5", default-features = false, features = ["disk"] }
 manna-biblia = { path = "biblia" }
 manna-borde = { path = "borde" }
 manna-datos = { path = "datos" }
