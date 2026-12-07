@@ -1218,6 +1218,7 @@ try {
     const jovenes = await crear('Culto de jóvenes', dia(0));
     let abierto = null;
     const himno = { kind: 'song', data: { number: 3 }, en: 12 };
+    const EX_CUADRICULA = `if (document.querySelector('.xgrid')?.dataset.vista === 'lista') document.querySelector('[data-act="vista"]').click()`; // la vista se recuerda en el equipo
     const MEDIOS_CUADRICULA = "if (document.querySelector('.msecs[data-vista=\"lista\"]')) document.querySelector('[data-act=\"vista\"]')?.click()";
     // Cada vista con algo elegido, como la vería el voluntario. CAPTURAS_SOLO=himnario,medios y
     // CAPTURAS_TAMANOS=1366x768 acotan la tanda (para corregir, una pasada rápida; las seis, al cerrar).
@@ -1252,9 +1253,9 @@ try {
       // Ajustes con «Revisar el equipo» abierta dentro de Programas.
       ['ajustes-revision', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click(); await new Promise((r) => setTimeout(r, 500)); [...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.includes('Revisar el equipo'))?.click(); await new Promise((r) => setTimeout(r, 600)); document.querySelector('#ajustes .rev')?.closest('.set').scrollIntoView({ block: 'start' })"],
       // Explorador: la carpeta de fotos, con varias elegidas y con un disco abierto.
-      ['explorador', 'pestana=explorador', 'await new Promise((r) => setTimeout(r, 900))'],
-      ['explorador-elegidas', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); for (const c of [...document.querySelectorAll('.xgrid .fcell[data-tipo="imagen"]')].slice(0, 3)) c.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, metaKey: true }))`],
-      ['explorador-disco', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); [...document.querySelectorAll('.ex-side [data-grupo="discos"] .place')].find((p) => p.textContent.includes('MANNACAPT'))?.click(); await new Promise((r) => setTimeout(r, 900))`],
+      ['explorador', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}`],
+      ['explorador-elegidas', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}; for (const c of [...document.querySelectorAll('.xgrid .fcell[data-tipo="imagen"]')].slice(0, 3)) c.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, metaKey: true }))`],
+      ['explorador-disco', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); ${EX_CUADRICULA}; [...document.querySelectorAll('.ex-side [data-grupo="discos"] .place')].find((p) => p.textContent.includes('MANNACAPT'))?.click(); await new Promise((r) => setTimeout(r, 900))`],
       ['explorador-lista', 'pestana=explorador', `await new Promise((r) => setTimeout(r, 900)); if (document.querySelector('.xgrid')?.dataset.vista !== 'lista') document.querySelector('[data-act="vista"]').click(); for (const c of [...document.querySelectorAll('.xgrid .fcell[data-tipo="imagen"]')].slice(1, 3)) c.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, metaKey: true }))`],
       ['navegador', 'pestana=navegador', ''],
       ['himno', 'pestana=control&modulo=himnario', '', himno],
