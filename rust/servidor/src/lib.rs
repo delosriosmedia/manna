@@ -16,6 +16,7 @@ mod estatico;
 pub mod funciones;
 pub mod http;
 pub mod modulos;
+pub mod pantalla_externa;
 pub mod programas;
 pub mod recordadas;
 pub mod red;

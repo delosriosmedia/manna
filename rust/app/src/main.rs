@@ -88,7 +88,7 @@ fn main() {
             let h = app.handle().clone();
             std::thread::spawn(move || {
                 let (soltar, salir) = (h.clone(), h.clone());
-                match arrancar(move || soltar_webview2(&soltar), move |_| salir.exit(0)) {
+                match arrancar(move || { pantallas::soltar_candado(&soltar); soltar_webview2(&soltar) }, move |_| salir.exit(0)) {
                     Ok(arranque) => {
                         let entrada = Url::parse(&arranque.entrada).expect("el servidor da una dirección válida");
                         if let Err(e) = ventana.navigate(entrada) {
