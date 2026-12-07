@@ -126,7 +126,7 @@ fn principal(app: &AppHandle, en_ventana: bool) -> tauri::Result<WebviewWindow> 
         // Cada página que carga (el arranque, /ventana) recibe el alto del notch.
         ventana = ventana.on_page_load(|w, carga| {
             if carga.event() == tauri::webview::PageLoadEvent::Finished {
-                poner_arriba(&w);
+                poner_arriba(w.as_ref());
             }
         });
     }
@@ -162,15 +162,15 @@ fn principal(app: &AppHandle, en_ventana: bool) -> tauri::Result<WebviewWindow> 
 /// En Mac, la pantalla completa «simple» tapa también la franja del notch: la interfaz deja arriba ese alto, que se le da
 /// en `--manna-arriba` (CSS). Sin notch, o fuera de Mac, 0.
 #[cfg(target_os = "macos")]
-fn poner_arriba(w: &WebviewWindow) {
-    let Ok(ns) = w.ns_window() else { return };
+fn poner_arriba(w: &tauri::Webview) {
+    let Ok(ns) = w.window().ns_window() else { return };
     // unsafe: `ns` es el NSWindow vivo de esta ventana; se lee en el hilo principal, donde corren estas llamadas.
     let arriba = unsafe { (*(ns as *const objc2_app_kit::NSWindow)).screen().map_or(0.0, |p| p.safeAreaInsets().top) };
     let _ = w.eval(format!("document.documentElement.style.setProperty('--manna-arriba', '{arriba}px')"));
 }
 
 #[cfg(not(target_os = "macos"))]
-fn poner_arriba(_: &WebviewWindow) {}
+fn poner_arriba(_: &tauri::Webview) {}
 
 // `--en-ventana`: una ventana normal, que no se llena ni se reacomoda.
 static EN_VENTANA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -182,7 +182,8 @@ pub fn reajustar_principal(app: &AppHandle) {
     {
         let h = app.clone();
         let _ = app.run_on_main_thread(move || {
-            let Some(w) = h.get_webview_window("principal") else { return };
+            // La ventana, no `get_webview_window`: con pestañas del navegador dentro, Tauri ya no la da como «ventana con vista».
+            let Some(w) = h.get_window("principal") else { return };
             if EN_VENTANA.load(std::sync::atomic::Ordering::Relaxed) {
                 return; // en `--en-ventana`, como esté
             }
@@ -197,7 +198,7 @@ pub fn reajustar_principal(app: &AppHandle) {
             std::thread::sleep(Duration::from_millis(800));
             let h2 = h.clone();
             let _ = h.run_on_main_thread(move || {
-                if let Some(w) = h2.get_webview_window("principal") {
+                if let Some(w) = h2.get_webview("principal") {
                     poner_arriba(&w);
                 }
             });
