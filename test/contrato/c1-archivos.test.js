@@ -1313,3 +1313,204 @@ rm -f "$aqui/vivos/$$"
     limpiar(base);
   }
 });
+
+// --- Revisión de seguridad de V8b (2026-12-07) ---
+
+// Un ffmpeg de mentira en la carpeta propia de Manna: `cuerpo` es lo que hace con su salida (último argumento).
+function ffmpegDeMentira(base, cuerpo) {
+  const datos = path.join(base, 'data');
+  const herramientas = path.join(datos, 'herramientas');
+  fs.mkdirSync(herramientas, { recursive: true });
+  fs.writeFileSync(path.join(herramientas, 'ffmpeg'), `#!/bin/sh
+case "$1" in -version) echo "ffmpeg version 7.0 Copyright"; exit 0;; esac
+aqui="$(dirname "$0")"
+${cuerpo}
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(herramientas, 'ffprobe'), '#!/bin/sh\necho "ffprobe version 7.0 Copyright"\n', { mode: 0o755 });
+  return { datos, herramientas };
+}
+const CUENTA = `mkdir -p "$aqui/vivos"; : > "$aqui/vivos/$$"
+ls "$aqui/vivos" | wc -l >> "$aqui/maximos.txt"
+sleep 0.6
+for ultimo; do :; done
+printf '\\377\\330\\377\\331' > "$ultimo"
+rm -f "$aqui/vivos/$$"`;
+
+test('miniaturas: un nombre con «%02d» no deja que ffmpeg abra otros archivos', rust, async (t) => {
+  if (!hayFfmpeg()) { t.skip('no hay ffmpeg en este equipo'); return; }
+  const lugar = carpetaTemporal('miniatura-patron-');
+  const fuera = carpetaTemporal('miniatura-patron-fuera-');
+  fs.writeFileSync(path.join(lugar, 'foto%02d.png'), makePng(100, 60));
+  fs.writeFileSync(path.join(fuera, 'ajena.png'), makePng(150, 90));
+  // Con el demuxer de imágenes sin forzar, ffmpeg expande «%02d» y abre este enlace, que sale del lugar.
+  try { fs.symlinkSync(path.join(fuera, 'ajena.png'), path.join(lugar, 'foto00.png')); } catch { t.skip('sin permisos para crear enlaces'); return; }
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar, MANNA_FALTA: conFfmpeg } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const r = await traer(m, ventana, 'lugar-0', 'foto%02d.png', 640);
+    assert.equal(r.status, 200, textoDe(r));
+    assert.equal(medidasJpeg(r.cuerpo).ancho, 100, 'la miniatura es de su archivo, no de otro');
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+    limpiar(fuera);
+  }
+});
+
+test('miniaturas: las peticiones canceladas no dejan pasar a más de dos ffmpeg a la vez', rust, async (t) => {
+  if (process.platform === 'win32') { t.skip('el ffmpeg de mentira es un guion de sh'); return; }
+  const base = carpetaTemporal('miniatura-cancelar-');
+  const { datos, herramientas } = ffmpegDeMentira(base, CUENTA);
+  const lugar = path.join(base, 'fotos');
+  fs.mkdirSync(lugar);
+  for (let i = 0; i < 6; i += 1) fs.writeFileSync(path.join(lugar, `f${i}.png`), makePng(8 + i, 8));
+  const m = await arrancar({ datos, env: { MANNA_LUGARES: lugar } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const url = (i) => `/api/archivos/miniatura?lugar=lugar-0&ruta=f${i}.png`;
+    // Dos arrancan ffmpeg y el navegador las cancela; otras dos llegan justo después.
+    const corte = new AbortController();
+    const canceladas = [0, 1].map((i) => m.pedir(url(i), { cookie: ventana, signal: corte.signal }).catch(() => null));
+    await sleep(250);
+    corte.abort();
+    await Promise.all(canceladas);
+    const nuevas = await Promise.all([2, 3].map((i) => traer(m, ventana, 'lugar-0', `f${i}.png`)));
+    for (const r of nuevas) assert.equal(r.status, 200, textoDe(r));
+    await sleep(1500);
+    const maximos = fs.readFileSync(path.join(herramientas, 'maximos.txt'), 'utf8').trim().split('\n').map(Number);
+    assert.equal(maximos.length, 4);
+    assert.ok(Math.max(...maximos) <= 2, `los vivos a la vez: ${maximos}`);
+  } finally {
+    await m.parar();
+    limpiar(base);
+  }
+});
+
+test('miniaturas: al cerrar Manna no queda ningún ffmpeg vivo', rust, async (t) => {
+  if (process.platform === 'win32') { t.skip('el ffmpeg de mentira es un guion de sh'); return; }
+  const base = carpetaTemporal('miniatura-cierre-');
+  const { datos, herramientas } = ffmpegDeMentira(base, 'echo $$ > "$aqui/pid"\nsleep 30');
+  const lugar = path.join(base, 'fotos');
+  fs.mkdirSync(lugar);
+  fs.writeFileSync(path.join(lugar, 'f.png'), makePng(8, 8));
+  const m = await arrancar({ datos, env: { MANNA_LUGARES: lugar } });
+  let pid;
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    m.pedir('/api/archivos/miniatura?lugar=lugar-0&ruta=f.png', { cookie: ventana }).catch(() => null);
+    pid = Number(await esperar(() => { try { return fs.readFileSync(path.join(herramientas, 'pid'), 'utf8').trim(); } catch { return null; } }, 5000));
+    assert.ok(pid > 0, 'ffmpeg debía haber arrancado');
+  } finally {
+    await m.parar();
+  }
+  const vivo = await esperar(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 3000);
+  if (!vivo) { try { process.kill(pid, 'SIGKILL'); } catch { /* ya no */ } }
+  assert.equal(vivo, true, 'quedó un ffmpeg vivo después de cerrar Manna');
+  limpiar(base);
+});
+
+test('importar: lo que supera el tope de imagen, de Biblia o de letra se rechaza', rust, async () => {
+  const lugar = carpetaTemporal('importar-topes-');
+  const grande = (nombre, cabeza, bytes) => { const b = Buffer.alloc(bytes); cabeza.copy(b); fs.writeFileSync(path.join(lugar, nombre), b); };
+  grande('enorme.png', makePng(8, 8).subarray(0, 33), 31 << 20);
+  grande('enorme.xmm', Buffer.from(biblia('x')), 65 << 20);
+  grande('enorme.md', Buffer.from(letra('x')), 5 << 20);
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
+  try {
+    const cookie = await m.entrar();
+    const ventana = cookieVentana(m, cookie);
+    for (const [archivo, destino] of [['enorme.png', 'medios'], ['enorme.xmm', 'biblias'], ['enorme.md', 'letras']]) {
+      const { r, fin } = await importar(m, ventana, [archivo], destino);
+      assert.equal(r.status, 200);
+      assert.equal(fin.state, 'error', `${archivo} debía rechazarse`);
+      assert.match(fin.error, /demasiado|pesa/, archivo);
+    }
+    const base = path.dirname(m.datos);
+    assert.equal(fs.readdirSync(path.join(base, 'biblias')).some((n) => n.startsWith('enorme')), false);
+    assert.deepEqual(fs.readdirSync(path.join(base, 'himnario', 'letras')), []);
+    assert.equal((await estadoDe(m, cookie)).media.images.length, 0);
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('importar: el nombre con el que se copia a Contenido se limpia (reservados de Windows, controles, dirección del texto)', rust, async () => {
+  const lugar = carpetaTemporal('importar-nombres-');
+  const nombres = ['AUX.xmm', 'con.tabla.xmm', 'Bi‮bl‏ia.xmm', 'Salmos:1.xmm', 'Punto. .xmm'];
+  for (const n of nombres) fs.writeFileSync(path.join(lugar, n), biblia(`Texto de ${n}`));
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const dir = path.join(path.dirname(m.datos), 'biblias');
+    const antes = new Set(fs.readdirSync(dir));
+    const { fin } = await importar(m, ventana, nombres, 'biblias');
+    assert.equal(fin.state, 'done', JSON.stringify(fin));
+    const nuevos = fs.readdirSync(dir).filter((n) => !antes.has(n));
+    assert.equal(nuevos.length, nombres.length, nuevos.join('|'));
+    for (const n of nuevos) {
+      assert.doesNotMatch(n, /[\u0000-\u001f‎‏‪-‮⁦-⁩:<>"|?*\\]/u, n);
+      assert.doesNotMatch(n, /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i, n);
+      assert.doesNotMatch(n, /[. ]\.xmm$/, n);
+      assert.ok(n.endsWith('.xmm'), n);
+    }
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('la señal con los nombres de lo que no se importó solo llega a la ventana principal', rust, async () => {
+  const lugar = carpetaTemporal('importar-senal-');
+  fs.writeFileSync(path.join(lugar, 'Secreto personal.png'), 'esto no es una imagen');
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
+  try {
+    const cookie = await m.entrar();
+    const ventana = cookieVentana(m, cookie);
+    const otra = m.eventos(cookie); // el mismo equipo, pero sin la clave del arranque
+    const propia = m.eventos(ventana);
+    await sleep(300);
+    const { r, fin } = await importar(m, ventana, ['Secreto personal.png'], 'medios');
+    assert.equal(fin.state, 'error');
+    const ev = await propia.esperar((e) => e.event === 'signal' && e.data?.archivos === 'importacion' && e.data.tarea === r.body.result.tarea);
+    assert.equal(ev.data.fallidos[0].nombre, 'Secreto personal.png');
+    await sleep(500);
+    assert.equal(JSON.stringify(otra.recibidos).includes('Secreto personal'), false, 'una conexión sin la clave vio el nombre');
+    assert.equal(otra.recibidos.some((e) => e.event === 'signal' && e.data?.archivos === 'importacion'), false);
+    otra.cerrar();
+    propia.cerrar();
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('archivos.favoritoElegir: dos llamadas a la vez abren una sola ventana', rust, async () => {
+  const lugar = carpetaTemporal('elegir-vez-');
+  fs.mkdirSync(path.join(lugar, 'fotos'));
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar, MANNA_CARPETA_PRUEBA: path.join(lugar, 'fotos'), MANNA_CARPETA_PRUEBA_DEMORA: '1500' } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const rs = await Promise.all([m.accion(ventana, 'archivos.favoritoElegir'), m.accion(ventana, 'archivos.favoritoElegir')]);
+    assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409], JSON.stringify(rs.map((r) => r.body)));
+    assert.equal(rs.find((r) => r.status === 409).body.error, 'Ya hay una ventana abierta para elegir la carpeta.');
+    // Al cerrarse la primera, se puede volver a abrir.
+    assert.equal((await m.accion(ventana, 'archivos.favoritoElegir')).status, 200);
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('archivos.favoritoElegir: una carpeta dentro de otra oculta por el sistema se rechaza', rust, async (t) => {
+  if (process.platform !== 'darwin') { t.skip('la marca de oculto de macOS (UF_HIDDEN) solo se prueba en Mac'); return; }
+  await elegir((lugar) => {
+    fs.mkdirSync(path.join(lugar, 'Privado', 'sub', 'hondo'), { recursive: true });
+    execFileSync('chflags', ['hidden', path.join(lugar, 'Privado')]);
+    return path.join(lugar, 'Privado', 'sub', 'hondo');
+  }, async (m, ventana) => {
+    const r = await m.accion(ventana, 'archivos.favoritoElegir');
+    assert.equal(r.status, 404, JSON.stringify(r.body));
+    assert.equal(r.body.error, SIN_CARPETA);
+  });
+});

@@ -20,7 +20,10 @@ use std::{
     io::Read,
     path::Path,
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -332,10 +335,33 @@ fn carpeta_elegida(salida: &str) -> Option<String> {
     (!t.is_empty()).then(|| if sin.is_empty() { t } else { sin }.to_string())
 }
 
+/// Una sola ventana para elegir carpeta a la vez, para todo el que la use: sin esto, cada clic abre otra.
+struct VentanaAbierta;
+
+static ELIGIENDO: AtomicBool = AtomicBool::new(false);
+
+impl Drop for VentanaAbierta {
+    fn drop(&mut self) {
+        ELIGIENDO.store(false, Ordering::SeqCst);
+    }
+}
+
+fn reservar_ventana() -> Result<VentanaAbierta, HttpError> {
+    if ELIGIENDO.swap(true, Ordering::SeqCst) {
+        return Err(HttpError::new(409, "Ya hay una ventana abierta para elegir la carpeta."));
+    }
+    Ok(VentanaAbierta)
+}
+
 /// Abre la ventana del sistema y espera a que se cierre. `MANNA_CARPETA_PRUEBA` (solo pruebas): la ruta que «elige» la
 /// persona, sin abrir ninguna ventana. `mensaje` es lo que dice la ventana. También la usa el explorador (`archivos.favoritoElegir`).
 pub(crate) async fn elegir_carpeta(actual: String, mensaje: &'static str) -> Result<Option<String>, HttpError> {
+    let _ventana = reservar_ventana()?;
     if let Some(ruta) = std::env::var("MANNA_CARPETA_PRUEBA").ok().filter(|r| !r.is_empty()) {
+        // `MANNA_CARPETA_PRUEBA_DEMORA` (ms, solo pruebas): la persona tarda en elegir.
+        if let Some(ms) = std::env::var("MANNA_CARPETA_PRUEBA_DEMORA").ok().and_then(|d| d.parse().ok()) {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
         return Ok(Some(ruta));
     }
     let (programa, args, entorno) = plan_elegir(&actual, mensaje, std::env::consts::OS)
@@ -490,6 +516,15 @@ mod pruebas {
         assert!(args[4].starts_with("CgBBAGQAZAAt"), "{}", args[4]);
         assert_eq!(entorno, [("MANNA_CARPETA_ACTUAL", "C:\\Iglesia".to_string()), ("MANNA_CARPETA_MENSAJE", "Elige".to_string())]);
         assert!(plan_elegir("/x", "Elige", "linux").is_none());
+    }
+
+    #[test]
+    fn solo_una_ventana_de_elegir_a_la_vez() {
+        let primera = reservar_ventana().unwrap();
+        let e = reservar_ventana().err().unwrap();
+        assert_eq!((e.0.as_u16(), e.1.as_str()), (409, "Ya hay una ventana abierta para elegir la carpeta."));
+        drop(primera);
+        assert!(reservar_ventana().is_ok(), "al cerrarse la primera se puede abrir otra");
     }
 
     #[test]

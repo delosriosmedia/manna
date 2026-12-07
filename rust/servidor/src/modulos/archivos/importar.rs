@@ -14,7 +14,7 @@ use serde_json::{json as valor, Value};
 use std::{
     collections::HashSet,
     fs,
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -131,7 +131,7 @@ async fn uno(app: &App, ruta: &Path, nombre: &str, destino: Destino) -> Result<(
                     _ => validar_letra(&bytes),
                 }
                 .map_err(|motivo| format!("{motivo} (esperaba {nombre_destino})"))?;
-                colocar(&carpeta, &nombre, &bytes).map(|_| ()).map_err(|e| format!("no se pudo copiar: {e}"))
+                colocar(&carpeta, &nombre_seguro(&nombre), &bytes).map(|_| ()).map_err(|e| format!("no se pudo copiar: {e}"))
             })
             .await
             .map_err(|e| e.to_string())?
@@ -156,22 +156,26 @@ fn colocar(dir: &Path, nombre: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     use std::io::Write;
     fs::create_dir_all(dir)?;
     let parcial = dir.join(format!("{}.parcial", azar_hex(6)));
-    fs::OpenOptions::new().write(true).create_new(true).open(&parcial)?.write_all(bytes)?;
-    let puesto = poner(&parcial, dir, nombre);
+    // Con cualquier error el `.parcial` se borra: nunca queda un resto en la carpeta de contenido.
+    let puesto = fs::OpenOptions::new().write(true).create_new(true).open(&parcial).and_then(|mut f| f.write_all(bytes)).and_then(|()| poner(&parcial, dir, nombre, &|a, b| fs::hard_link(a, b)));
     let _ = fs::remove_file(&parcial);
     puesto
 }
 
-fn poner(parcial: &Path, dir: &Path, nombre: &str) -> io::Result<PathBuf> {
+fn poner(parcial: &Path, dir: &Path, nombre: &str, enlazar: &dyn Fn(&Path, &Path) -> io::Result<()>) -> io::Result<PathBuf> {
     let reservar = |destino: &Path| fs::OpenOptions::new().write(true).create_new(true).open(destino);
     for n in 1..=999 {
         let destino = dir.join(con_numero(nombre, n));
-        match fs::hard_link(parcial, &destino) {
+        match enlazar(parcial, &destino) {
             Ok(()) => return Ok(destino),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             // Un disco sin enlaces duros (exFAT…): se reserva el nombre sin sobrescribir y se renombra encima de la reserva.
             Err(_) => match reservar(&destino) {
-                Ok(_) => return fs::rename(parcial, &destino).map(|()| destino.clone()).inspect_err(|_| drop(fs::remove_file(&destino))),
+                Ok(reserva) => {
+                    // Se cierra antes de renombrar: en Windows no se renombra encima de lo que sigue abierto.
+                    drop(reserva);
+                    return fs::rename(parcial, &destino).map(|()| destino.clone()).inspect_err(|_| drop(fs::remove_file(&destino)));
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
             },
@@ -180,15 +184,32 @@ fn poner(parcial: &Path, dir: &Path, nombre: &str) -> io::Result<PathBuf> {
     Err(io::Error::other("hay demasiados archivos con ese nombre"))
 }
 
+/// El nombre con el que se guarda en `Contenido`: sin lo que Windows no admite (`\ / : * ? " < > |`, controles, nombres
+/// reservados como `CON` o `LPT1`, puntos o espacios al final) ni caracteres que cambian la dirección del texto.
+fn nombre_seguro(nombre: &str) -> String {
+    let limpio: String = nombre
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { '_' } else { c })
+        .collect();
+    let (cuerpo, ext) = match limpio.rfind('.').filter(|&i| i > 0) {
+        Some(i) => (&limpio[..i], limpio[i..].trim_end_matches(['.', ' '])),
+        None => (limpio.as_str(), ""),
+    };
+    let cuerpo: String = cuerpo.trim_end_matches(['.', ' ']).chars().take(150).collect();
+    if cuerpo.is_empty() {
+        return format!("archivo{ext}");
+    }
+    // Windows reserva el nombre aunque lleve extensión («con.tabla.xmm»), y COM o LPT con un dígito del 1 al 9.
+    let primero = cuerpo.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let reservado = matches!(primero.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|r| primero.strip_prefix(r).is_some_and(|d| matches!(d.as_bytes(), [b'1'..=b'9'])));
+    if reservado { format!("_{cuerpo}{ext}") } else { format!("{cuerpo}{ext}") }
+}
+
 /// El archivo entero si no pasa de `tope` bytes; nunca lee más.
 fn leer_acotado(ruta: &Path, tope: u64) -> Result<Vec<u8>, String> {
-    let mut archivo = fs::File::open(ruta).map_err(|_| SIN_ARCHIVO.to_string())?;
-    let mut bytes = Vec::new();
-    archivo.by_ref().take(tope + 1).read_to_end(&mut bytes).map_err(|_| "no se pudo leer".to_string())?;
-    if bytes.len() as u64 > tope {
-        return Err(format!("pesa demasiado para ese destino (más de {} MB)", tope >> 20));
-    }
-    Ok(bytes)
+    let archivo = medios::abrir_validado(ruta).map_err(|_| SIN_ARCHIVO.to_string())?;
+    medios::leer_hasta(archivo, tope).map_err(|e| if e.0.as_u16() == 413 { format!("pesa demasiado para ese destino (más de {} MB)", tope >> 20) } else { "no se pudo leer".to_string() })
 }
 
 fn validar_biblia(bytes: &[u8]) -> Result<(), &'static str> {
@@ -222,6 +243,44 @@ mod pruebas {
         assert_eq!(con_numero("sin-extension", 2), "sin-extension (2)");
         assert_eq!(con_numero("a.b.md", 2), "a.b (2).md");
         assert_eq!(con_numero(".md", 2), ".md (2)");
+    }
+
+    #[test]
+    fn nombres_de_destino_seguros() {
+        for (entra, sale) in [
+            ("Reina.xmm", "Reina.xmm"),
+            ("AUX.xmm", "_AUX.xmm"),
+            ("con.tabla.xmm", "_con.tabla.xmm"),
+            ("LPT9.md", "_LPT9.md"),
+            ("COM1", "_COM1"),
+            ("COM10.xmm", "COM10.xmm"),
+            ("CONSOLA.xmm", "CONSOLA.xmm"),
+            ("Bi\u{202e}bl\u{200f}ia.xmm", "Bi_bl_ia.xmm"),
+            ("a:b*c?.xmm", "a_b_c_.xmm"),
+            ("a\\b\u{1}.md", "a_b_.md"),
+            ("Punto. .xmm", "Punto.xmm"),
+            ("x.", "x"),
+            ("...", "archivo"),
+            ("", "archivo"),
+            ("Año nuevo — ñandú.xmm", "Año nuevo — ñandú.xmm"),
+        ] {
+            assert_eq!(nombre_seguro(entra), sale, "{entra:?}");
+        }
+        assert!(nombre_seguro(&"a".repeat(400)).chars().count() <= 150);
+    }
+
+    #[test]
+    fn sin_enlaces_duros_se_coloca_igual_sin_sobrescribir_ni_dejar_restos() {
+        // Un disco exFAT no tiene enlaces duros: se reserva el nombre y se renombra encima de la reserva.
+        let dir = temporal();
+        fs::write(dir.join("Reina.xmm"), "A").unwrap();
+        let parcial = dir.join("a.parcial");
+        fs::write(&parcial, "NUEVO").unwrap();
+        let sin_enlaces = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+        assert_eq!(poner(&parcial, &dir, "Reina.xmm", &sin_enlaces).unwrap(), dir.join("Reina (2).xmm"));
+        assert_eq!(fs::read_to_string(dir.join("Reina.xmm")).unwrap(), "A");
+        assert_eq!(fs::read_to_string(dir.join("Reina (2).xmm")).unwrap(), "NUEVO");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

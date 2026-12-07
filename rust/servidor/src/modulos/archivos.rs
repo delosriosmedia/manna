@@ -18,9 +18,10 @@ use crate::{
 use axum::{extract::State, http::Uri, response::Response, routing::get, Router};
 use serde_json::{json as valor, Value};
 use std::{
+    collections::HashSet,
     fs::{self, Metadata},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{sync::Semaphore, time::MissedTickBehavior};
@@ -70,11 +71,15 @@ impl Lugar {
 pub struct Archivos {
     favoritos: Arc<Almacen>,
     /// Las miniaturas en preparación: no más de `miniatura::A_LA_VEZ` a la vez.
-    miniaturas: Semaphore,
+    miniaturas: Arc<Semaphore>,
+    /// Los ffmpeg de miniaturas que están corriendo, para cerrarlos al apagar Manna.
+    vivos: Mutex<HashSet<u32>>,
 }
 
 pub fn registrar(app: &App) -> Router<App> {
-    app.dar_servicio(Arc::new(Archivos { favoritos: app.almacen("archivos", valor!({ "favoritos": [] })), miniaturas: Semaphore::new(miniatura::A_LA_VEZ) }));
+    let servicio = Arc::new(Archivos { favoritos: app.almacen("archivos", valor!({ "favoritos": [] })), miniaturas: Arc::new(Semaphore::new(miniatura::A_LA_VEZ)), vivos: Mutex::default() });
+    app.dar_servicio(servicio.clone());
+    app.al_cerrar(move |_| miniatura::cerrar(&servicio.vivos));
     tokio::spawn(vigilar_discos(app.clone()));
     app.accion("archivos.favorito", None, |app, ctx, d| async move {
         solo_ventana(&ctx)?;
@@ -257,12 +262,21 @@ fn validar_favorito(canonica: &Path, ocultas: &[PathBuf]) -> Result<(), HttpErro
         return Err(HttpError::new(400, CASA_ENTERA));
     }
     // La raíz de una unidad de Windows lleva los atributos Oculto y Sistema: esa no cuenta.
-    let marcada = letra_de_unidad(&texto).is_none() && fs::symlink_metadata(canonica).ok().is_none_or(|m| oculto("", &m));
+    let marcada = letra_de_unidad(&texto).is_none()
+        && (fs::symlink_metadata(canonica).ok().is_none_or(|m| oculto("", &m))
+            // También lo que cuelga de una carpeta oculta (`~/Library/Caches/…`, `AppData\Local\…`), no solo ella.
+            || ancestros_a_mirar(canonica).into_iter().any(|a| fs::symlink_metadata(a).ok().is_none_or(|m| oculto("", &m))));
     let con_punto = canonica.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
     if marcada || con_punto || ocultas.iter().any(|o| canonica.starts_with(o)) {
         return Err(HttpError::new(404, SIN_CARPETA));
     }
     Ok(())
+}
+
+/// Los ancestros de una carpeta (sin ella) cuya marca de oculto importa: todos menos los de primer y segundo nivel
+/// (`/private`, `C:\Users`: el sistema los marca así y cuelga de ellos todo), que no dicen nada de lo que hay dentro.
+fn ancestros_a_mirar(canonica: &Path) -> Vec<&Path> {
+    canonica.ancestors().skip(1).filter(|a| a.components().count() > 3).collect()
 }
 
 /// El nombre que ve la persona de una carpeta marcada: el de la carpeta, o el de la unidad si es su raíz.
@@ -720,6 +734,16 @@ mod pruebas {
         assert_eq!((foto["tipo"].as_str(), foto["tamano"].as_u64(), foto["nube"].as_bool()), (Some("imagen"), Some(1), Some(false)));
         assert_eq!(recorrer(&lugar, &["no"], &ocultas, 0, 4, None, 100).unwrap_err().0.as_u16(), 404);
         fs::remove_dir_all(&lugar).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn de_los_ancestros_se_miran_los_de_tercer_nivel_en_adelante() {
+        let miran = |p: &str| ancestros_a_mirar(Path::new(p)).into_iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(miran("/Users/ana/Library/Caches/x"), ["/Users/ana/Library/Caches", "/Users/ana/Library"]);
+        assert!(miran("/Volumes/Disco/fotos").is_empty());
+        assert!(miran("/private/tmp").is_empty() && miran("/").is_empty() && miran("/Users/ana").is_empty());
+        assert_eq!(miran("/private/var/folders/ab/T/x"), ["/private/var/folders/ab/T", "/private/var/folders/ab", "/private/var/folders"]);
     }
 
     #[test]

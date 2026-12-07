@@ -1,12 +1,12 @@
 //! Miniaturas hechas en el equipo (E8, parte 3): `GET /api/archivos/miniatura?lugar=&ruta=&ancho=`. Una imagen JPEG
 //! pequeña de una imagen o de un video (un cuadro hacia el segundo 1), con ffmpeg y solo de lo que el explorador deja ver.
-use super::{archivos, en_la_nube, ocultas, partes, resolver_entrada, solo_ventana, tipo_de, RUTA_MALA, SIN_ARCHIVO};
+use super::{archivos, en_la_nube, ocultas, partes, resolver_entrada, solo_ventana, tipo_de, Archivos, RUTA_MALA, SIN_ARCHIVO};
 use crate::{
-    azar_hex,
+    azar_hex, bloquear,
     http::{Ctx, HttpError},
     modulos::{
         imagenes::info_imagen,
-        medios::{clips::reconocer, conversion::esta_sonando, vista_previa::clave_vista_previa},
+        medios::{abrir_validado, clips::reconocer, conversion::esta_sonando, conversion::renombrar_con_reintentos, vista_previa::clave_vista_previa},
     },
     programas,
     tiempo_real::parametro,
@@ -18,11 +18,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use std::{
+    collections::HashSet,
     ffi::OsString,
     fs,
-    io::Read,
+    io::{Read, Seek},
     path::{Path, PathBuf},
     process::Child,
+    sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -40,10 +42,21 @@ const SIN_MINIATURA: &str = "De ese tipo de archivo no se hace miniatura.";
 const EN_LA_NUBE: &str = "Ese archivo solo está en la nube (OneDrive): no se abre para no descargarlo.";
 const SONANDO: &str = "Manna está reproduciendo algo: las miniaturas esperan a que termine.";
 
-/// Lo que se sabe de un archivo ya comprobado: dónde está de verdad, si es un video y dónde queda su miniatura.
+/// Lo que se le da a ffmpeg. Una imagen entra por la entrada estándar, desde el archivo ya abierto y comprobado: no hay
+/// ruta que cambiar ni que expandir. Un video necesita poder buscar en el archivo (un MP4 con el índice al final), así
+/// que va por su ruta, comprobada otra vez justo antes de lanzar.
+enum Entrada {
+    Imagen(fs::File),
+    Video,
+}
+
+/// Lo que se sabe de un archivo ya comprobado: dónde está de verdad, qué es, y dónde queda su miniatura.
 struct Origen {
     real: PathBuf,
-    video: bool,
+    entrada: Entrada,
+    /// El demuxer que se le impone a ffmpeg según lo que el archivo es por dentro, no por su nombre.
+    formato: &'static str,
+    tamano: u64,
     ancho: u32,
     cache: PathBuf,
 }
@@ -56,7 +69,7 @@ pub(super) async fn miniatura(State(app): State<App>, ctx: Ctx, uri: Uri) -> Res
     let (lugar, ruta) = (pedido("lugar"), pedido("ruta"));
     let app_prepara = app.clone();
     let origen = tokio::task::spawn_blocking(move || preparar(&app_prepara, &lugar, &ruta, ancho)).await.map_err(HttpError::interno)??;
-    if let Some(r) = de_la_cache(&origen) {
+    if let Some(r) = de_la_cache(&origen.cache) {
         return Ok(r);
     }
     if !app.programas.tiene("ffmpeg") {
@@ -71,23 +84,30 @@ pub(super) async fn miniatura(State(app): State<App>, ctx: Ctx, uri: Uri) -> Res
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let servicio = archivos(&app)?;
-    let _turno = servicio.miniaturas.acquire().await.map_err(HttpError::interno)?;
+    let turno = servicio.miniaturas.clone().acquire_owned().await.map_err(HttpError::interno)?;
     // Otra petición igual pudo hacerla mientras esperaba el turno.
-    if let Some(r) = de_la_cache(&origen) {
+    if let Some(r) = de_la_cache(&origen.cache) {
         return Ok(r);
     }
-    let app_genera = app.clone();
-    let hecha = tokio::task::spawn_blocking(move || generar(&app_genera, &origen, LIMITE).map(|()| origen)).await.map_err(HttpError::interno)??;
-    de_la_cache(&hecha).ok_or_else(|| HttpError::interno("la miniatura no quedó en la caché"))
+    let cache = origen.cache.clone();
+    // El turno viaja con el trabajo: si el navegador cancela la petición, ffmpeg sigue vivo hasta acabar y el turno no se
+    // suelta antes (si no, las canceladas dejarían pasar a otras y se acumularían procesos).
+    tokio::task::spawn_blocking(move || {
+        let _turno = turno;
+        generar(&app, origen, LIMITE, &servicio)
+    })
+    .await
+    .map_err(HttpError::interno)??;
+    de_la_cache(&cache).ok_or_else(|| HttpError::interno("la miniatura no quedó en la caché"))
 }
 
-fn de_la_cache(o: &Origen) -> Option<Response> {
-    let bytes = fs::read(&o.cache).ok()?;
+fn de_la_cache(cache: &Path) -> Option<Response> {
+    let bytes = fs::read(cache).ok()?;
     Some(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, no-cache")], bytes).into_response())
 }
 
 /// Las mismas reglas que listar, y además: un archivo de verdad (no una tubería), que no esté solo en la nube, y que por su
-/// contenido (no por su nombre) sea una imagen o un video. Lo que ffmpeg abre es siempre una ruta absoluta ya resuelta.
+/// contenido (no por su nombre) sea una imagen o un video. El archivo se abre una vez y se comprueba el abierto.
 fn preparar(app: &App, lugar: &str, ruta: &str, ancho: u32) -> Result<Origen, HttpError> {
     let partes = partes(ruta)?;
     if partes.is_empty() {
@@ -102,22 +122,45 @@ fn preparar(app: &App, lugar: &str, ruta: &str, ancho: u32) -> Result<Origen, Ht
         "video" => true,
         _ => return Err(HttpError::new(415, SIN_MINIATURA)),
     };
+    let archivo = abrir_validado(&real).map_err(|_| HttpError::new(404, SIN_ARCHIVO))?;
     // 1 MB como en una subida: las fotos de cámara llevan metadatos grandes antes de sus medidas.
     let mut cabecera = Vec::new();
-    fs::File::open(&real).and_then(|f| f.take(1 << 20).read_to_end(&mut cabecera)).map_err(|_| HttpError::new(404, SIN_ARCHIVO))?;
-    if video {
-        if !matches!(reconocer(&cabecera), Some((_, "video"))) {
-            return Err(HttpError::new(415, NO_CONOCIDO));
-        }
+    (&archivo).take(1 << 20).read_to_end(&mut cabecera).and_then(|_| (&archivo).rewind()).map_err(|_| HttpError::new(404, SIN_ARCHIVO))?;
+    let (entrada, formato) = if video {
+        let (ext, _) = reconocer(&cabecera).filter(|(_, tipo)| *tipo == "video").ok_or_else(|| HttpError::new(415, NO_CONOCIDO))?;
+        (Entrada::Video, demuxer_de_video(ext))
     } else {
-        let (_, ancho_img, alto_img) = info_imagen(&cabecera).ok_or_else(|| HttpError::new(415, NO_CONOCIDO))?;
+        let (formato, ancho_img, alto_img) = info_imagen(&cabecera).ok_or_else(|| HttpError::new(415, NO_CONOCIDO))?;
         if u64::from(ancho_img) * u64::from(alto_img) > MAX_PUNTOS {
             return Err(HttpError::new(413, "Esa imagen es demasiado grande para hacerle miniatura."));
         }
-    }
+        (Entrada::Imagen(archivo), demuxer_de_imagen(formato))
+    };
     let modificado = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
     let cache = app.datos.join("tmp").join("miniaturas").join(format!("{}.jpg", clave(&real.to_string_lossy(), meta.len(), modificado, ancho)));
-    Ok(Origen { real, video, ancho, cache })
+    Ok(Origen { real, entrada, formato, tamano: meta.len(), ancho, cache })
+}
+
+fn demuxer_de_imagen(formato: &str) -> &'static str {
+    match formato {
+        "png" => "png_pipe",
+        "jpeg" => "jpeg_pipe",
+        "webp" => "webp_pipe",
+        _ => "gif",
+    }
+}
+
+/// El demuxer de ffmpeg para cada contenedor que `reconocer` distingue por su cabecera.
+fn demuxer_de_video(ext: &str) -> &'static str {
+    match ext {
+        ".mkv" | ".webm" => "matroska",
+        ".avi" => "avi",
+        ".flv" => "flv",
+        ".wmv" => "asf",
+        ".mpg" => "mpeg",
+        ".ts" => "mpegts",
+        _ => "mov",
+    }
 }
 
 fn comprobar_origen(es_archivo: bool, en_nube: bool) -> Result<(), HttpError> {
@@ -136,30 +179,46 @@ fn clave(ruta: &str, tamano: u64, modificado: u64, ancho: u32) -> String {
     format!("{}-{ancho}", clave_vista_previa(ruta, tamano, modificado))
 }
 
-/// Hace la miniatura con ffmpeg a baja prioridad y la deja en la caché; `limite` es el total, con los reintentos.
-fn generar(app: &App, o: &Origen, limite: Duration) -> Result<(), HttpError> {
+/// Hace la miniatura con ffmpeg a baja prioridad y la deja en la caché; `limite` es el total, con los reintentos. Los ffmpeg
+/// vivos se apuntan en `vivos` para cerrarlos si Manna se apaga.
+fn generar(app: &App, o: Origen, limite: Duration, servicio: &Archivos) -> Result<(), HttpError> {
     let dir = o.cache.parent().ok_or_else(|| HttpError::interno("sin carpeta de caché"))?;
     fs::create_dir_all(dir).map_err(HttpError::interno)?;
     // Windows da las rutas con `\\?\C:\…`; ffmpeg las lee mejor sin ese prefijo.
-    let entrada = match o.real.to_str().and_then(|t| t.strip_prefix(r"\\?\")) {
+    let ruta = match o.real.to_str().and_then(|t| t.strip_prefix(r"\\?\")) {
         Some(sin) if sin.as_bytes().get(1) == Some(&b':') => PathBuf::from(sin),
         _ => o.real.clone(),
     };
     let fin = Instant::now() + limite;
     // Un video que dura menos de un segundo no da cuadro hacia el segundo 1: se repite con el primero.
-    let intentos: &[Option<u32>] = if o.video { &[Some(1), Some(0)] } else { &[None] };
+    let intentos: &[Option<u32>] = if matches!(o.entrada, Entrada::Video) { &[Some(1), Some(0)] } else { &[None] };
     for segundo in intentos {
+        let (entrada, stdin) = match &o.entrada {
+            Entrada::Imagen(f) => (None, Some(f.try_clone().map_err(HttpError::interno)?)),
+            // Justo antes de lanzar: sigue siendo el mismo archivo que se comprobó (no un enlace puesto en su lugar).
+            Entrada::Video => match abrir_validado(&ruta).and_then(|f| f.metadata()) {
+                Ok(m) if m.len() == o.tamano => (Some(ruta.as_path()), None),
+                _ => return Err(HttpError::new(404, SIN_ARCHIVO)),
+            },
+        };
         let parcial = o.cache.with_extension(format!("{}.parcial", azar_hex(4)));
-        let mut hijo = app.programas.lanzar_baja_prioridad("ffmpeg", None, args_ffmpeg(&entrada, &parcial, o.ancho, *segundo))?;
-        match esperar(&mut hijo, fin.saturating_duration_since(Instant::now())) {
+        let mut hijo = app.programas.lanzar_silencioso("ffmpeg", args_ffmpeg(entrada, o.formato, &parcial, o.ancho, *segundo), stdin)?;
+        let pid = hijo.id();
+        bloquear(&servicio.vivos).insert(pid);
+        let resultado = esperar(&mut hijo, fin.saturating_duration_since(Instant::now()));
+        bloquear(&servicio.vivos).remove(&pid);
+        match resultado {
             None => {
                 let _ = fs::remove_file(&parcial);
                 return Err(HttpError::new(504, "Preparar la miniatura tardó demasiado."));
             }
             Some(true) if fs::metadata(&parcial).is_ok_and(|m| m.len() > 0) => {
-                fs::rename(&parcial, &o.cache).map_err(HttpError::interno)?;
-                podar(dir, TOPE_CACHE);
-                return Ok(());
+                if renombrar_con_reintentos(&parcial, &o.cache) {
+                    podar(dir, TOPE_CACHE);
+                    return Ok(());
+                }
+                let _ = fs::remove_file(&parcial);
+                return Err(HttpError::interno("no se pudo guardar la miniatura"));
             }
             Some(_) => drop(fs::remove_file(&parcial)),
         }
@@ -190,15 +249,17 @@ fn podar(dir: &Path, tope: u64) {
     }
 }
 
-/// Los argumentos de ffmpeg para un cuadro: solo lee archivos (`-protocol_whitelist file`: una lista de reproducción
-/// disfrazada no lo manda a otros archivos ni a la red), nunca se agranda, y `segundo` es el del video (`None` en una imagen).
-fn args_ffmpeg(entrada: &Path, salida: &Path, ancho: u32, segundo: Option<u32>) -> Vec<OsString> {
-    let mut a: Vec<OsString> = ["-hide_banner", "-nostdin", "-y", "-loglevel", "quiet", "-protocol_whitelist", "file"].map(Into::into).into();
+/// Los argumentos de ffmpeg para un cuadro. El demuxer se impone (`-f`): si ffmpeg lo adivinara por el nombre, uno como
+/// «foto%02d.png» se leería como una secuencia y abriría otros archivos. Solo lee archivos (`-protocol_whitelist file`),
+/// sin sonido, subtítulos ni datos, nunca agranda, y `entrada` es `None` cuando el archivo llega por la entrada estándar.
+fn args_ffmpeg(entrada: Option<&Path>, formato: &str, salida: &Path, ancho: u32, segundo: Option<u32>) -> Vec<OsString> {
+    let mut a: Vec<OsString> = ["-hide_banner", "-nostdin", "-y", "-loglevel", "quiet", "-protocol_whitelist", "file,pipe", "-threads", "2", "-f"].map(Into::into).into();
+    a.push(formato.into());
     if let Some(s) = segundo {
         a.extend(["-ss".into(), s.to_string().into()]);
     }
-    a.extend(["-i".into(), entrada.into(), "-frames:v".into(), "1".into(), "-vf".into(), format!("scale='min({ancho},iw)':-2").into()]);
-    a.extend(["-q:v".into(), "4".into(), "-f".into(), "mjpeg".into(), salida.into()]);
+    a.extend(["-i".into(), entrada.map_or_else(|| "pipe:0".into(), Into::into), "-frames:v".into(), "1".into(), "-an".into(), "-sn".into(), "-dn".into()]);
+    a.extend(["-vf".into(), format!("scale='min({ancho},iw)':-2").into(), "-q:v".into(), "4".into(), "-f".into(), "mjpeg".into(), salida.into()]);
     a
 }
 
@@ -214,6 +275,13 @@ fn esperar(hijo: &mut Child, limite: Duration) -> Option<bool> {
                 return None;
             }
         }
+    }
+}
+
+/// Cierra los ffmpeg que siguen vivos (al apagar Manna): no quedan procesos sueltos.
+pub(super) fn cerrar(vivos: &Mutex<HashSet<u32>>) {
+    for pid in bloquear(vivos).drain() {
+        programas::cerrar_arbol_pid(pid);
     }
 }
 
@@ -263,16 +331,23 @@ mod pruebas {
     #[test]
     fn ffmpeg_solo_lee_archivos_y_nunca_agranda() {
         let texto = |v: Vec<OsString>| v.into_iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let video = texto(args_ffmpeg(Path::new("/v/culto.mp4"), Path::new("/t/a.jpg"), 320, Some(1)));
+        let video = texto(args_ffmpeg(Some(Path::new("/v/culto.mp4")), "mov", Path::new("/t/a.jpg"), 320, Some(1)));
         let pos = |a: &[String], x: &str| a.iter().position(|t| t == x).unwrap();
         // Las opciones de lectura van antes de la entrada, y la entrada no empieza por «-».
-        assert!(pos(&video, "-protocol_whitelist") < pos(&video, "-i") && video[pos(&video, "-protocol_whitelist") + 1] == "file");
+        assert!(pos(&video, "-protocol_whitelist") < pos(&video, "-i") && video[pos(&video, "-protocol_whitelist") + 1] == "file,pipe");
         assert_eq!((video[pos(&video, "-ss") + 1].as_str(), video[pos(&video, "-i") + 1].as_str()), ("1", "/v/culto.mp4"));
         assert!(pos(&video, "-ss") < pos(&video, "-i"));
         assert_eq!(video.last().unwrap(), "/t/a.jpg");
         assert!(video.iter().any(|a| a == "scale='min(320,iw)':-2"), "{video:?}");
         assert!(video.contains(&"-nostdin".to_string()) && video.contains(&"-frames:v".to_string()));
-        let imagen = texto(args_ffmpeg(Path::new("/v/a.png"), Path::new("/t/a.jpg"), 640, None));
+        // El demuxer se fuerza (ffmpeg no adivina por el nombre: «foto%02d.png» abriría otros archivos) y no hay sonido,
+        // subtítulos ni datos.
+        assert!(pos(&video, "-f") < pos(&video, "-i") && video[pos(&video, "-f") + 1] == "mov", "{video:?}");
+        assert!(["-an", "-sn", "-dn", "-threads"].iter().all(|x| video.contains(&x.to_string())));
+        // Una imagen se lee por la entrada estándar, del archivo ya abierto y comprobado: no hay ruta que expandir.
+        let imagen = texto(args_ffmpeg(None, "png_pipe", Path::new("/t/a.jpg"), 640, None));
+        assert!(pos(&imagen, "-f") < pos(&imagen, "-i") && imagen[pos(&imagen, "-f") + 1] == "png_pipe");
+        assert_eq!(imagen[pos(&imagen, "-i") + 1], "pipe:0");
         assert!(!imagen.contains(&"-ss".to_string()), "una imagen no se busca en el tiempo");
         assert!(imagen.iter().any(|a| a == "scale='min(640,iw)':-2"));
     }
