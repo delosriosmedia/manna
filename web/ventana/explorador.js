@@ -16,7 +16,7 @@ const TIPOS = {
 const DESTINOS = { medios: 'Importar a Medios', biblias: 'Importar a Biblias', letras: 'Importar a letras del himnario' };
 const DE_LUGAR = { Escritorio: 'x-desktop', Documentos: 'file-text', Descargas: 'download-simple', 'Imágenes': 'images', Videos: 'video' };
 const ES_MAC = /Mac/.test(navigator.platform);
-const NO_HAY = 'Importar aún no está disponible en esta versión de Manna.';
+const NO_HAY = 'Esto aún no está disponible en esta versión de Manna.';
 
 const peso = (b) => {
   let i = 0;
@@ -42,6 +42,8 @@ export function createExplorador({ abrirMedios, alConectar }) {
   let vista = prefs.get('ventana.explorador.vista') === 'lista' ? 'lista' : 'cuadricula';
   let elegidos = new Set();
   let ancla = null;
+  let eligiendo = false; // la ventana del sistema para elegir una carpeta está abierta
+  const fallos = new Map(); // tarea -> [{ nombre, motivo }]: lo que el servidor dice solo a esta ventana
   let importando = null; // { destino, n, antes, tarea?, p?, fin?: 'listo' | 'error', error? }
   let seq = 0; // la última carpeta pedida: lo que llega de una anterior se descarta
   let mostrada = false;
@@ -76,15 +78,23 @@ export function createExplorador({ abrirMedios, alConectar }) {
     ruta = [];
     ir(l.id);
   }
-  onSignal((m) => { if (m?.archivos === 'memorias') cargarLugares(true); });
+  onSignal((m) => {
+    if (m?.archivos === 'memorias') cargarLugares(true);
+    if (m?.archivos === 'importacion') { fallos.set(m.tarea, m.fallidos || []); pintarPie(); }
+  });
   cargarLugares();
 
   const elegirCarpeta = async () => {
+    if (eligiendo) return;
+    eligiendo = true;
+    pintarLado();
     try {
       const f = await action('archivos.favoritoElegir', {}, { timeout: 0 });
       await cargarLugares();
-      if (f?.nombre) say(`Añadida a favoritos: ${f.nombre}`);
-    } catch (e) { toast(noLlega(e) ? 'Elegir una carpeta aún no está disponible: abre una y usa «Añadir a favoritos».' : e.message, noLlega(e) ? 'info' : 'error'); }
+      if (f?.nombre) toast(`«${f.nombre}» está en favoritos.`);
+    } catch (e) { toast(e.status === 409 || noLlega(e) ? (noLlega(e) ? NO_HAY : e.message) : e.message, e.status === 409 || noLlega(e) ? 'info' : 'error'); } // 409: ya hay otra ventana abierta
+    eligiendo = false;
+    pintarLado();
   };
   const favorita = async () => {
     try {
@@ -183,6 +193,9 @@ export function createExplorador({ abrirMedios, alConectar }) {
       pintarPie();
     }
   }
+  // «Ver en Medios»: lo importado, elegido allí. Solo si algo entró en Medios.
+  const verMedios = (imp, boton = true) => imp.destino === 'medios' && (imp.fin === 'listo' || idsMedios().some((id) => !imp.antes.has(id))) && (!boton || h('button', { type: 'button', class: 'btn btn-line', dataset: { act: 'ver-medios' },
+    onclick: () => { const nuevo = idsMedios().find((id) => !imp.antes.has(id)); importando = null; abrirMedios(nuevo); pintarPie(); } }, ic('images'), 'Ver en Medios'));
   function seguir() {
     if (!importando?.tarea || importando.fin) return;
     const j = (state.jobs?.list || []).find((x) => x.id === importando.tarea);
@@ -230,7 +243,7 @@ export function createExplorador({ abrirMedios, alConectar }) {
       h('div', { class: 'ex-places', dataset: { grupo: 'discos' } }, ...(discos.length ? discos : [h('p', { class: 'ps ex-sin' }, lugares ? 'Conecta una memoria o un disco: aparece aquí solo.' : 'Buscando…')])),
       h('div', { class: 'grp' }, 'Favoritos'),
       h('div', { class: 'ex-places', dataset: { grupo: 'favoritos' } }, ...de('favorito'),
-        h('button', { type: 'button', class: 'place add', dataset: { act: 'anadir' }, onclick: elegirCarpeta }, ic('plus'), h('span', { class: 'ell' }, 'Añadir una carpeta…'))));
+        h('button', { type: 'button', class: 'place add', dataset: { act: 'anadir' }, 'aria-disabled': eligiendo ? 'true' : null, title: eligiendo ? 'Hay una ventana abierta para elegir la carpeta' : null, onclick: elegirCarpeta }, ic('plus'), h('span', { class: 'ell' }, eligiendo ? 'Elige en la ventana abierta…' : 'Añadir una carpeta…'))));
     cortados(side);
   }
 
@@ -292,15 +305,19 @@ export function createExplorador({ abrirMedios, alConectar }) {
     } else if (imp?.fin === 'listo') {
       titulo = `Listo: ${plural(imp.n, 'archivo importado', 'archivos importados')}`;
       sub = `${original} ${imp.destino === 'medios' ? '' : 'Ya están en la carpeta de contenido.'}`.trim();
-      botones = [imp.destino === 'medios' && h('button', { type: 'button', class: 'btn btn-line', dataset: { act: 'ver-medios' }, onclick: () => { const nuevo = idsMedios().find((id) => !imp.antes.has(id)); importando = null; abrirMedios(nuevo); pintarPie(); } }, ic('images'), 'Ver en Medios')];
+      botones = [verMedios(imp)];
     } else {
       titulo = sel.length ? plural(sel.length, 'elegido', 'elegidos') : 'Nada elegido';
       sub = sel.length ? `${Object.entries(cuenta).map(([t, n]) => `${n} ${TIPOS[t][n === 1 ? 1 : 2].toLowerCase()}`).join(' · ')}${destinos.length > 1 ? ' · cada uno va a su destino' : ''}`
         : 'Toca las fotos, los videos o los audios que quieras llevar a Medios';
-      barraNodo = imp?.error ? h('span', { class: 'mst mal', role: 'alert' }, ic('warning', 'sm'), h('span', {}, imp.error)) : null;
+      const malos = fallos.get(imp?.tarea) || [];
+      barraNodo = imp?.error ? h('div', { class: 'mst mal', role: 'alert' }, ic('warning', 'sm'), h('div', { class: 'ex-err' },
+        h('span', {}, malos.length ? `Se importaron ${imp.n - malos.length} de ${imp.n}. No se importó:` : imp.error),
+        malos.length ? h('ul', {}, ...malos.slice(0, 3).map((x) => h('li', { class: 'ell' }, h('b', {}, x.nombre), `: ${x.motivo}`)), malos.length > 3 ? h('li', {}, `y ${malos.length - 3} más`) : null) : null)) : null;
       botones = sel.length ? destinos.map((d, i) => h('button', { type: 'button', class: `btn ${i ? 'btn-line' : 'btn-acc'}`, dataset: { act: `importar-${d}` }, onclick: () => importar(d, porDestino[d]) },
         ic('download-simple'), destinos.length > 1 ? `${DESTINOS[d]} (${porDestino[d].length})` : DESTINOS[d]))
         : [h('button', { type: 'button', class: 'btn btn-acc', dataset: { act: 'importar-medios' }, disabled: true }, ic('download-simple'), DESTINOS.medios)];
+      if (imp?.fin === 'error' && verMedios(imp, false)) botones.unshift(verMedios(imp));
       if (sel.length) botones.unshift(h('button', { type: 'button', class: 'btn btn-soft sm', dataset: { act: 'quitar-eleccion' }, onclick: quitarEleccion }, 'Quitar la elección'));
       sub = sel.length ? sub : sub;
     }

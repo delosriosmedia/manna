@@ -75,7 +75,8 @@ for (const n of ['Alabanza', 'Bienvenida', 'Cena']) fs.writeFileSync(path.join(F
 fs.writeFileSync(path.join(FOTOS, 'Culto', 'Mensaje.png'), examplePoster(640, 360));
 fs.writeFileSync(path.join(FOTOS, '.oculta.png'), examplePoster(64, 36));
 fs.writeFileSync(path.join(FOTOS, 'Notas.txt'), 'notas');
-fs.writeFileSync(path.join(FOTOS, 'Versión de prueba.xmm'), '<bible></bible>');
+fs.writeFileSync(path.join(FOTOS, 'Versión de prueba.xmm'), '<bible></bible>'); // dañada: «Importar a Biblias» la rechaza y lo dice
+fs.writeFileSync(path.join(FOTOS, 'Prueba Explorador.xmm'), '<bible>\n  <b n="Salmos"><c n="117"><v n="1">Alabad a Jehová, naciones todas.</v></c></b>\n</bible>');
 if (conFfmpeg) fs.copyFileSync(ARCH.mp4, path.join(FOTOS, 'Bienvenida.mp4'));
 for (let i = 0; i < 130; i += 1) fs.writeFileSync(path.join(DESC, 'Muchas', `a${String(i).padStart(3, '0')}.txt`), '');
 // Un disco de mentira, como el del contrato: una imagen ExFAT montada en /Volumes (sin -nobrowse). Solo en Mac.
@@ -92,7 +93,7 @@ const soltarDisco = (punto) => { try { execFileSync('hdiutil', ['detach', punto,
 const ELEGIDA = path.join(TMP, 'Contenido elegido');
 fs.mkdirSync(path.join(ELEGIDA, 'Biblias'), { recursive: true });
 fs.mkdirSync(path.join(TMP, 'Contenido')); // Manna la busca junto a los datos: sin ella, la ventana avisaría que no la encuentra
-const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), MANNA_CARPETA_PRUEBA: ELEGIDA, MANNA_LUGARES: [FOTOS, DESC].join(path.delimiter),
+const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), MANNA_CARPETA_PRUEBA: ELEGIDA, MANNA_CARPETA_PRUEBA_DEMORA: '1500', MANNA_LUGARES: [FOTOS, DESC].join(path.delimiter),
   MANNA_DESCARGAS: JSON.stringify({ 'yt-dlp': { url: `${DESCARGAS}/yt-dlp-prueba`, sums: `${DESCARGAS}/SUMAS`, file: 'yt-dlp', size: '60 KB' } }), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
 const chrome = await startChrome();
 try {
@@ -1104,10 +1105,17 @@ try {
   const doble = (n) => run(`document.querySelector(${JSON.stringify(celda(n))}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true;`);
   const miga = "document.querySelector('.crumbs')?.textContent";
   const lugarAbierto = (nombre) => hasta(`${miga}?.startsWith(${JSON.stringify(nombre)}) && document.querySelector('.xgrid, .lempty')`);
-  const BASE = (await A('/api/archivos/lugares')).j.lugares.filter((l) => l.tipo === 'disco');
+  // Los discos que ve el servidor ahora, contra los de la pantalla: otras pruebas montan y sueltan discos a la vez, así que se compara con lo de ahora, sin esperar un número fijo.
+  const discosApi = async () => (await A('/api/archivos/lugares')).j.lugares.filter((l) => l.tipo === 'disco').map((l) => l.nombre).sort();
+  const discosPantalla = `[...document.querySelectorAll('.ex-side [data-grupo="discos"] .place')].map((p) => p.textContent).sort()`;
   await tecla('2', { ctrl: true });
   check('Explorador: se abre con los tres grupos y los lugares de prueba', await hasta(`[...document.querySelectorAll('.ex-side .grp')].map((g) => g.textContent).join() === 'Lugares,Discos,Favoritos' && [...document.querySelectorAll('.ex-side [data-grupo="lugares"] .place')].map((p) => p.textContent).join() === 'Imágenes,Descargas'`), await run("return document.querySelector('.ex-side').textContent"));
-  check('… sin discos, una línea dice cómo conectar uno (si el equipo ya tiene alguno, lo muestra)', BASE.length ? await run(`return document.querySelectorAll('.ex-side [data-grupo="discos"] .place').length === ${BASE.length}`) : await run("return document.querySelector('.ex-side [data-grupo=\"discos\"]').textContent.includes('Conecta una memoria o un disco')"));
+  let discosOk = false;
+  for (let n = 0; n < 40 && !discosOk; n += 1, await sleep(200)) {
+    const api = await discosApi();
+    discosOk = await run(`const ui = ${discosPantalla}; return ${JSON.stringify(api)}.length ? ui.join('|') === ${JSON.stringify(api.join('|'))} : document.querySelector('.ex-side [data-grupo="discos"]').textContent.includes('Conecta una memoria o un disco');`);
+  }
+  check('… sin discos, una línea dice cómo conectar uno; con discos, los muestra con su nombre', discosOk, `${await discosApi()} / ${await run(discosPantalla)}`);
   check('… abre el primer lugar: las carpetas primero y lo oculto no aparece', await hasta(`${NOMBRES}.includes('Alabanza.png')`) && await run(`const n = ${NOMBRES}; return n[0] === 'Culto' && !n.some((x) => x.startsWith('.')) && !n.includes('.oculta.png');`), await run(`return ${NOMBRES}`));
   await run('performance.clearResourceTimings(); return true'); // el búfer de la página ya está lleno de lo anterior
   await doble('Culto');
@@ -1157,11 +1165,32 @@ try {
   check('… Ctrl+A elige todo', await run(`return ${MARCADOS}.length === ${UTILES.length}`));
   await tecla('ArrowRight');
   check('… la rejilla es una sola parada de Tab y las flechas la recorren', await run("const f = document.activeElement; return document.querySelectorAll('.xgrid [tabindex=\"0\"]').length === 1 && f.classList.contains('fcell') && f !== document.querySelector('.xgrid .fcell')"));
-  // «Importar»: en esta rama el servidor responde 501; con el de la otra, la tarea corre. Las dos cosas se llevan con calma.
-  await pulsar('.ex-foot [data-act="importar-medios"]');
-  check('Importar: avisa con calma si aún no está disponible, o importa (sin romper nada)', await hasta("document.querySelector('.ex-foot .mst.mal')?.textContent.includes('aún no está disponible') || /^(Importando|Listo)/.test(document.querySelector('.ex-foot .pf-t b')?.textContent || '')"), await run("return document.querySelector('.ex-foot').textContent"));
-  check('… y lo elegido sigue ahí, con los botones a mano', await run("return Boolean(document.querySelector('.xgrid .fcell[aria-pressed=\"true\"]')) && document.querySelector('.ex-foot .btn-acc, .ex-foot [data-act=\"ver-medios\"]') !== null"));
+  // Importar, con el servidor de verdad: 2 fotos y un video a Medios (con su avance), «Ver en Medios» los muestra elegidos, y una
+  // Biblia buena y otra dañada a Biblias: la buena entra y la mala se dice con su nombre y su motivo (signal «importacion»).
   await pulsar('[data-act="quitar-eleccion"]');
+  await clicEn('Alabanza.png');
+  await clicEn('Cena.png', MOD.meta);
+  if (conFfmpeg) await clicEn('Bienvenida.mp4', MOD.meta);
+  const idsMedios = (s) => ['images', 'videos', 'audios'].flatMap((k) => s.media[k].map((x) => x.id));
+  const antesMedios = idsMedios(await estado());
+  await run("window.__avance = false; new MutationObserver(() => { if (document.querySelector('.ex-foot [role=\"progressbar\"]')) window.__avance = true; }).observe(document.querySelector('.ex-foot'), { childList: true, subtree: true }); return true;");
+  await pulsar('.ex-foot [data-act="importar-medios"]');
+  check('Importar: 2 fotos y un video a Medios muestran su avance y terminan', await hasta("/^Listo/.test(document.querySelector('.ex-foot .pf-t b')?.textContent || '')", 30000) && await run('return window.__avance === true'), await run("return document.querySelector('.ex-foot').textContent"));
+  const nuevosMedios = await hastaQue((st) => idsMedios(st).length >= antesMedios.length + (conFfmpeg ? 3 : 2), 20000);
+  check('… quedan en Medios y los originales no se tocaron', nuevosMedios && fs.existsSync(path.join(FOTOS, 'Alabanza.png')) && fs.existsSync(path.join(FOTOS, 'Cena.png')));
+  const nuevoId = idsMedios(await estado()).filter((id) => !antesMedios.includes(id));
+  await pulsar('.ex-foot [data-act="ver-medios"]');
+  check('… «Ver en Medios» abre Medios con lo importado elegido', await hasta("document.getElementById('app').dataset.tab === 'control' && document.querySelector('[data-modulo=\"medios\"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mcard[aria-pressed=\"true\"]')") && await run(`return ${JSON.stringify(nuevoId)}.includes(document.querySelector('.mcard[aria-pressed="true"]').dataset.id)`));
+  await tecla('2', { ctrl: true });
+  await hasta("document.querySelector('.xgrid .fcell')");
+  await clicEn('Prueba Explorador.xmm');
+  await clicEn('Versión de prueba.xmm', MOD.meta);
+  await pulsar('.ex-foot [data-act="importar-biblias"]');
+  check('Importar a Biblias: la buena entra y la dañada se dice con su nombre y su motivo', await hasta("(document.querySelector('.ex-foot .ex-err')?.textContent || '').includes('Se importaron 1 de 2') && (document.querySelector('.ex-foot .ex-err li')?.textContent || '').startsWith('Versión de prueba.xmm: ')", 20000) && fs.existsSync(path.join(TMP, 'biblias', 'Prueba Explorador.xmm')), await run("return document.querySelector('.ex-foot').textContent"));
+  fs.rmSync(path.join(TMP, 'biblias', 'Prueba Explorador.xmm'), { force: true });
+  check('… y lo elegido sigue ahí, con sus botones a mano', await run("return document.querySelectorAll('.xgrid .fcell[aria-pressed=\"true\"]').length === 2 && Boolean(document.querySelector('.ex-foot [data-act=\"importar-biblias\"]')) && Boolean(document.querySelector('.ex-foot [data-act=\"quitar-eleccion\"]'))"));
+  await pulsar('[data-act="quitar-eleccion"]');
+
   // La vista de lista se recuerda.
   await pulsar('[data-act="vista"]');
   check('Explorador: la vista de lista se recuerda', await hasta("document.querySelector('.xgrid')?.dataset.vista === 'lista' && localStorage.getItem('manna.ventana.explorador.vista') === '\"lista\"'"));
@@ -1180,10 +1209,16 @@ try {
   await hasta("document.querySelector('.menu')");
   await pulsar('.menu button');
   check('… «Quitar de favoritos» lo quita, y si estaba abierto vuelve al primer lugar', await hasta(`!document.querySelector('.ex-side [data-grupo="favoritos"] .place:not(.add)') && ${miga} === 'Imágenes'`) && !(await A('/api/archivos/lugares')).j.lugares.some((l) => l.tipo === 'favorito'));
+  // «Añadir una carpeta…» (MANNA_CARPETA_PRUEBA hace de ventana del sistema, y tarda 1,5 s en «elegir»): mientras está abierta, el botón se apaga y otra orden recibe 409.
   await pulsar('.ex-side [data-act="anadir"]');
-  check('… «Añadir una carpeta…» avisa con calma mientras esa ventana del sistema no esté', await hasta("document.getElementById('toast')?.textContent.includes('aún no está disponible') || document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)')"));
-  await run("document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)') && document.querySelector('.ex-side [data-act=\"mas\"]').click(); return true;");
-  if (await run("return Boolean(document.querySelector('.menu'))")) { await pulsar('.menu button'); await hasta("!document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)')"); }
+  check('Favoritos: «Añadir una carpeta…» se apaga mientras la ventana del sistema está abierta', await hasta("document.querySelector('.ex-side [data-act=\"anadir\"]')?.getAttribute('aria-disabled') === 'true'"));
+  const otra = await A('/api/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'archivos.favoritoElegir', payload: {} }) });
+  check('… y otra ventana a la vez la rechaza con 409', otra.s === 409 && String(otra.j?.error).includes('ventana abierta'), JSON.stringify(otra));
+  check('… al cerrarse, la carpeta elegida queda en favoritos y el botón vuelve', await hasta(`[...document.querySelectorAll('.ex-side [data-grupo="favoritos"] .place:not(.add)')].map((p) => p.textContent).join() === ${JSON.stringify(path.basename(ELEGIDA))} && !document.querySelector('.ex-side [data-act="anadir"]').hasAttribute('aria-disabled')`, 8000));
+  await pulsar('.ex-side [data-act="mas"]');
+  await hasta("document.querySelector('.menu')");
+  await pulsar('.menu button');
+  await hasta("!document.querySelector('.ex-side [data-grupo=\"favoritos\"] .place:not(.add)')");
   // Un favorito cuya carpeta ya no está se ve apagado y no se abre.
   const EFIMERA = path.join(DESC, 'Efímera');
   fs.mkdirSync(EFIMERA);
@@ -1229,6 +1264,24 @@ try {
     soltarDisco(punto);
     check('Discos: al desmontarlo, desaparece solo de la lista y la pantalla vuelve al primer lugar', await hasta(`![...document.querySelectorAll('.ex-side [data-grupo="discos"] .place')].some((p) => p.textContent === 'MANNAVENT') && ${miga} === 'Imágenes'`, 10000));
   } else console.log('… Discos: se salta, solo en Mac (usa hdiutil)');
+  // Las miniaturas de verdad piden ffmpeg y este Manna lo declara ausente (MANNA_FALTA): otro, aparte, que sí lo tiene.
+  if (conFfmpeg) {
+    const m2 = await arrancar({ env: { MANNA_LUGARES: FOTOS, MANNA_FALTA: 'navegador,yt-dlp,node,cloudflared,deckcraft,deckcraft-web,powerpoint' } });
+    try {
+      await chrome.send('Network.setCookie', { name: 'manna-arranque', value: m2.clave, url: m2.url, httpOnly: true, sameSite: 'Strict' });
+      await chrome.send('Page.navigate', { url: `${m2.url}/ventana#pestana=explorador` });
+      await sleep(300);
+      await hasta("document.documentElement.dataset.listo === '1'");
+      check('Miniaturas: cada foto y cada video muestran su miniatura de verdad', await hasta("(() => { const c = [...document.querySelectorAll('.fcell[data-tipo=\"imagen\"], .fcell[data-tipo=\"video\"]')]; return c.length >= 4 && c.every((x) => x.querySelector('img')?.complete && x.querySelector('img').naturalWidth > 0); })()", 20000), await run("return document.querySelector('.ex-grid').innerHTML.slice(0, 400)"));
+    } finally {
+      await m2.parar();
+      await chrome.send('Network.setCookie', { name: 'manna-arranque', value: m.clave, url: m.url, httpOnly: true, sameSite: 'Strict' });
+      await ir('/ventana#pestana=control&modulo=orden');
+      await hasta("document.documentElement.dataset.listo === '1'");
+    }
+  }
+  // Lo que dejaron las importaciones (la que falló queda como aviso) no es de las pruebas de «Tareas» que siguen.
+  for (const t of (await estado()).jobs.list.filter((j) => j.owner === 'archivos')) await m.accion(cookie, 'jobs.dismiss', { id: t.id });
   check('Explorador: sin errores de JavaScript', !errores().length, errores());
   limpiar();
   await tecla('1', { ctrl: true });
