@@ -45,7 +45,9 @@ const ARCH = {
   png: path.join(TMP, 'Logo de la iglesia.png'),
   mp4: path.join(TMP, 'Bienvenida.mp4'),
   pdf: path.join(TMP, 'Anuncios.pdf'),
+  vtt: path.join(TMP, 'Bienvenida.vtt'),
 };
+fs.writeFileSync(ARCH.vtt, 'WEBVTT\n\n00:00.000 --> 00:01.500\nBienvenidos\n');
 fs.writeFileSync(ARCH.png, examplePoster(640, 360));
 const conFfmpeg = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=15:duration=2', '-pix_fmt', 'yuv420p', ARCH.mp4]).status === 0;
 fs.writeFileSync(ARCH.pdf, makePdf([{ text: 'Anuncios 1', color: [29, 78, 216] }, { text: 'Anuncios 2', color: [147, 51, 234] }, { text: 'Anuncios 3', color: [21, 128, 61] }]));
@@ -399,6 +401,15 @@ try {
   check('… «Subir» una imagen la deja en Medios', await hastaQue((s) => s.media.images.length === 1, 15000));
   const imagen = (await estado()).media.images[0];
   check('… con su tarjeta y su vista', await hasta(`document.querySelector('.mcard[data-id="${imagen.id}"] .proj')`));
+  check('… en su sección, «Imágenes»', await hasta(`document.querySelector('.msec[aria-label="Imágenes"] .mcard[data-id="${imagen.id}"]')`));
+  await pulsar('[data-act="vista"]');
+  check('… «Ver en lista»', await hasta("document.querySelector('.msecs[data-vista=\"lista\"]')"));
+  await pulsar('[data-act="vista"]');
+  check('… y de vuelta en cuadrícula', await hasta("document.querySelector('.msecs[data-vista=\"cuadricula\"]')"));
+  await pulsar('[data-act="youtube"]');
+  check('… «YouTube» abre la ventana para pegar los enlaces', await hasta("document.querySelector('.modal textarea')"));
+  await tecla('Escape');
+  await hasta("!document.querySelector('.modal')");
   await pulsar(`.mcard[data-id="${imagen.id}"]`);
   await pulsar('#r-panel [data-act="proyectar"]');
   check('… «Proyectar» la pone al aire (image)', await hastaQue(enAireTipo('image')));
@@ -417,6 +428,25 @@ try {
   await pulsar(`[data-act="mas"][data-id="${imagen.id}"]`);
   await menuItem('Anuncios');
   check('… y mover a ella (media.categoryMove)', await hastaQue((s) => s.media.categories[0].items.includes(imagen.id)));
+  // Otra imagen, en Principal, arrastrada hasta la ficha de «Anuncios»; allí, «Mover antes» la pone primera.
+  await elegirArchivos('#m-subir', [ARCH.png]);
+  await hasta("document.querySelector('.modal .btn.primary:not(:disabled)')", 10000);
+  await pulsar('.modal .btn.primary');
+  await hastaQue((s) => s.media.images.length === 2, 15000);
+  const imagen2 = (await estado()).media.images.find((x) => x.id !== imagen.id);
+  await hasta(`document.querySelector('.mcard[data-id="${imagen2.id}"]')`);
+  const de = await caja(`.mcard[data-id="${imagen2.id}"]`);
+  const hacia = await caja('.fchip[data-category]:not([data-category=""])');
+  await raton('mousePressed', de.x, de.y, 'left');
+  for (let i = 1; i <= 8; i += 1) await raton('mouseMoved', de.x + ((hacia.x - de.x) * i) / 8, de.y + ((hacia.y - de.y) * i) / 8, 'left');
+  await raton('mouseReleased', hacia.x, hacia.y, 'left');
+  await sleep(500); // tras soltar, drag.js ignora los clics 400 ms
+  check('… arrastrar una tarjeta hasta una categoría la lleva a ella (media.categoryMove)', await hastaQue((s) => s.media.categories[0].items.includes(imagen2.id)), JSON.stringify((await estado()).media.categories));
+  await pulsar('.fchip[data-category]:not([data-category=""])');
+  await pulsar(`[data-act="mas"][data-id="${imagen2.id}"]`);
+  await menuItem('Mover antes');
+  check('… «Mover antes» la pone primera (media.order)', await hastaQue((s) => s.media.categories[0].items[0] === imagen2.id), JSON.stringify((await estado()).media.categories));
+  await pulsar('.fchip[data-category=""]');
   if (conFfmpeg) {
     await elegirArchivos('#m-subir', [ARCH.mp4]);
     await hasta("document.querySelector('.modal .btn.primary:not(:disabled)')", 10000);
@@ -426,6 +456,11 @@ try {
     await pulsar('[data-filtro="videos"]');
     await hasta(`document.querySelector('.mcard[data-id="${video.id}"]')`);
     await pulsar(`.mcard[data-id="${video.id}"]`);
+    check('… elegido, su vista previa muda y «Añadir subtítulos»', await hasta("document.querySelector('#r-panel .mprev video') && document.querySelector('#r-panel [data-act=\"subtitulos\"]')"));
+    await elegirArchivos('#r-panel .melg input[type=file]', [ARCH.vtt]);
+    check('… subir un .vtt le pone subtítulos, con la marca CC', await hastaQue((s) => Boolean(s.media.videos[0].subtitles), 8000) && await hasta(`document.querySelector('.mcard[data-id="${video.id}"] .bdg')?.textContent.includes('CC')`));
+    await pulsar('#r-panel [data-act="quitarsubs"]');
+    check('… «Quitar los subtítulos» (media.subtitlesRemove)', await hastaQue((s) => !s.media.videos[0].subtitles));
     await pulsar('#r-panel [data-act="proyectar"]');
     check('… un video al aire (video), con su reproducción en la zona', await hastaQue(enAireTipo('video')) && await hasta("document.querySelector('#r-zona .zctl button')"));
     await pulsar(`[data-act="mas"][data-id="${video.id}"]`);
@@ -608,13 +643,18 @@ try {
       }
     }
     const himno = { kind: 'song', data: { number: 3 }, en: 12 };
+    const MEDIOS_CUADRICULA = "if (document.querySelector('.msecs[data-vista=\"lista\"]')) document.querySelector('[data-act=\"vista\"]')?.click()";
     // Cada vista con algo elegido, como la vería el voluntario. CAPTURAS_SOLO=himnario,medios y
     // CAPTURAS_TAMANOS=1366x768 acotan la tanda (para corregir, una pasada rápida; las seis, al cerrar).
     const VISTAS = [
       ['orden', 'pestana=control&modulo=orden', ''],
       ['biblia', 'pestana=control&modulo=biblia', ''],
       ['himnario', 'pestana=control&modulo=himnario', "document.querySelector('.hrow[data-n=\"2\"]')?.click()"],
-      ['medios', 'pestana=control&modulo=medios', "document.querySelector('.mcard')?.click()"],
+      // Medios: la imagen (en la categoría «Anuncios»), un video y la presentación (en Principal) y la vista de lista.
+      ['medios', 'pestana=control&modulo=medios', `${MEDIOS_CUADRICULA}; document.querySelector('[data-category]:not([data-category=""])')?.click(); document.querySelector('.msec[aria-label="Imágenes"] .mcard')?.click()`],
+      ['medios-video', 'pestana=control&modulo=medios', `${MEDIOS_CUADRICULA}; document.querySelector('[data-category=""]')?.click(); document.querySelector('.msec[aria-label="Videos"] .mcard')?.click()`],
+      ['medios-deck', 'pestana=control&modulo=medios', `${MEDIOS_CUADRICULA}; document.querySelector('[data-category=""]')?.click(); document.querySelector('.msec[aria-label="Presentaciones"] .mcard')?.click()`],
+      ['medios-lista', 'pestana=control&modulo=medios', `document.querySelector('[data-category=""]')?.click(); if (!document.querySelector('.msecs[data-vista="lista"]')) document.querySelector('[data-act="vista"]')?.click(); document.querySelector('.msec[aria-label="Videos"] .mcard')?.click()`],
       ['textos', 'pestana=control&modulo=textos', "document.querySelector('#r-panel .prow')?.click()"],
       ['sitios', 'pestana=control&modulo=web', "document.querySelector('#r-panel .prow')?.click()"],
       ['atajos', 'pestana=control&modulo=atajos', ''],

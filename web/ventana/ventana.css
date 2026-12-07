@@ -1105,3 +1105,115 @@ textarea.input { border-radius: var(--r-sm); padding: 12px 14px; line-height: 1.
   .mband.row .ps { display: none; }
 }
 #ajustes .set-nav { flex-wrap: wrap; overflow: visible; }
+
+/* =====================================================================
+   Medios completo: secciones por tipo, vista en lista, arrastrar, estados de trabajo y la franja de lo elegido
+   ===================================================================== */
+.frow { display: flex; align-items: center; gap: 8px; }
+.frow .fchips { flex: 1; min-width: 0; }
+.fchip.sm { max-width: 240px; }
+.fchip.sm .ell { min-width: 0; }
+/* Entre secciones, un hueco claramente mayor que entre tarjetas; la cabecera, pegada a su rejilla */
+.msecs { display: grid; gap: 32px; align-content: start; }
+.msec { display: grid; gap: 8px; min-width: 0; }
+.msec-h { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 28px; padding: 0 2px; }
+.msec-h .ico { width: 28px; height: 28px; }
+.msec-h .ico .ic { width: 15px; height: 15px; }
+.msec-h h3 { font-size: var(--t-md); font-weight: 500; }
+.msec-h .n { font-family: var(--mono); font-size: var(--t-xs); color: var(--ink2); }
+.maviso { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 2px; font-size: var(--t-xs); color: var(--ink2); line-height: 1.35; }
+.maviso > .ell { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.maviso .ic { flex: none; color: var(--ink2); }
+.maviso .btn { flex: none; }
+/* Las marcas de la tarjeta: duración y «CC» juntas, abajo a la derecha de la vista */
+.mcard .bdg { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; }
+.mcard .bdg .badge { position: static; }
+/* Lo que pasa con un archivo: barra fina con su texto, o el problema */
+.mst { display: grid; gap: 4px; padding: 0 4px 2px; font-size: var(--t-xs); color: var(--ink2); line-height: 1.3; min-width: 0; }
+.mst .bar { height: 4px; }
+.mst.mal { display: flex; align-items: flex-start; gap: 6px; color: var(--ink); }
+.mst.mal .ic { margin-top: 1px; color: var(--ink2); }
+.bar.busy > span { width: 38% !important; animation: m-ocupado 1.2s var(--ease) infinite alternate; }
+@keyframes m-ocupado { from { transform: translateX(0); } to { transform: translateX(163%); } }
+@media (prefers-reduced-motion: reduce) { .bar.busy > span { animation: none; width: 100% !important; opacity: 0.5; } }
+/* Vista en lista: una fila por elemento (miniatura 16:9, nombre, lo que es, su estado y el ⋯) */
+.msecs[data-vista='lista'] .mgrid { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.msecs[data-vista='lista'] .mcard { grid-template-columns: 88px minmax(0, 1fr) minmax(0, 0.8fr); align-items: center; gap: 12px; padding-right: 52px; }
+.msecs[data-vista='lista'] .mcard .tt { padding: 0; }
+.msecs[data-vista='lista'] .mcard .mst { padding: 0; }
+.msecs[data-vista='lista'] .mcard .mk, .msecs[data-vista='lista'] .mcard .badge.dur { display: none; }
+.msecs[data-vista='lista'] .mcard .bdg { right: 4px; bottom: 4px; }
+.msecs[data-vista='lista'] .mcard .onair { left: 4px; top: 4px; }
+.msecs[data-vista='lista'] .mcard-w .mas { top: calc(50% - 16px); right: 10px; }
+/* Foco de teclado en la tarjeta (el anillo global quedaría tapado por la vista) */
+.mcard:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+/* Arrastrar: la etiqueta que sigue al puntero, la tarjeta atenuada, el antes/después y la categoría de destino */
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 70; pointer-events: none; max-width: 240px; padding: 6px 14px; border-radius: 999px; background: var(--sel); color: var(--on-sel); font-size: var(--t-sm); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: var(--shadow-pop); }
+.dragging { opacity: 0.4; }
+html.media-dragging, html.media-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.mcard-w.drop-before::before, .mcard-w.drop-after::after { content: ''; position: absolute; z-index: 2; top: 4px; bottom: 4px; width: 3px; border-radius: 3px; background: var(--ring); pointer-events: none; }
+.mcard-w.drop-before::before { left: -7px; }
+.mcard-w.drop-after::after { right: -7px; }
+.mcard-w.drop-column.drop-before::before, .mcard-w.drop-column.drop-after::after { top: auto; bottom: auto; left: 6px; right: 6px; width: auto; height: 3px; }
+.mcard-w.drop-column.drop-before::before { top: -3px; }
+.mcard-w.drop-column.drop-after::after { bottom: -3px; }
+.fchip.drop-on, .fchip.drop-before, .fchip.drop-after { outline: 2px solid var(--ring); outline-offset: 2px; }
+.panel:has(> .modroot.dropping) { box-shadow: inset 0 0 0 3px var(--ring), var(--shadow); }
+/* La franja de lo elegido: vista previa 16:9 a la izquierda (como mucho la mitad) y sus mandos; nunca tapa la lista */
+.melg { flex: none; display: grid; grid-template-columns: minmax(0, min(300px, 50%)) minmax(0, 1fr); gap: 16px; align-items: start; padding: 12px var(--pad); max-height: 36vh; overflow: auto; overscroll-behavior: contain; min-width: 0; }
+.melg.pendiente, .melg.deck { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.melg.pendiente { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.melg.pendiente .mst { flex: 1 1 260px; padding: 0; font-size: var(--t-sm); }
+.melg .mst.mal { font-size: var(--t-sm); }
+.melg .mst .ell { white-space: normal; }
+.melg .grp { margin: 0 2px; }
+.mview { min-width: 0; }
+.mctl { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 8px 10px; min-width: 0; }
+.mctl .ps { flex: 1 1 100%; margin-top: 0; }
+.melg.deck .mctl:empty { display: none; }
+@media (max-height: 820px) {
+  .melg { grid-template-columns: minmax(0, min(220px, 42%)) minmax(0, 1fr); gap: 12px; }
+  .melg:not(.deck, .pendiente) .mctl { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; }
+}
+.mframe { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-xs); background: #05060a; box-shadow: 0 0 0 1px var(--line2); }
+.mframe img, .mframe video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
+.mframe[data-fit='cover'] img { object-fit: cover; }
+.mframe[data-fit='cover'] { cursor: grab; touch-action: none; }
+.mframe[data-fit='cover']:active { cursor: grabbing; }
+.mframe.vacio { display: grid; place-content: center; justify-items: center; gap: 6px; padding: 12px; color: rgba(255, 255, 255, 0.72); font-size: var(--t-xs); text-align: center; }
+.mframe.vacio .ic { width: 24px; height: 24px; }
+.mplay { position: absolute; left: 8px; bottom: 8px; background: var(--over-bg); color: var(--over-ink); }
+.mplay:focus-visible { outline-color: var(--over-ink); }
+@media (hover: hover) and (pointer: fine) { .rb.mplay:hover:not(:disabled) { background: rgba(64, 64, 68, 0.88); } }
+.modal.grande { width: min(920px, 100%); }
+/* Los avisos de letras de una presentación: dichos con calma, en un pozo y sin color nuevo */
+.mnote { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: var(--r-sm); background: var(--well); font-size: var(--t-xs); color: var(--ink2); line-height: 1.45; }
+.mnote .ic { margin-top: 1px; }
+.mnote > div { display: grid; gap: 4px; min-width: 0; }
+.mnote p { overflow-wrap: anywhere; }
+/* Las ventanas de «Añadir videos de YouTube» (modules/media/youtube-many.js) */
+.review, .review-start { display: grid; gap: 12px; }
+.review-box { width: min(640px, 100%); }
+.review-status { font-size: var(--t-xs); }
+.review-status:empty { display: none; }
+.review-actions { justify-content: flex-end; margin-top: 4px; }
+.review-scroll { display: grid; gap: 12px; max-height: 50vh; overflow: auto; overscroll-behavior: contain; padding: 2px; }
+.review-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.review-summary { flex: 1 1 auto; min-width: 0; color: var(--ink); font-size: var(--t-sm); }
+.review-list { display: grid; gap: 6px; }
+.review-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 14px; border-radius: var(--r-sm); background: var(--well); cursor: pointer; }
+.review-row:has(input:disabled) { opacity: 0.6; cursor: default; }
+.review-row input { flex: none; width: 18px; height: 18px; margin-top: 2px; accent-color: var(--sel); }
+.review-main { display: grid; gap: 2px; min-width: 0; }
+.review-main strong { font-weight: 500; overflow-wrap: anywhere; }
+.review-main small { font-size: var(--t-xs); color: var(--ink2); overflow-wrap: anywhere; }
+.review-ctx { font-family: var(--mono); }
+.link { padding: 4px 8px; border-radius: 999px; font-size: var(--t-sm); font-weight: 500; color: var(--acc-ink); }
+@media (hover: hover) and (pointer: fine) { .link:hover { background: var(--well); } }
+/* Subir una presentación (modules/slides/upload.js) */
+.deck-up-note { font-size: var(--t-xs); }
+/* Módulo angosto (1024): la vista previa pequeña y sin la explicación, para que la lista conserve su alto */
+@container mod (max-width: 440px) {
+  .melg { grid-template-columns: minmax(0, 132px) minmax(0, 1fr); gap: 10px; padding-block: 10px; }
+  .melg .mctl .ps { display: none; }
+}
