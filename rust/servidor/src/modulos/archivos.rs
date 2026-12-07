@@ -557,7 +557,10 @@ mod pruebas {
     use super::*;
 
     fn temporal() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("manna-archivos-{}", azar_hex(6)));
+        // En Windows, %TEMP% cuelga de AppData, que está oculta, y ahí un favorito se rechaza a propósito: GitHub da
+        // RUNNER_TEMP, fuera de ella; en otro Windows, MANNA_PRUEBA_TEMP.
+        let base = std::env::var_os("RUNNER_TEMP").or_else(|| std::env::var_os("MANNA_PRUEBA_TEMP")).map_or_else(std::env::temp_dir, PathBuf::from);
+        let dir = base.join(format!("manna-archivos-{}", azar_hex(6)));
         fs::create_dir_all(&dir).unwrap();
         fs::canonicalize(dir).unwrap()
     }
