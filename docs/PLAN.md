@@ -1988,6 +1988,7 @@ Desde el 2026-10-25 **todo lo pendiente de Manna está aquí**, en cuatro grupos
 | S63 · **Keynote: las tablas** | Hecho el 2026-10-31: las animaciones (un clic por paso, con un fundido) y los gráficos sencillos, con formas. Falta dibujar las tablas: su formato guarda las celdas en binario y no hay ninguna presentación real con tablas para comprobarlo; hasta tenerla siguen saliendo de la miniatura. Las animaciones tampoco se han visto con un Keynote real que las traiga |
 | **Prueba intermitente: citas por el servidor** | `test/citas.test.js`, «por el servidor: buscar las citas de un texto y añadirlas al orden», falla a veces en el Mac con «fetch failed» (2 de 4 corridas en `app`, 2026-12-06; también sin los cambios de E7). Buscar la causa antes de que tape un fallo real. |
 | **Prueba que depende de la pantalla: `test/ventana.test.js` (S3-7)** | «con MANNA_SIN_VENTANA o modo nube, listening no programa el sondeo de pantallas» espera 409 al encender la proyección, y falla siempre con una segunda pantalla conectada al Mac (2026-12-06; igual sin los cambios del día). La prueba debe fingir las pantallas en vez de leer las del equipo. |
+| **Publicar Manna web 1.73.4 (la pantalla externa de un solo Manna)** | Rama `pantalla-unica-web`, sin publicar: instalada solo en el Mac del dueño y en el PC de Leidy (decisión del dueño, 2026-12-06). Se publica con `/publicar` y se despliega en la nube y en `nv` cuando el dueño lo apruebe. |
 
 ### 3. Tareas del dueño
 

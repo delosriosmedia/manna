@@ -16,7 +16,8 @@ Anotar 'abrir'
 $exe = Join-Path $prog 'manna-app.exe'
 $abierto = @(Get-Process manna-app -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }).Count -gt 0
 if (-not $abierto) {
-  try { $nueva = ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 -Uri "$url/version.txt").Content -split "`n")[0].Trim() } catch { $nueva = '' }
+  # GitHub da version.txt como datos binarios: Content llega en bytes y hay que pasarlo a texto.
+  try { $c = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 -Uri "$url/version.txt").Content; if ($c -is [byte[]]) { $c = [Text.Encoding]::UTF8.GetString($c) }; $nueva = ($c -split "`n")[0].Trim() } catch { $nueva = '' }
   $actual = if (Test-Path -LiteralPath (Join-Path $prog 'version.txt')) { (Get-Content -LiteralPath (Join-Path $prog 'version.txt') -TotalCount 1).Trim() } else { '' }
   if ($nueva -and $nueva -ne $actual) {
     Anotar "version nueva: $nueva"
