@@ -83,6 +83,51 @@ jobs:
             rust/target/release/manna-app.exe
             web/
 
+  # Manna rust para Mac (Apple Silicon), optimizado: la versión de pruebas que usa el dueño en su Mac.
+  mac-prueba:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: release
+      - run: cargo build --release -p manna-app
+        working-directory: rust
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manna-rust-mac
+          retention-days: 7
+          path: |
+            rust/target/release/manna-app
+            web/
+
+  # «Manna rust de pruebas»: una versión preliminar fija que se rehace con cada cambio de `app`. La bajan los iconos de
+  # Manna rust del Mac del dueño y del PC de Leidy al abrirse. Preliminar y nunca «la última», para que la nube y los
+  # instaladores de Manna web (que usan releases/latest) no la tomen.
+  publicar-pruebas:
+    needs: [windows-prueba, mac-prueba]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ETIQUETA: manna-rust-pruebas
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - run: |
+          chmod +x art/manna-rust-mac/rust/target/release/manna-app
+          (cd art/manna-rust-windows && mkdir -p z && mv rust/target/release/manna-app.exe web z/ && cd z && zip -qr ../../../manna-rust-windows.zip .)
+          (cd art/manna-rust-mac && mkdir -p z && mv rust/target/release/manna-app web z/ && cd z && zip -qry ../../../manna-rust-mac.zip .)
+          printf '%s %s\n' "${GITHUB_SHA::7}" "$(date -u +%Y-%m-%dT%H:%MZ)" > version.txt
+          gh release view "$ETIQUETA" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$ETIQUETA" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Manna rust de pruebas" --notes "Se rehace con cada cambio de la rama app. Solo para pruebas: no es una versión de Manna."
+          gh release upload "$ETIQUETA" -R "$GITHUB_REPOSITORY" --clobber manna-rust-windows.zip manna-rust-mac.zip version.txt
+
   # Licencias, avisos de seguridad y origen de las dependencias de Rust (regla S17; decisión 91), con rust/deny.toml.
   # Los avisos nuevos, además, cada día desde main (.github/workflows/dependencias.yml).
   dependencias:
