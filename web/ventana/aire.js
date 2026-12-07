@@ -1,21 +1,24 @@
 // Lo que está al aire y su zona de mandos, en la ventana principal (/ventana). La vista es un escenario de verdad
-// (createStage, el mismo dibujo que /proyeccion) y los mandos de cada tipo son los suyos (createLiveControls); los de lo
-// que suena (reproducir y pausar y el avance) se mudan encima de la vista y solo salen al pasar el puntero. Aquí van
-// además el paso a paso dentro de lo que está al aire, lo que sale al pasar y el bloque fijo: Volver, Negro, Solo fondo,
-// el volumen y las capas. El orden solo se maneja en su módulo: «Siguiente» nunca salta a otro elemento del orden.
-import { action, connectionId, serverNow, state, stepAir, subscribe } from '/core/api.js';
+// (createStage, el mismo dibujo que /proyeccion); sobre ella, al pasar el puntero, reproducir y pausar y el avance de lo
+// que suena (los nodos de los mandos del tipo, que se mudan ahí).
+// La zona (V5, prototipos/ui-rust/mandos-v5.html de la rama ui-prototipos) tiene dos partes:
+// - Lo vivo, que cambia con el tipo y desaparece si no hay nada que mandar. Nada de lo que ya se ve en la vista ni en sus
+//   mandos se repite: un pasaje se lee hacia atrás y hacia adelante, una presentación muestra la de antes y la de después,
+//   un himno su letra para seguirla…
+// - El bloque fijo, siempre a la derecha: el volumen vertical, Negro y Solo fondo, y la pila de capas.
+// El orden solo se maneja en su módulo: pasar nunca salta a otro elemento del orden.
+import { action, api, connectionId, state, stepAir, subscribe } from '/core/api.js';
 import { alCambiar, efectivo, vigilarInterfaz } from '/core/ajustes-equipo.js';
-import { guard, h } from '/core/dom.js';
+import { dialog, guard, h, menu, toast } from '/core/dom.js';
 import { kindOf, titleOf } from '/core/kinds.js';
-import { everyFrame, formatTime, positionAt } from '/core/playback.js';
+import { createSender } from '/core/sender.js';
 import { describeDisplay, toggleMode } from '/modules/projection/controls.js';
 import { createLiveControls } from '/modules/projection/live.js';
+import { goToStep } from '/modules/projection/slot.js';
 import { createStage, lightLayer, withOver } from '/modules/projection/stage.js';
-import { createVolume } from '/modules/projection/volume.js';
-import { etiquetaPaso, ic, kindIco, nombrePaso, pasosDe, repintar, say, textoPaso, unidad } from './piezas.js';
+import { readout } from '/modules/time/kind.js';
+import { ic, marcaAire, repintar, say, unidad } from './piezas.js';
 
-const VOLVER_MS = 10_000; // «Volver» deshace un salto durante 10 s (decisión 80)
-const ULTIMO = { verses: 'Es el último versículo.', compare: 'Es el último versículo.', song: 'Es la última parte.', slides: 'Es la última diapositiva.', lyrics: 'Es la última diapositiva.', web: 'Es la última página.', text: 'Es la última parte.' };
 const PL = new Intl.PluralRules('es');
 
 // Lo que se ve, como lo dice el diseño: «aire», «negro», «fondo», «off» (ninguna pantalla proyecta) o «nada». El rojo, solo con «aire».
@@ -46,15 +49,32 @@ export function puedePasar(d, p = state.projection) {
   return d > 0 ? Boolean(p.next) && !p.next.end : true;
 }
 export const pasar = (d) => { if (puedePasar(d)) guard(() => stepAir(d))(); };
-// Volver: el último salto, mientras siga al aire lo mismo y no pasen 10 s.
-export function volverQueda() {
-  const p = state.projection;
-  const b = p?.back;
-  return b && p.item && b.uid === p.item.uid ? Math.max(0, VOLVER_MS - (serverNow() - b.at)) : 0;
-}
-export const volver = guard(async () => { if (volverQueda() > 0) await action('projection.back'); });
 // El aviso del hueco del estado (Manna se actualizó, sin conexión): lo ponen ventana.js y Esc lo quita si se puede.
 export const aviso = {};
+
+const SUENA = new Set(['song', 'video', 'audio', 'youtube']);
+const enviar = guard((patch) => action('projection.control', patch));
+// Lo que puede ir en una capa (lo mismo que ofrece «Poner aquí» en el módulo Capas de /control).
+const PARA_CAPA = [
+  () => [{ kind: 'clock', data: { type: 'hora' }, title: 'Hora', group: 'Tiempo', icon: 'clock' },
+    ...(state.time?.timers || []).map((t) => ({ kind: 'clock', data: { id: t.id }, title: t.title, group: 'Tiempo', icon: t.type === 'timer' ? 'hourglass-medium' : 'timer' }))],
+  () => (state.web?.pages || []).filter((p) => p.framable).map((p) => ({ kind: 'web', data: { id: p.id }, title: p.name, group: 'Páginas web', icon: 'globe' })),
+  () => (state.texts?.list || []).filter((t) => t.style === 'fixed').map((t) => ({ kind: 'fixed', data: { id: t.id }, title: t.text.trim().split('\n')[0].slice(0, 60), group: 'Textos fijos', icon: 'push-pin' })),
+];
+const partesDe = (t) => t.replace(/\r\n?/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+
+// Lo pedido al servidor una vez: los versículos de un capítulo y la letra de un himno.
+const PEDIDOS = new Map();
+function pedido(url, listo) {
+  let p = PEDIDOS.get(url);
+  if (!p) {
+    p = { data: undefined, listos: new Set() };
+    PEDIDOS.set(url, p);
+    api(url).then((r) => { p.data = r; p.listos.forEach((fn) => fn()); p.listos.clear(); }).catch(() => { p.data = null; p.listos.forEach((fn) => fn()); p.listos.clear(); });
+  }
+  if (p.data === undefined && listo) p.listos.add(listo);
+  return p.data;
+}
 
 export function createAire({ isLocal }) {
   // ---- La vista ----
@@ -75,33 +95,20 @@ export function createAire({ isLocal }) {
   const air = h('section', { class: 'panel air', id: 'r-air', dataset: { reg: 'air' }, 'aria-labelledby': 'air-t' }, cabeza, vista, pie);
 
   // ---- La zona de mandos ----
-  const zinfo = h('div', { class: 'zinfo' });
-  const zhead = h('div', { class: 'zhead' }, zinfo);
-  const znote = h('div', { class: 'znote', hidden: true });
+  // Los mandos de cada tipo (createLiveControls): los de un pasaje y los de una imagen se ven en lo vivo; los de lo que
+  // suena se quedan guardados y solo se mudan a la vista reproducir y pausar y el avance.
   const zctl = h('div', { class: 'zctl' });
   createLiveControls(zctl);
-  const zpasos = h('div', { class: 'zpasos' });
-  const quedaTx = h('span', {});
-  const quedaN = h('b', { class: 'num' });
-  const queda = h('div', { class: 'zqueda', hidden: true }, quedaTx, quedaN);
-  const main = h('div', { class: 'main' }, zhead, znote, queda, zctl, zpasos);
-  const slot = h('div', { class: 'slot' });
-  const slotStage = h('div', { class: 'proj' });
-  const siguiente = createStage(slotStage, { thumbnail: true });
-  const volverB = h('button', { type: 'button', class: 'undo-b', 'aria-keyshortcuts': 'Shift+V', onclick: () => volver() },
-    ic('arrow-counter-clockwise'), h('span', { class: 'tt' }, h('b', {}), h('span', {})), h('span', { class: 'cnt' }));
-  const negro = h('button', { type: 'button', class: 'mt', 'aria-pressed': 'false', 'aria-keyshortcuts': 'Shift+B', title: 'Negro · Mayús+B', onclick: () => toggleMode('black') },
-    ic('pantalla-negra'), h('span', { class: 'tt' }, h('b', {}, 'Negro'), h('small', {}, 'Mayús B')));
-  const fondo = h('button', { type: 'button', class: 'mt', 'aria-pressed': 'false', 'aria-keyshortcuts': 'Shift+C', title: 'Solo fondo · Mayús+C', onclick: () => toggleMode('clear') },
-    ic('selection-background'), h('span', { class: 'tt' }, h('b', {}, 'Solo fondo'), h('small', {}, 'Mayús C')));
-  const volumen = createVolume();
-  const capas = h('div', { class: 'caps', role: 'group', 'aria-label': 'Capas, encima de todo' });
-  const blk = h('div', { class: 'well blk' }, volverB, h('div', { class: 'pant', role: 'group', 'aria-label': 'Pantalla' }, negro, fondo), volumen.el, capas);
+  const guarda = h('div', { class: 'zguarda', hidden: true }, zctl);
+  const vivo = h('div', { class: 'vivo', role: 'group', 'aria-label': 'Mandos de lo que sale' });
+  const volw = h('div', { class: 'volw' });
+  const teclas = h('div', { class: 'keys', role: 'group', 'aria-label': 'Pantalla' });
+  const pila = h('div', { class: 'pile', role: 'group', 'aria-label': 'Capas, de la de encima a la de abajo' });
+  const fx = h('div', { class: 'fx' }, volw, h('div', { class: 'col' }, teclas, pila));
   const zona = h('section', { class: 'panel zona wide', id: 'r-zona', dataset: { reg: 'zona' }, 'aria-labelledby': 'zona-t' },
-    h('h2', { class: 'sr', id: 'zona-t', tabIndex: -1, dataset: { home: '1' } }, 'Mandos de lo que está al aire'), main, slot, blk);
+    h('h2', { class: 'sr', id: 'zona-t', tabIndex: -1, dataset: { home: '1' } }, 'Mandos de lo que está al aire'), vivo, fx, guarda);
 
   let compact = false;
-  let centrado = ''; // el paso que se llevó a la vista por última vez
 
   // ---- El aviso del hueco del estado (Manna se actualizó, sin conexión) ----
   let avisoActual = null; // { texto, boton?: { t, fn } }
@@ -169,156 +176,320 @@ export function createAire({ isLocal }) {
     }
   }
 
-  // ---- La zona: cabecera, paso a paso y lo que viene ----
+  // ---- Lo vivo ----
+  const liveDe = (item) => (state.live?.uid === item?.uid ? state.live.state || {} : {});
+  // La marca de la fila que está al aire (o «Oculto» con Negro o Solo fondo), y las teclas de las de al lado.
+  const pista = (d) => h('kbd', { title: d > 0 ? 'Flecha derecha' : 'Flecha izquierda' }, d > 0 ? '→' : '←');
+  // Lleva a la vista las filas de antes que quepan (hasta dos), sin esconder la que está al aire ni la que sigue.
+  let centrado = '';
+  function centrar(lista, clave) {
+    if (!lista || clave === centrado) return;
+    centrado = clave;
+    requestAnimationFrame(() => {
+      const filas = [...lista.children];
+      const k = filas.findIndex((f) => f.classList.contains('cur'));
+      if (k < 0) { lista.scrollTop = 0; return; }
+      const cur = filas[k];
+      const top = lista.getBoundingClientRect().top + 4;
+      const sigue = (filas[k + 1]?.offsetHeight || 0) + 8; // al menos la que sigue, entera
+      const cand = [filas[k - 2], filas[k - 1], cur].find((c) => c && cur.getBoundingClientRect().bottom - c.getBoundingClientRect().top + sigue <= lista.clientHeight - 8);
+      // Si la de antes no cabe entera, se asoma su final: siempre se ve que hay lectura hacia atrás (pedido del dueño).
+      const asoma = (!cand || cand === cur) && filas[k - 1] ? 44 : 0;
+      lista.scrollTop += (cand || cur).getBoundingClientRect().top - top - asoma;
+    });
+  }
+
+  // Un pasaje (verses o compare): el capítulo entero, con lo de antes atenuado, lo que está al aire marcado y lo que sigue.
+  function lectura(p) {
+    const item = p.item;
+    const data = item.source.data;
+    const versionId = item.kind === 'compare' ? data.versions?.[0] : data.versionId;
+    const ref = item.ref || data.ref;
+    const cap = pedido(`/api/bible/${versionId}/chapter/${ref.book}/${ref.chapter}`, pintarZona);
+    const versos = cap?.verses || item.verses || item.sides?.[0]?.verses || [];
+    const o = delOrden(p);
+    const rango = o?.data?.ref;
+    const ir = guard((n) => {
+      if (n === ref.verseEnd + 1 && puedePasar(1, p)) return stepAir(1);
+      if (n === ref.verseStart - 1 && puedePasar(-1, p)) return stepAir(-1);
+      // Dentro del elemento del orden, sigue en el orden; fuera de él, sale (como elegir otro versículo en la Biblia).
+      if (o && rango && rango.book === ref.book && rango.chapter === ref.chapter && n >= rango.verseStart && n <= rango.verseEnd) return action('order.show', { id: o.id, step: n - rango.verseStart });
+      const nuevo = { book: ref.book, chapter: ref.chapter, verseStart: n, verseEnd: n };
+      const contenido = item.kind === 'compare' ? { kind: 'compare', data: { versions: data.versions, ref: nuevo, layout: liveDe(item).layout || data.layout } } : { kind: 'verses', data: { versionId, ref: nuevo } };
+      return action('projection.show', contenido);
+    });
+    const filas = versos.map((v) => {
+      const cur = v.n >= ref.verseStart && v.n <= ref.verseEnd;
+      const cls = cur ? 'cur' : v.n < ref.verseStart ? 'prev' : 'next';
+      const marca = cur ? (v.n === ref.verseStart ? marcaAire() : null)
+        : v.n === ref.verseEnd + 1 && puedePasar(1, p) ? pista(1) : v.n === ref.verseStart - 1 && puedePasar(-1, p) ? pista(-1) : null;
+      return h('button', { type: 'button', class: `lec ${cls}`, dataset: { n: String(v.n) }, 'aria-current': String(cur), onclick: () => ir(v.n) },
+        h('span', { class: 'n' }, String(v.n)), h('span', { class: `x${cur ? ' ell' : ''}` }, v.text), marca);
+    });
+    const lista = h('div', { class: 'lista', dataset: { roving: 'y', sk: 'lectura' }, role: 'group', 'aria-label': `Versículos de ${item.reference?.replace(/:.*/, '') || 'el capítulo'}` },
+      ...(filas.length ? filas : [h('p', { class: 'note' }, 'Cargando el capítulo…')]));
+    zctl.classList.add('en-vivo');
+    return { nodos: [zctl, lista], lista, clave: `${item.uid}|${ref.verseStart}|${cap ? 1 : 0}` };
+  }
+
+  // Un texto por partes: sus partes como una lectura, y «Todo junto».
+  function partes(p) {
+    const item = p.item;
+    const id = item.source?.data?.id ?? item.id;
+    const texto = (state.texts?.list || []).find((t) => t.id === id)?.text || '';
+    const lista = partesDe(texto);
+    const entero = item.source?.step == null && item.parts > 1;
+    const k = entero ? -1 : (item.part || 1) - 1;
+    const todo = guard(() => (item.source.orderId ? action('order.show', { id: item.source.orderId, step: null }) : action('projection.show', { kind: item.source.kind, data: item.source.data })));
+    const filas = lista.map((t, i) => {
+      const cur = i === k;
+      const marca = cur ? marcaAire() : i === k + 1 && k >= 0 && puedePasar(1, p) ? pista(1) : i === k - 1 && puedePasar(-1, p) ? pista(-1) : null;
+      return h('button', { type: 'button', class: `lec ${cur ? 'cur' : i < k ? 'prev' : 'next'}`, dataset: { n: String(i + 1) }, 'aria-current': String(cur), onclick: () => (i === k + 1 && k >= 0 ? guard(() => stepAir(1))() : goToStep(item, i)) },
+        h('span', { class: 'n' }, String(i + 1)), h('span', { class: `x${cur ? ' ell' : ''}` }, t), marca);
+    });
+    const nodos = [];
+    if (item.parts > 1) nodos.push(h('div', { class: 'vbar' }, h('button', { type: 'button', class: `btn ${entero ? 'btn-ink' : 'btn-soft'}`, dataset: { act: 'todo' }, 'aria-pressed': String(entero), onclick: todo }, ic('rows'), h('span', {}, 'Todo junto'))));
+    const caja = h('div', { class: 'lista', dataset: { roving: 'y', sk: 'partes' }, role: 'group', 'aria-label': 'Partes del texto' }, ...filas);
+    nodos.push(caja);
+    return { nodos, lista: caja, clave: `${item.uid}|${k}` };
+  }
+
+  // Un himno: Cantado o Pista, y su letra para seguirla.
+  function himno(p) {
+    const item = p.item;
+    const pistaAhora = liveDe(item).track || item.track;
+    const letra = pedido(`/api/hymns/${item.number}`, pintarZona);
+    const partesH = letra?.parts || [];
+    const seg = h('div', { class: 'seg lg', role: 'group', 'aria-label': 'Qué suena' },
+      ...[['vocal', 'Cantado', 'music-notes'], ['instrumental', 'Pista', 'waveform']].map(([id, t, g]) => h('button', {
+        type: 'button', dataset: { track: id }, 'aria-pressed': String(id === pistaAhora), disabled: id === 'instrumental' && !item.instrumental,
+        title: id === 'instrumental' && !item.instrumental ? 'Este himno no tiene pista instrumental en este equipo' : '', onclick: () => enviar({ track: id }),
+      }, ic(g), t)));
+    const lyr = partesH.length
+      ? h('div', { class: 'lyrs', dataset: { sk: 'letra' }, 'aria-label': 'Letra' }, ...partesH.map((x, i) => h('div', { class: `stz${i === partesH.length - 1 ? ' last' : ''}` },
+        h('span', { class: 'sn' }, x.label || String(i + 1)), h('p', {}, ...x.lines.flatMap((l, j) => (j ? [h('br'), l] : [l]))),
+        i === partesH.length - 1 && partesH.length > 1 ? h('div', { class: 'tg' }, h('span', { class: 'tag' }, 'Última')) : null)))
+      : h('p', { class: 'note lyr-no' }, letra === undefined ? 'Cargando la letra…' : 'La letra de este himno no está en la carpeta del himnario.');
+    return { nodos: [seg, lyr] };
+  }
+
+  // Un video: sus subtítulos (si los tiene). Lo demás de lo que suena está sobre la vista.
+  function subtitulos(item) {
+    const lista = item.subtitles || [];
+    if (!lista.length || item.kind === 'audio') return null;
+    const ahora = liveDe(item).subtitles || false;
+    return { nodos: [h('div', { class: 'tiles' }, h('div', { class: 'tile' }, h('div', { class: 'tl' }, ic('closed-captioning'), 'Subtítulos'),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Subtítulos' },
+        h('button', { type: 'button', dataset: { subs: 'no' }, 'aria-pressed': String(!ahora), onclick: () => enviar({ subtitles: false }) }, 'No'),
+        ...lista.map((s) => h('button', { type: 'button', dataset: { subs: s.lang }, 'aria-pressed': String(ahora === s.lang || (ahora === true && s === lista[0])), onclick: () => enviar({ subtitles: s.lang }) }, s.label || s.lang)))))] };
+  }
+
+  // Una presentación o Letras sin música: la de antes y la de después, grandes y del mismo tamaño. La actual es la de la vista.
+  function diapositivas(p) {
+    const item = p.item;
+    const def = kindOf(item.kind);
+    const paginas = def?.pagesOf?.(item) || [];
+    const k = (item.kind === 'slides' ? item.number : item.index) - 1;
+    const nombre = (i) => def?.stepLabel?.(item, i) || `Diapositiva ${i + 1}`;
+    const corto = (i) => (i === 0 && item.kind === 'lyrics' ? 'Portada' : String(i + 1));
+    const ir = guard((i) => (i === k - 1 && puedePasar(-1, p) ? stepAir(-1) : goToStep(item, i)));
+    const lado = (i, d) => {
+      const lab = d < 0 ? 'Antes' : 'Después';
+      const hay = i >= 0 && i < paginas.length;
+      return h('button', { type: 'button', class: 'sth', dataset: { dir: String(d) }, disabled: !hay, 'aria-label': hay ? `${lab}: ${nombre(i)}` : `${lab}: no hay`, onclick: () => hay && ir(i) },
+        h('span', { class: 'th' }, hay ? h('img', { src: paginas[i].thumb, alt: '' }) : h('span', { class: 'vacia' }, d < 0 ? 'Es la primera' : 'Es la última'), h('span', { class: 'tchip' }, lab)),
+        h('span', { class: 'side' }, ic(d < 0 ? 'caret-left' : 'caret-right'), h('b', { class: 'num' }, hay ? corto(i) : '—'), h('span', { class: 'lab' }, lab), h('kbd', {}, d < 0 ? '←' : '→')));
+    };
+    const todas = () => {
+      const caja = dialog('Todas', h('div', { class: 'allg dlg' }, ...paginas.map((pg, i) => h('button', { type: 'button', class: i === k ? 'cur' : '', 'aria-label': nombre(i), onclick: () => { caja.close(); ir(i); } },
+        h('img', { src: pg.thumb, alt: '', loading: 'lazy' }), h('span', { class: 'nn' }, corto(i))))));
+    };
+    return { nodos: [h('div', { class: 'sld' }, h('div', { class: 'sld-in' },
+      lado(k - 1, -1),
+      h('div', { class: 'mid' }, marcaAire(), ic('arrow-up'), h('span', { class: 'ell' }, `${corto(k)} · en la vista`), h('span', { class: 'grow' }),
+        h('button', { type: 'button', class: 'btn btn-soft', dataset: { act: 'todas' }, onclick: todas }, ic('squares-four'), 'Todas')),
+      lado(k + 1, 1),
+      h('div', { class: 'allg', role: 'group', 'aria-label': 'Todas' }, ...paginas.map((pg, i) => h('button', { type: 'button', class: i === k ? 'cur' : '', dataset: { pagina: String(i) }, 'aria-label': nombre(i), 'aria-current': String(i === k), onclick: () => ir(i) },
+        h('img', { src: pg.thumb, alt: '', loading: 'lazy' }), i === k ? h('span', { class: 'tchip' }, marcaAire()) : null, h('span', { class: 'nn' }, corto(i)))))))] };
+  }
+
+  // Una página web: pasar página con las flechas que le llegan, y lo que tapa su ventana.
+  function pagina(item) {
+    if (!(item.file || item.window)) return null;
+    const encima = (state.layers?.slots || []).filter((s) => s.kind && s.visible);
+    return { nodos: [
+      item.window && encima.length ? h('div', { class: 'warn', role: 'status' }, ic('warning'), h('span', {}, `Su ventana tapa ${encima.map((s) => `«${s.title}»`).join(' y ')}.`),
+        h('button', { type: 'button', class: 'btn btn-line', dataset: { act: 'ocultar' }, onclick: guard(() => Promise.all(encima.map((s) => action('layers.visible', { n: s.n, visible: false })))) }, 'Ocultar')) : null,
+      h('div', { class: 'tiles dos' },
+        h('button', { type: 'button', class: 'tbtn c', dataset: { key: 'ArrowLeft' }, onclick: () => enviar({ key: 'ArrowLeft' }) }, ic('caret-left'), h('span', { class: 't' }, h('b', {}, 'Página anterior'), h('span', {}, 'Le llega como ←'))),
+        h('button', { type: 'button', class: 'tbtn c', dataset: { key: 'ArrowRight' }, onclick: () => enviar({ key: 'ArrowRight' }) }, ic('caret-right'), h('span', { class: 't' }, h('b', {}, 'Página siguiente'), h('span', {}, 'Le llega como →')))),
+      h('p', { class: 'note' }, ic('hand-pointing'), item.window ? 'Lo demás, con el ratón del equipo principal.' : 'Pasa la página como las flechas del teclado.')] };
+  }
+
+  // La pestaña del Navegador que se comparte: cambiar de pestaña o dejar de compartir.
+  function pestana() {
+    const nav = state.navegador;
+    if (!nav) return null;
+    const otras = (nav.pestanas || []).filter((x) => x.id !== nav.compartida && x.url);
+    const otra = (e) => menu(e.currentTarget, otras.map((x) => ({ label: x.titulo || x.url, icon: 'globe', onclick: guard(() => action('navegador.compartir', { id: x.id })) })));
+    return { nodos: [h('div', { class: 'tiles' },
+      h('button', { type: 'button', class: 'tbtn', dataset: { act: 'otra-pestana' }, disabled: !otras.length, title: otras.length ? '' : 'No hay otra pestaña abierta en el Navegador', onclick: otra },
+        ic('screencast'), h('span', { class: 't' }, h('b', {}, 'Compartir otra pestaña'), h('span', {}, otras.length ? 'Una de las abiertas en el Navegador' : 'No hay otra abierta en el Navegador'))),
+      h('button', { type: 'button', class: 'tbtn', dataset: { act: 'dejar-compartir' }, onclick: guard(() => action('navegador.dejarDeCompartir', {})) },
+        ic('x'), h('span', { class: 't' }, h('b', {}, 'Dejar de compartir'), h('span', {}, 'Queda el fondo')))),
+    h('p', { class: 'note' }, ic('devices'), 'Los celulares ven una tarjeta en su lugar.')] };
+  }
+
+  // Un temporizador o un cronómetro: pausar, reiniciar y ±1 min. La cuenta ya se ve en la vista. La hora no tiene mandos.
+  function reloj(item) {
+    const timer = item.id ? (state.time?.timers || []).find((t) => t.id === item.id) : null;
+    if (!timer) return null;
+    const corre = Boolean(timer.clock?.playing) && !readout(item, timer).done;
+    const orden = (type, extra = {}) => guard(() => action(type, { id: item.id, ...extra }));
+    return { nodos: [h('div', { class: 'tiles dos' },
+      h('button', { type: 'button', class: 'tbtn c ink', dataset: { act: 'reloj' }, onclick: orden(corre ? 'time.pause' : 'time.start') }, ic(corre ? 'pause' : 'play'), h('span', { class: 't' }, h('b', {}, corre ? 'Pausar' : 'Empezar'))),
+      h('button', { type: 'button', class: 'tbtn c', dataset: { act: 'reiniciar' }, onclick: orden('time.reset') }, ic('arrow-counter-clockwise'), h('span', { class: 't' }, h('b', {}, 'Reiniciar'))),
+      h('button', { type: 'button', class: 'tbtn c', dataset: { act: 'menos' }, 'aria-label': 'Restar un minuto', onclick: orden('time.adjust', { minutes: -1 }) }, ic('minus'), h('span', { class: 't' }, h('b', {}, '1 min'))),
+      h('button', { type: 'button', class: 'tbtn c', dataset: { act: 'mas' }, 'aria-label': 'Sumar un minuto', onclick: orden('time.adjust', { minutes: 1 }) }, ic('plus'), h('span', { class: 't' }, h('b', {}, '1 min')))),
+    timer.type === 'timer' ? h('p', { class: 'note' }, ic('hourglass-medium'), 'Al llegar a cero se queda en 0:00.') : null] };
+  }
+
+  function vivoDe(p) {
+    const item = p.item;
+    if (!item) return null;
+    zctl.classList.remove('en-vivo');
+    switch (item.kind) {
+      case 'verses': case 'compare': return lectura(p);
+      case 'text': return item.parts > 1 ? partes(p) : null;
+      case 'song': return himno(p);
+      case 'video': case 'youtube': case 'audio': return subtitulos(item);
+      case 'slides': case 'lyrics': return (kindOf(item.kind)?.pagesOf?.(item) || []).length > 1 ? diapositivas(p) : null;
+      case 'image': zctl.classList.add('en-vivo'); return { nodos: [zctl] };
+      case 'web': return pagina(item);
+      case 'share': return pestana();
+      case 'clock': return reloj(item);
+      default: return null;
+    }
+  }
   function pintarZona() {
     const p = state.projection;
     if (!p) return;
-    const item = p.item;
-    const m = modo(p);
     zona.className = `panel zona ${compact ? 'narrow' : 'wide'}`;
-    const { n, k, entero } = pasoActual(p);
-    const o = delOrden(p);
-    // Los mandos de un pasaje (versión, comparar) caben junto a su título; los demás van debajo, a lo ancho.
-    const enCabeza = item && (item.kind === 'verses' || item.kind === 'compare');
-    const que = item ? `${kindOf(item.kind)?.label || ''}${n > 1 ? ` · ${n} ${unidad(item.kind).toLowerCase()}${n === 1 ? '' : 's'}` : ''}` : '';
-    repintar(zinfo, item && kindIco(item.kind), item && h('div', { class: 'tt' }, h('h3', { class: 'ell' }, que)));
-    // Se mueve solo si cambia de sitio: mover un elemento le quita el foco.
-    if (enCabeza && zctl.parentElement !== zhead) zhead.append(zctl);
-    if (!enCabeza && zctl.parentElement !== main) main.insertBefore(zctl, zpasos);
-    zctl.classList.toggle('en-cabeza', Boolean(enCabeza));
-    const notas = { negro: 'Pantalla en negro: al pasar o proyectar, vuelve al aire.', fondo: 'Solo se ve el fondo: al pasar o proyectar, vuelve al aire.',
-      off: `${p.display?.hasSecond ? 'El proyector está apagado' : 'No hay segunda pantalla'}: puedes preparar y pasar, pero nada se ve.` };
-    znote.hidden = !item || !notas[m];
-    repintar(znote, ic(m === 'off' ? 'monitor' : 'eye-slash'), h('span', {}, notas[m] || ''));
-
-    if (!item) {
-      repintar(zpasos, h('div', { class: 'zempty' }, h('div', {}, h('b', {}, 'Nada al aire'), 'Elige algo en el Orden o en la Biblia y pulsa «Proyectar».', h('br'), 'Aquí aparecerán sus mandos.')));
-    } else {
-      const pasos = o ? pasosDe(o, pintarZona) : null;
-      const conPasos = n > 1 && o;
-      // Un elemento del orden de un solo paso no lleva ‹ ›: lo que sigue lo dice el hueco de arriba del bloque.
-      const paso = (n > 1 || (!o && p.next && !p.next.end)) && pasoAPaso(p, { n, k, entero, o });
-      repintar(zpasos, paso, conPasos && filas(item, o, pasos, k, entero, m === 'aire'));
-      // Al pasar, la fila o la miniatura al aire vuelve a la vista si se había salido (C-10); el paso de arriba no se mueve.
-      const clave = `${item.uid}|${k}`;
-      if (clave !== centrado) {
-        centrado = clave;
-        const cur = zpasos.querySelector('.srow.cur, .sthumb.cur');
-        if (cur) requestAnimationFrame(() => cur.scrollIntoView({ block: 'nearest', inline: 'center' }));
-      }
-    }
-    pintarSlot(p, { n, k, o });
+    zona.dataset.k = { compare: 'verses' }[p.item?.kind] || p.item?.kind || '';
+    const v = vivoDe(p);
+    zona.classList.toggle('sinvivo', !v);
+    if (!zctl.classList.contains('en-vivo') && zctl.parentElement !== guarda) guarda.append(zctl);
+    repintar(vivo, ...(v?.nodos || []));
+    if (v?.lista) centrar(v.lista, v.clave);
     pintarBloque(p);
-  }
-  function pasoAPaso(p, { n, k, entero, o }) {
-    const item = p.item;
-    const ultimo = !puedePasar(1, p);
-    let nombre;
-    let sub;
-    if (o && n > 1) {
-      nombre = entero ? `${o.title} entero` : nombrePaso(item.source, k);
-      sub = ultimo ? (p.next?.orderId ? `Fin · sigue en el Orden: ${p.next.title}` : 'Es el último paso') : `${k + 1} de ${n}`;
-    } else {
-      nombre = titleOf(item);
-      sub = o ? (p.next?.orderId ? `Sigue en el Orden: ${p.next.title}` : 'Es lo último del orden') : p.next && !p.next.end ? `Sigue: ${p.next.title}` : 'No hay más';
-    }
-    const u = unidad(item.kind);
-    const antes = h('button', { type: 'button', class: 'rb lg line', dataset: { act: 'step', d: '-1' }, 'aria-disabled': String(!puedePasar(-1, p)), 'aria-label': `${u} anterior`, 'aria-keyshortcuts': 'ArrowLeft PageUp', title: `${u} anterior · ←`, onclick: () => pasar(-1) }, ic('caret-left'));
-    const despues = h('button', { type: 'button', class: 'rb lg line', dataset: { act: 'step', d: '1', home: '1' }, 'aria-disabled': String(ultimo), 'aria-label': `${u} siguiente`, 'aria-keyshortcuts': 'ArrowRight PageDown', title: `${u} siguiente · →`, onclick: () => pasar(1) }, ic('caret-right'));
-    return h('div', { class: 'stepper' }, antes, h('div', { class: 'lbl' }, h('b', { class: 'ell' }, nombre), h('span', { class: ultimo ? 'end' : '' }, sub)), despues);
-  }
-  // Las filas de los pasos (o la tira de miniaturas de lo que es una imagen): se ven el que está al aire y el que sigue.
-  const tira = { firma: '', nodos: [] };
-  function filas(item, o, pasos, k, entero, alAire) {
-    const ir = (i) => guard(() => action('order.show', { id: o.id, step: i }));
-    const marca = (i) => (i === k && !entero ? h('span', { class: alAire ? 'tag live' : 'tag' }, alAire ? 'AL AIRE' : 'Oculto') : i === k + 1 && !entero ? h('span', { class: 'tag' }, 'Sigue') : null);
-    if (kindOf(item.kind)?.background === false && pasos) {
-      const firma = JSON.stringify([o.id, o.steps, o.data]);
-      if (tira.firma !== firma) {
-        tira.firma = firma;
-        tira.nodos = pasos.map((paso, i) => {
-          const vistaPaso = h('div', { class: 'proj' });
-          createStage(vistaPaso, { thumbnail: true }).render({ mode: 'live', item: paso, styles: state.projection.styles });
-          const cap = h('span', { class: 'cap' }, h('span', { class: 'n' }, String(i + 1)));
-          return { boton: h('button', { type: 'button', class: 'sthumb', dataset: { paso: String(i) }, 'aria-label': `${unidad(item.kind)} ${i + 1}`, onclick: ir(i) }, vistaPaso, cap), cap };
-        });
-      }
-      tira.nodos.forEach(({ boton, cap }, i) => {
-        boton.classList.toggle('cur', i === k && !entero);
-        boton.setAttribute('aria-current', String(i === k && !entero));
-        cap.replaceChildren(cap.firstChild, ...[marca(i)].filter(Boolean));
-      });
-      return h('div', { class: 'strip', dataset: { sk: 'strip', roving: 'x' }, role: 'group', 'aria-label': `${unidad(item.kind)}s` }, ...tira.nodos.map((x) => x.boton));
-    }
-    return h('div', { class: `srows${item.kind === 'song' ? ' song' : ''}`, dataset: { roving: 'y', sk: 'srows' }, role: 'group', 'aria-label': `Pasos de ${o.title}` },
-      ...Array.from({ length: o.steps }, (_, i) => h('button', {
-        type: 'button', class: `srow${i === k && !entero ? ' cur' : i < k && !entero ? ' done' : ''}`, dataset: { paso: String(i) },
-        'aria-current': String(i === k && !entero), onclick: ir(i),
-      }, h('span', { class: 'n' }, etiquetaPaso(item.source, i)), h('span', { class: 'x' }, pasos ? textoPaso(pasos[i]) : '…'), marca(i) || h('span', {}))));
-  }
-  // Arriba del bloque fijo: lo que sale al pasar, o qué pasa al terminar.
-  let slotFirma = '';
-  function pintarSlot(p, { n, k, o }) {
-    const item = p.item;
-    const fin = (b, s) => h('div', { class: 'nextp-end' }, h('b', {}, b), h('span', {}, s));
-    const clock = state.live?.uid === item?.uid ? state.live?.state?.clock : null;
-    let nodo;
-    if (!item) nodo = fin('Nada al aire', 'Elige algo en el Orden o en la Biblia y pulsa «Proyectar».');
-    else if (clock) nodo = fin('Al terminar', 'Queda el fondo. Lo que sigue se elige en el Orden.');
-    else if (item.kind === 'clock') nodo = fin('Al llegar a cero', 'La cuenta se queda en 0:00. Lo que sigue se elige en un módulo.');
-    else if (o && n > 1 && p.next?.inside) {
-      const pasos = pasosDe(o);
-      const paso = pasos?.[k + 1];
-      if (paso) {
-        const firma = JSON.stringify([o.id, k + 1, p.styles]);
-        if (firma !== slotFirma) { slotFirma = firma; siguiente.render({ mode: 'live', item: paso, styles: p.styles }); }
-        nodo = h('div', { class: 'nextp' }, h('div', { class: 'lb' }, h('b', {}, 'Al pasar'), h('span', {}, nombrePaso(item.source, k + 1))), h('div', { class: 'pv' }, slotStage));
-      } else nodo = fin('Al pasar', nombrePaso(item.source, k + 1));
-    } else if (o) nodo = fin(ULTIMO[item.kind] || 'Es el último paso.', p.next?.orderId ? `Sigue en el Orden: ${p.next.title}.` : 'Es lo último del orden.');
-    else nodo = p.next && !p.next.end ? fin('Al pasar', p.next.title) : fin('No hay más', 'Lo que sigue se elige en un módulo.');
-    repintar(slot, nodo);
+    pintarPila();
   }
 
-  // ---- El bloque fijo ----
-  function pintarVolver() {
-    const queda = volverQueda();
-    const b = state.projection?.back;
-    volverB.classList.toggle('on', queda > 0);
-    volverB.setAttribute('aria-disabled', String(!(queda > 0)));
-    volverB.title = queda > 0 ? `Volver a ${b.title} · Mayús+V` : 'Volver deshace el último salto durante 10 s · Mayús+V';
-    const [titulo, sub] = volverB.querySelector('.tt').children;
-    titulo.textContent = queda > 0 ? `Volver a ${b.title}` : 'Nada que deshacer';
-    sub.textContent = queda > 0 ? 'Deshace el último salto' : 'Volver · Mayús V';
-    volverB.querySelector('.cnt').textContent = queda > 0 ? `${Math.ceil(queda / 1000)} s` : '';
+  // ---- El bloque fijo: el volumen ----
+  // Vertical, como el del iPhone: se llena de abajo arriba; se arrastra, con la rueda o con ↑ ↓; el altavoz silencia.
+  let volAhora = null; // lo que se está pidiendo, mientras sale
+  let antesDeSilencio = 1;
+  const enviarVol = createSender(guard((patch) => action('projection.volume', patch)), { onIdle: () => { volAhora = null; pintarVolumen(); } });
+  const pctBase = h('span', { class: 'pct' });
+  const pctLleno = h('span', { class: 'pct' });
+  const lleno = h('div', { class: 'lv fill' }, pctLleno);
+  const barra = h('div', { class: 'vol', role: 'slider', tabIndex: 0, dataset: { act: 'volumen' }, 'aria-label': 'Volumen de Manna', 'aria-orientation': 'vertical', 'aria-valuemin': '0', 'aria-valuemax': '100', title: 'Volumen de Manna: arrastra, usa la rueda o ↑ ↓' },
+    h('div', { class: 'lv' }, pctBase), lleno);
+  const altavoz = h('button', { type: 'button', class: 'mute', dataset: { act: 'silencio' }, onclick: () => ponerVolumen(volumen() > 0 ? 0 : antesDeSilencio || 1) });
+  volw.append(barra, altavoz);
+  const volumen = () => volAhora ?? state.live?.volume ?? 1;
+  function pintarVolumen() {
+    const v = Math.round(volumen() * 100);
+    const txt = v === 0 ? 'Silencio' : `${v} %`;
+    for (const el of [pctBase, pctLleno]) el.textContent = txt;
+    barra.classList.toggle('mudo', v === 0);
+    barra.style.setProperty('--cut', `${100 - v}%`);
+    barra.setAttribute('aria-valuenow', String(v));
+    barra.setAttribute('aria-valuetext', txt);
+    altavoz.replaceChildren(ic(v === 0 ? 'speaker-x' : v < 40 ? 'speaker-low' : 'speaker-high'));
+    altavoz.classList.toggle('inv', v > 16);
+    altavoz.setAttribute('aria-label', v === 0 ? 'Quitar el silencio' : 'Silenciar');
+    altavoz.title = altavoz.getAttribute('aria-label');
+    altavoz.setAttribute('aria-pressed', String(v === 0));
   }
+  function ponerVolumen(v) {
+    const x = Math.round(Math.max(0, Math.min(1, v)) * 100) / 100;
+    if (x > 0) antesDeSilencio = x;
+    volAhora = x;
+    pintarVolumen();
+    enviarVol.push({ volume: x });
+  }
+  barra.addEventListener('pointerdown', (e) => {
+    barra.setPointerCapture(e.pointerId);
+    const poner = (ev) => { const r = barra.getBoundingClientRect(); ponerVolumen((r.bottom - ev.clientY) / r.height); };
+    poner(e);
+    barra.onpointermove = poner;
+    barra.focus({ preventScroll: true });
+  });
+  const soltar = () => { barra.onpointermove = null; };
+  barra.addEventListener('pointerup', soltar);
+  barra.addEventListener('pointercancel', soltar);
+  volw.addEventListener('wheel', (e) => { e.preventDefault(); ponerVolumen(volumen() + (e.deltaY < 0 ? 0.02 : -0.02)); }, { passive: false });
+  barra.addEventListener('keydown', (e) => {
+    const d = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05, PageUp: 0.1, PageDown: -0.1, Home: -1, End: 1 }[e.key];
+    if (d === undefined) return;
+    e.preventDefault();
+    e.stopPropagation(); // ← → aquí mueven el volumen, no pasan lo que está al aire
+    ponerVolumen(volumen() + d);
+  });
+
+  // ---- Negro y Solo fondo ----
+  const negro = h('button', { type: 'button', class: 'key', dataset: { mode: 'black' }, 'aria-keyshortcuts': 'Shift+B', title: 'Negro · Mayús+B: la pantalla en negro; las capas siguen encima', onclick: () => toggleMode('black') },
+    h('span', { class: 'l1' }, ic('pantalla-negra'), h('b', {}, 'Negro')), h('span', { class: 'ex' }), h('kbd', {}, 'Mayús B'));
+  const fondo = h('button', { type: 'button', class: 'key', dataset: { mode: 'clear' }, 'aria-keyshortcuts': 'Shift+C', title: 'Solo fondo · Mayús+C: quita lo que está al aire y deja el fondo', onclick: () => toggleMode('clear') },
+    h('span', { class: 'l1' }, ic('selection-background'), h('b', {}, 'Solo fondo')), h('span', { class: 'ex' }), h('kbd', {}, 'Mayús C'));
+  teclas.append(negro, fondo);
   function pintarBloque(p) {
-    pintarVolver();
-    const hay = Boolean(p.item) || p.mode === 'black';
-    for (const [b, mode] of [[negro, 'black'], [fondo, 'clear']]) {
+    for (const [b, mode, ex] of [[negro, 'black', 'Apaga la imagen'], [fondo, 'clear', 'Oculta el contenido']]) {
       const on = p.mode === mode && (mode === 'black' || Boolean(p.item));
       b.setAttribute('aria-pressed', String(on));
-      b.disabled = !hay;
+      b.disabled = mode === 'clear' && !p.item;
+      b.querySelector('.ex').textContent = on ? 'Activo · toca para volver' : ex;
     }
   }
-  function pintarCapas() {
-    const slots = (state.layers?.slots || []).filter((s) => s.kind);
-    repintar(capas, ...(slots.length ? slots.map((s) => h('button', {
-      type: 'button', class: 'cchip', role: 'switch', 'aria-checked': String(Boolean(s.visible)), dataset: { capa: String(s.n) },
-      title: `Capa ${s.n}: ${s.title}. ${s.visible ? 'A la vista: un toque la apaga' : 'Apagada: un toque la enciende'}`,
-      onclick: guard(() => action('layers.visible', { n: s.n, visible: !s.visible })),
-    }, h('span', { class: 'k', 'aria-hidden': 'true' }), h('span', { class: 'ell' }, s.title), h('span', { class: 'sr' }, `, capa ${s.n}`))) : [h('span', { class: 'lb' }, 'Sin capas')]));
+
+  // ---- Las capas: una pila en el orden en que se ven, la 4 arriba; al fondo, lo que está al aire ----
+  const poner = (boton, n) => {
+    const opciones = PARA_CAPA.flatMap((f) => f());
+    if (!opciones.length) { toast('Aún no hay nada que pueda ir en una capa: un reloj, una página web o un texto fijo.'); return; }
+    menu(boton, opciones.map((it) => ({ label: it.title, icon: it.icon, note: it.group, onclick: guard(() => action('layers.set', { n, kind: it.kind, data: it.data })) })));
+  };
+  function pintarPila() {
+    const p = state.projection || {};
+    const slots = [...(state.layers?.slots || [])].sort((a, b) => b.n - a.n);
+    const titulo = p.item ? titleOf(p.item) : '';
+    const base = p.mode === 'black' ? [ic('pantalla-negra'), h('span', { class: 'ell' }, 'Negro ', h('em', {}, `· tapa ${p.item ? titulo : 'todo'}`))]
+      : p.mode === 'clear' && p.item ? [ic('selection-background'), h('span', { class: 'ell' }, 'Solo fondo ', h('em', {}, `· sin ${titulo}`))]
+        : !p.item ? [ic('selection-background'), h('span', { class: 'ell' }, 'Nada al aire ', h('em', {}, '· se ve el fondo'))]
+          : [h('span', { class: modo(p) === 'aire' ? 'dot' : 'dot off', 'aria-hidden': 'true' }), h('span', { class: 'ell' }, 'Al aire ', h('em', {}, `· ${titulo}`))];
+    repintar(pila, ...slots.map((s) => (s.kind
+      ? h('button', {
+        type: 'button', class: 'lay', role: 'switch', 'aria-checked': String(Boolean(s.visible)), dataset: { capa: String(s.n) },
+        'aria-label': `Capa ${s.n}${s.n === 4 ? ', encima de todo' : ''}: ${s.title}`,
+        title: `Capa ${s.n}: ${s.title}. ${s.visible ? 'A la vista: un toque la apaga' : 'Apagada: un toque la enciende'}`,
+        onclick: guard(() => action('layers.visible', { n: s.n, visible: !s.visible })),
+      }, h('span', { class: 'n' }, String(s.n)),
+      h('span', { class: 'lb' }, h('b', {}, s.title), h('small', {}, !s.content ? 'Ya no está: pon otra cosa' : s.ready === false ? 'Esperando a que la página conteste' : kindOf(s.kind)?.label || '')),
+      h('span', { class: 'swt', 'aria-hidden': 'true' }, s.visible ? 'Se ve' : 'Oculta'), h('span', { class: 'sw', 'aria-hidden': 'true' }))
+      : h('button', { type: 'button', class: 'lay empty', dataset: { capa: String(s.n), act: 'poner' }, 'aria-haspopup': 'menu', 'aria-label': `Capa ${s.n}: vacía. Poner algo`, title: `Capa ${s.n}: vacía. Un toque para poner algo`, onclick: (e) => poner(e.currentTarget, s.n) },
+        h('span', { class: 'n' }, String(s.n)), h('span', { class: 'lb' }, h('b', {}, 'Vacía · poner algo'), h('small', {}, 'Un reloj, un texto fijo, una página…')), h('span', { class: 'add' }, ic('plus'))))),
+    h('div', { class: 'base', role: 'note', 'aria-label': 'Debajo de todas las capas' }, ...base));
   }
-  setInterval(pintarVolver, 500);
 
   // ---- Los mandos sobre la vista: reproducir y pausar y el avance de lo que suena (video, YouTube, audio, himno) ----
-  // Son los nodos de clipControls (projection/clip.js), que los sigue gobernando: se mudan de la zona a la vista, no se
-  // copian. La zona se queda con lo que complementa: Cantado o Pista, la letra, el principio, ±10 s y los subtítulos.
+  // Son los nodos de clipControls (projection/clip.js), que los sigue gobernando: se mudan de sus mandos a la vista, no se
+  // copian. Lo demás de esos mandos (el principio, ±10 s, el volumen) no se muestra: la barra ya lo hace y el volumen es el fijo.
   function mudar() {
     const fila = zctl.querySelector('.clip-jump')?.parentElement; // la fila de reproducir, con −10 y +10
     if (!fila) { vmandos.replaceChildren(); vmandos.hidden = true; return; }
     const boton = fila.querySelector(':scope > .btn.grow');
-    const barra = zctl.querySelector('.clip-seek');
-    if (boton && barra) vmandos.replaceChildren(boton, barra); // si no, ya se mudaron
+    const barraAv = zctl.querySelector('.clip-seek');
+    if (boton && barraAv) vmandos.replaceChildren(boton, barraAv); // si no, ya se mudaron
     vmandos.hidden = false;
   }
   // Salen al mover el puntero sobre la vista y se van al salir de ella. Un clic en la vista (fuera de ellos) los esconde
@@ -344,18 +515,6 @@ export function createAire({ isLocal }) {
     clicEn = esconder ? { x: ev.clientX, y: ev.clientY } : null;
     verMandos(!esconder);
   });
-  // Lo que falta de lo que suena, siempre a la vista en la zona: los mandos de la vista solo salen al pasar el puntero.
-  const relojAlAire = () => { const item = state.projection?.item; return item && state.live?.uid === item.uid ? state.live.state?.clock : null; };
-  function pintarQueda() {
-    const c = relojAlAire();
-    queda.hidden = !c;
-    if (!c) return;
-    const falta = c.duration == null ? null : c.duration - positionAt(c);
-    quedaTx.textContent = falta !== null && falta <= 0 ? 'Terminó' : c.playing ? (falta === null ? 'Suena' : 'Quedan') : (falta === null ? 'En pausa' : 'En pausa · quedan');
-    quedaN.textContent = falta > 0 ? formatTime(Math.ceil(falta)) : '';
-  }
-  const tic = everyFrame(pintarQueda, 250);
-  const vigilarQueda = () => { pintarQueda(); if (relojAlAire()?.playing) tic.start(); else tic.stop(); };
 
   // ---- Al día ----
   const pintarCapasVista = () => stage.setLayers(withOver((state.layers?.slots || []).map(lightLayer(isLocal)), state.projection));
@@ -366,17 +525,25 @@ export function createAire({ isLocal }) {
     pintarAire();
     pintarZona();
     mudar(); // después de createLiveControls, que se suscribió antes y ya montó los mandos del tipo
-    vigilarQueda();
     // Lo que sale al aire se dice al lector de pantalla.
     const ahora = p.item ? `${p.item.uid}|${p.item.source?.step}` : '';
     if (antes !== null && ahora !== antes && p.item) say(`Al aire: ${titleOf(p.item)}`);
     antes = ahora;
   });
-  subscribe('live', (l) => { stage.setLive(l); pintarSlot(state.projection || {}, { ...pasoActual(), o: delOrden() }); vigilarQueda(); });
+  subscribe('live', (l) => {
+    stage.setLive(l);
+    if (!enviarVol.busy) { volAhora = null; pintarVolumen(); }
+    const kind = state.projection?.item?.kind;
+    if (kind && kind !== 'image') pintarZona(); // la imagen se gobierna sola (pictureControls)
+  });
   subscribe('pointer', (pt) => stage.setPointer(pt));
-  subscribe('layers', () => { pintarCapasVista(); pintarCapas(); });
+  subscribe('layers', () => { pintarCapasVista(); pintarPila(); if (state.projection?.item?.kind === 'web') pintarZona(); });
   subscribe('conexiones', ({ sonido }) => { stage.setSound(Boolean(sonido) && sonido === connectionId()); pintarAire(); pintarZona(); });
   subscribe('order', () => pintarZona());
+  subscribe('texts', () => { if (state.projection?.item?.kind === 'text') pintarZona(); });
+  subscribe('time', () => { if (state.projection?.item?.kind === 'clock') pintarZona(); });
+  subscribe('navegador', () => { if (state.projection?.item?.kind === 'share') pintarZona(); });
+  pintarVolumen();
 
   return {
     air,

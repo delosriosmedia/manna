@@ -1,7 +1,7 @@
 // Módulo Atajos de la ventana principal: las piezas fijas de la iglesia (el logo, los anuncios, la oración, la cuenta
 // regresiva, la bienvenida…), a un toque de salir al aire. Un atajo es lo que estaba al aire cuando se guardó: su
 // contenido de origen (source: kind, data, paso), que se vuelve a proyectar con projection.show, y cómo se veía, para su
-// vista. «Volver» lo deshace durante 10 s, como cualquier salto.
+// vista.
 // Se guardan en este equipo (prefs, localStorage de la ventana principal): Manna rust no tiene todavía un almacén de
 // ajustes de la interfaz en el servidor, y añadir uno era más que «lo mínimo» de este encargo.
 // shortcut: los atajos viven en el localStorage de la ventana, que va atado a su dirección (127.0.0.1 y el puerto);
@@ -81,7 +81,7 @@ export function createAtajos() {
     const sugeridos = SUGERIDOS.filter(([n]) => !usados.has(n)).map(([n, tipo]) => hueco({ dataset: { atajo: n }, onclick: () => guardar(n) }, n, `Guardar «${aire?.titulo || ''}» como «${n}»`, kindOf(tipo)?.icon || 'plus'));
     repintar(el,
       h('header', { class: 'ph' }, h('div', { class: 'ph-t' }, h('h2', { class: 'pt', id: 'mod-t', tabIndex: -1, dataset: { home: '1' } }, 'Atajos'),
-        h('p', { class: 'ps' }, 'Piezas fijas de la iglesia: un toque y salen al aire. «Volver» lo deshace durante 10 s.'))),
+        h('p', { class: 'ps' }, 'Piezas fijas de la iglesia: un toque y salen al aire.'))),
       h('div', { class: 'pbody fade', dataset: { sk: 'ata' } },
         h('div', { class: 'atajos', dataset: { roving: 'grid' }, role: 'group', 'aria-label': 'Atajos' }, ...tarjetas, ...sugeridos,
           xs.length < MAX && hueco({ dataset: { act: 'agregar-aire' }, onclick: () => guardar() }, '+ Agregar lo que está al aire', aire ? `Agregar «${aire.titulo}»` : '', 'plus')),
