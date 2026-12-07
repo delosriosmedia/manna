@@ -17,9 +17,9 @@ S1. «no quiero que manna rust esté montada sobre la interfaz manna web… Quie
 - [x] V2. Orden: crear y elegir órdenes, reordenar, quitar, secciones y citas de documentos.
 - [x] V3. Biblia: capítulos en botones grandes a la izquierda y versículos completos del capítulo a la derecha; comparar, buscar y poner en capa.
 - [x] V4. Himnario: categorías en acordeón y avisos.
-- [ ] V5. Panel de mandos replanteado según el contenido (se conservan Negro, Solo fondo, volumen vertical tipo iOS y capas apiladas con nombre), módulo Tiempo y gestión de capas.
+- [x] V5. Panel de mandos replanteado según el contenido (se conservan Negro, Solo fondo, volumen vertical tipo iOS y capas apiladas con nombre), módulo Tiempo y gestión de capas.
 - [ ] V6. Barra de arriba: tareas, QR, proyector, señalar y «Buscar en todo» completo.
-- [ ] V7. Ajustes y «Revisar equipo» dentro de la ventana (`system.contentPick` y `contentOpen` en Rust), sin «Abrir la interfaz anterior» ni «Cambiar de función» que saquen de ella.
+- [x] V7. Ajustes y «Revisar equipo» dentro de la ventana (`system.contentPick` y `contentOpen` en Rust), sin «Abrir la interfaz anterior» ni «Cambiar de función» que saquen de ella.
 - [ ] V8. Explorador: favoritos propios y cualquier disco externo.
 - [ ] V9. La pestaña compartida se ve en el Control igual que en la pantalla externa.
 
@@ -27,6 +27,9 @@ S1. «no quiero que manna rust esté montada sobre la interfaz manna web… Quie
 L1 (2026-12-06): V1 hecho en la rama `v1-medios` (código de Sonnet 5.5 de Antigravity · medium, revisado y ajustado aquí). Se quitó la ficha «Todas»: como en Manna web, cada elemento vive en Principal o en una categoría y el orden a mano vale en todas. El aviso de programas que faltan va en una línea por sección con un solo «Instalar». Pendiente de V1: elegir el punto central con el teclado (hoy, ratón o dedo).
 L2 (2026-12-07): V2 (Sonnet · high), V3 (Sonnet · high) y V4 (Gemini 4 Neon · high) hechos en paralelo, cada uno en su rama, y juntados a `app` con la prueba de la ventana entera en verde. V3: una cita que cruza capítulo se muestra en trozos, uno por capítulo (el servidor no tiene un `ref` de varios capítulos). V2: «Quitar» no se ofrece en lo que está al aire. Sin probar: arrastrar una sección del orden y el aviso de 5 órdenes libres.
 L3 (2026-12-07): V5 propuesto (`concepto-v5` en la sesión): zona según el contenido y bloque fijo tipo Centro de control. El dueño quiere cambiar algo antes del prototipo.
+L4 (2026-12-07): V5 hecho. El dueño pidió cero redundancia (nada de cuenta grande ni tira de cuadros, que ya están sobre la vista), antes y después en pasajes y presentaciones, y quitar «Volver». Prototipo de Opus · high (`ui-prototipos/prototipos/ui-rust/mandos-v5.html`, f00ba90), aprobado y construido por el mismo. No entraron «estrofa que suena» (la letra no trae tiempos), «Repetir» ni «Bajar y parar» (ningún tipo tiene ese mando).
+L5 (2026-12-07): V7 hecho (Sonnet · high): `system.contentPick` y `contentOpen` en Manna rust; la revisión del equipo dentro de Ajustes (`web/core/revision.js`, compartida con `/requisitos`). El tamaño de la interfaz no se ofrece en la ventana (se adapta sola; un zoom movería las vistas del Navegador).
+L6 (2026-12-07): V8a (servidor del Explorador, E8 partes 1 y 2, más discos externos y favoritos) escrito por Sonnet · high y revisado por Gemini 4 Neon · high: 3 hallazgos altos y 5 medios corregidos con pruebas (ab103e8); segunda ronda en curso.
 
 ## 1. Resumen ejecutivo
 
