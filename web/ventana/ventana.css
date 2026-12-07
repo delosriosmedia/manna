@@ -1291,6 +1291,10 @@ textarea.input { border-radius: var(--r-sm); padding: 12px 14px; line-height: 1.
 .ex-foot .pf-t { flex: 1 1 200px; min-width: 0; gap: 2px; }
 .ex-foot .pf-t .ex-orig { color: var(--ink3); }
 .ex-foot .mst { margin-top: 4px; }
+.ex-err { display: grid; gap: 2px; min-width: 0; }
+.ex-err ul { display: grid; gap: 1px; }
+.ex-err li { min-width: 0; }
+.place.add[aria-disabled='true'] { opacity: 0.55; cursor: default; }
 .ex-acc { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
 
 /* ================= Navegador ================= */
