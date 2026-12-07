@@ -24,7 +24,7 @@ const OPCIONES = [
   ['motion', 'Movimiento', [['still', 'Quieto'], ['scroll', 'Pasando']]],
   ['speed', 'Velocidad', [['slow', 'Lento'], ['normal', 'Normal'], ['fast', 'Rápido']]],
 ];
-const SITIOS = [['tl', 'Arriba a la izquierda'], ['tc', 'Arriba en el centro'], ['tr', 'Arriba a la derecha'], ['ml', 'En medio a la izquierda'], ['mc', 'En el centro'],
+export const SITIOS = [['tl', 'Arriba a la izquierda'], ['tc', 'Arriba en el centro'], ['tr', 'Arriba a la derecha'], ['ml', 'En medio a la izquierda'], ['mc', 'En el centro'],
   ['mr', 'En medio a la derecha'], ['bl', 'Abajo a la izquierda'], ['bc', 'Abajo en el centro'], ['br', 'Abajo a la derecha']];
 
 export function createTextos({ abrir, can }) {
@@ -101,6 +101,8 @@ export function createTextos({ abrir, can }) {
     const item = estilo === 'fixed' ? { kind: 'fixed', uid: 0, text: t, look: aspecto }
       : { kind: 'text', uid: 0, id: 'vista', text: partesDe(t)[0] || t, style: estilo, author: autor.value.trim(), part: 1, parts: Math.max(1, partesDe(t).length), title: primera(t) };
     vista.render({ mode: 'live', item, styles: state.projection?.styles || {} });
+    const guardado = el.querySelector('[data-act="guardar"]');
+    if (guardado) guardado.disabled = !sucio();
     const partes = el.querySelector('.txtprev');
     if (partes && estilo !== 'fixed') {
       const ps = partesDe(area.value);
@@ -129,7 +131,7 @@ export function createTextos({ abrir, can }) {
         h('p', { class: 'ps' }, 'Va en una capa, encima de todo lo que se proyecte. El color se ajusta solo a lo que haya detrás.'))
         : h('div', { class: 'txtprev' }),
       h('div', { class: 'row tsave' }, h('span', { class: 'ps grow' }, t ? `Guardado ${whenLabel(t.updated)}` : 'Sin guardar'),
-        can('texts.edit') && h('button', { type: 'button', class: 'btn btn-line sm', dataset: { act: 'guardar' }, onclick: guard(() => guardar()) }, ic('check', 'sm'), 'Guardar')));
+        can('texts.edit') && h('button', { type: 'button', class: 'btn btn-line sm', dataset: { act: 'guardar' }, disabled: !sucio(), onclick: guard(() => guardar()) }, ic('check', 'sm'), 'Guardar')));
   }
 
   const pie = crearPie({ abrir, pintar: (f) => { foco = f; pintar(); } });
@@ -173,6 +175,14 @@ export function createTextos({ abrir, can }) {
   return {
     el,
     mostrar: () => { if (!nuevo && !sucio()) llenar(); pintar(); },
+    // Intro sobre un texto de la lista lo proyecta, como en los demás módulos (el fijo solo va en una capa: ahí queda el clic).
+    tecla(ev) {
+      const fila = ev.key === 'Enter' && ev.target.matches?.('.prow') && textos().find((t) => t.id === ev.target.dataset.id);
+      if (!fila || fila.style === 'fixed') return false;
+      ev.preventDefault();
+      pasar(() => { elegido = fila.id; nuevo = false; }).then(proyectar); // sin llevar el foco al campo: otro Intro no escribiría
+      return true;
+    },
     // Lo que abre «Buscar en todo»: ese texto, elegido y a la vista (sin llevar el foco al campo, para no escribir encima).
     ir: (id) => pasar(() => { elegido = id; nuevo = false; }).then(() => requestAnimationFrame(() => el.querySelector(`.prow[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }))),
   };

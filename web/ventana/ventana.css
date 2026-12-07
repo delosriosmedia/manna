@@ -469,11 +469,12 @@ button.dev { cursor: pointer; transition: background-color 150ms var(--ease); }
 .zona.wide.sinvivo .key .l1 b { font-size: var(--t-md); }
 /* La pila de capas: de arriba abajo, en el orden en que se ven; cada hoja un poco más estrecha que la de debajo */
 .pile { display: flex; flex-direction: column; gap: 2px; min-height: 0; flex: 1; justify-content: flex-end; }
-.lay { --in: 0px; display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-height: var(--lay); max-height: 72px; margin-inline: var(--in); padding: 0 6px; border-radius: 8px; background: var(--well); color: var(--ink2); text-align: left; min-width: 0; font-size: var(--t-xs); font-weight: 500;
+.lw { --in: 0px; position: relative; display: flex; flex: 1 1 0; min-height: var(--lay); max-height: 72px; margin-inline: var(--in); min-width: 0; }
+.lay { display: flex; align-items: center; gap: 8px; flex: 1; padding: 0 6px; border-radius: 8px; background: var(--well); color: var(--ink2); text-align: left; min-width: 0; font-size: var(--t-xs); font-weight: 500;
   transition: background-color 150ms var(--ease), color 150ms var(--ease), transform 140ms var(--ease); }
-.zona.sinvivo .lay { max-height: none; }
-.lay:first-child { border-top-left-radius: var(--r-sm); border-top-right-radius: var(--r-sm); }
-.lay[data-capa='4'] { --in: calc(var(--pila) * 4); } .lay[data-capa='3'] { --in: calc(var(--pila) * 3); } .lay[data-capa='2'] { --in: calc(var(--pila) * 2); } .lay[data-capa='1'] { --in: var(--pila); }
+.zona.sinvivo .lw { max-height: none; }
+.lw:first-child .lay { border-top-left-radius: var(--r-sm); border-top-right-radius: var(--r-sm); }
+.lw[data-n='4'] { --in: calc(var(--pila) * 4); } .lw[data-n='3'] { --in: calc(var(--pila) * 3); } .lw[data-n='2'] { --in: calc(var(--pila) * 2); } .lw[data-n='1'] { --in: var(--pila); }
 .lay .n { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-family: var(--mono); font-size: 11.5px; font-weight: 600; background: var(--well3); color: var(--ink2); flex: none; }
 .lay .lb { flex: 1; min-width: 0; display: grid; line-height: 1.2; }
 .lay .lb b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -481,6 +482,15 @@ button.dev { cursor: pointer; transition: background-color 150ms var(--ease); }
 .lay .swt { font-size: 10.5px; color: var(--ink2); width: 4.6ch; text-align: right; flex: none; display: none; }
 .zona.sinvivo .lay .lb small, .zona.sinvivo .lay .swt { display: block; }
 @media (min-width: 1600px) { .lay .lb small, .lay .swt { display: block; } }
+/* La cuenta de un reloj en su capa y los avisos (una página que espera, algo que ya no está) se leen siempre, con texto */
+.lay .lb small.si { display: block; }
+.lay .lb small[data-cuenta] { font-family: var(--mono); font-size: var(--t-xs); color: var(--ink); font-variant-numeric: tabular-nums; }
+.lay .lb small.aviso { color: var(--ink); font-weight: 600; }
+.lay .lb small.aviso .ic { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; margin-right: 3px; }
+@media (max-width: 1100px) { .lay .lb small.aviso .ic { display: none; } } /* la pila es estrecha: el texto basta */
+/* El ⋯ de la capa: dentro de su hoja, a la derecha; la hoja le deja su sitio */
+.lw:has(.lay-mas) .lay { padding-right: 38px; }
+.lay-mas { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 28px; height: 28px; }
 .lay[aria-checked='true'] { background: var(--panel); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2); }
 .lay[aria-checked='true'] .n { background: var(--sel); color: var(--on-sel); }
 .lay:active { transform: scale(0.985); }
@@ -1114,6 +1124,12 @@ textarea.input { border-radius: var(--r-sm); padding: 12px 14px; line-height: 1.
 .wside .btn { justify-self: start; }
 .wadd { display: grid; gap: 10px; }
 .ata.add:disabled .box { opacity: 0.7; }
+/* Tiempo: la cuenta de cada fila en cifras mono, y el formulario de uno nuevo */
+.cnt { font-family: var(--mono); font-size: var(--t-md); font-weight: 500; flex: none; font-variant-numeric: tabular-nums; }
+.prow .tt .tl2 { display: flex; align-items: center; gap: 6px; }
+.prow .tt .tag.live { color: #fff; }
+.tfrm { display: grid; gap: 14px; }
+.tfrm .num { width: 84px; min-width: 0; font-family: var(--mono); text-align: center; padding: 0 8px; }
 .ata .tt .tag { margin-left: auto; }
 .ata-nota { margin-top: 16px; }
 
@@ -1359,6 +1375,7 @@ textarea.input { border-radius: var(--r-sm); padding: 12px 14px; line-height: 1.
    el editor de un texto, la vista de un sitio) se alcancen sin bajar por los 600 himnos; la letra completa no cabe */
 @container mod (max-width: 559px) {
   .split.two > .side-sticky { order: -1; }
+  .split.two.tm > .side-sticky { order: 0; } /* Tiempo: primero la lista, que es lo que se maneja; el aspecto queda debajo */
   .dtl .parts, .dtl > .sub { display: none; }
   .dtl .lthumbs { display: flex; overflow-x: auto; padding: 4px; margin: -4px; }
   .dtl .lthumbs .lthumb { flex: none; width: 120px; }
