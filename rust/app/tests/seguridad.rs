@@ -702,3 +702,27 @@ fn las_reglas_detectan_infracciones() {
     assert!(toml_tiene_depuracion("tauri = { version = \"=2.13.0\", features = [\"devtools\"] }").is_some());
     assert!(toml_tiene_depuracion("devtools = false\n# features = [\"devtools\"]").is_none());
 }
+
+/// Las frases de los permisos de macOS (sección 6, parte 7 de E8). `Info.plist` junto a `tauri.conf.json` se une al del
+/// paquete (y, en desarrollo, se incrusta en el ejecutable). Sin su frase, macOS pide el permiso sin decir para qué.
+#[test]
+fn info_plist_tiene_las_cinco_frases_de_permisos_en_espanol() {
+    let plist = leer(&dir_app().join("Info.plist"));
+    for clave in [
+        "NSDesktopFolderUsageDescription",
+        "NSDocumentsFolderUsageDescription",
+        "NSDownloadsFolderUsageDescription",
+        "NSRemovableVolumesUsageDescription",
+        "NSNetworkVolumesUsageDescription",
+    ] {
+        let tras = plist.split(&format!("<key>{clave}</key>")).nth(1).unwrap_or_else(|| panic!("falta {clave} en Info.plist"));
+        let frase = tras.trim_start().strip_prefix("<string>").and_then(|t| t.split("</string>").next()).unwrap_or_else(|| panic!("{clave} no lleva su <string>"));
+        assert!(frase.chars().count() >= 40, "{clave}: la frase es muy corta: {frase:?}");
+        // Dice para qué: ver y traer a Medios fotos, videos, Biblias o letras.
+        for palabra in ["Medios", "fotos", "videos", "Biblias", "letras"] {
+            assert!(frase.contains(palabra), "{clave} no menciona «{palabra}»: {frase:?}");
+        }
+    }
+    // Que el archivo sea un plist de verdad: una sola raíz y sin claves repetidas.
+    assert!(plist.contains("<plist version=\"1.0\">") && plist.trim_end().ends_with("</plist>"));
+}

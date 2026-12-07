@@ -1449,7 +1449,8 @@ async fn guardar_clip(app: &App, id: String, archivo: String, kind: &str, bytes:
 /// por su contenido, nunca por su nombre, y se copia; el original no se toca.
 pub async fn importar(app: &App, ruta: &Ruta, nombre: &str) -> Result<Value, HttpError> {
     let tamano = tokio::fs::metadata(ruta).await.map_err(|_| HttpError::new(404, "Ese archivo ya no está."))?.len();
-    let mut cabecera = vec![0u8; 1 << 16];
+    // 1 MB como en una subida: las fotos de cámara llevan metadatos grandes antes de sus medidas.
+    let mut cabecera = vec![0u8; 1 << 20];
     let leidos = {
         use tokio::io::AsyncReadExt;
         let mut f = tokio::fs::File::open(ruta).await.map_err(HttpError::interno)?;
@@ -2237,6 +2238,26 @@ mod pruebas {
         let e = importar(&app, &ejecutable, "programa.png").await.unwrap_err();
         assert_eq!((e.0.as_u16(), e.1.as_str()), (415, "Ese archivo no es una imagen, un video ni un audio que Manna conozca."));
         assert_eq!(importar(&app, &dir.join("no-esta"), "x").await.unwrap_err().0.as_u16(), 404);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Una foto de cámara lleva varios bloques de metadatos de 64 KB antes de las medidas: la cabecera que se mira no puede
+    /// ser corta, o las fotos de verdad se rechazarían por «no es una imagen».
+    #[tokio::test]
+    async fn importar_una_foto_con_metadatos_grandes() {
+        let dir = std::env::temp_dir().join(format!("manna-importar-{}", azar_hex(6)));
+        let app = App::nuevo(dir.clone(), dir.join("Contenido"), dir.join("web"), "clave".into()).unwrap();
+        let _ = registrar(&app);
+        let mut jpg = vec![0xff, 0xd8];
+        for _ in 0..3 {
+            jpg.extend([0xff, 0xe1, 0xff, 0xff]);
+            jpg.resize(jpg.len() + 65533, 0);
+        }
+        jpg.extend([0xff, 0xc0, 0, 17, 8, 0, 9, 0, 11, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+        let foto = dir.join("camara.jpg");
+        fs::write(&foto, &jpg).unwrap();
+        let ficha = importar(&app, &foto, "camara.jpg").await.unwrap();
+        assert_eq!((ficha["width"].as_u64(), ficha["height"].as_u64()), (Some(11), Some(9)));
         let _ = fs::remove_dir_all(dir);
     }
 }

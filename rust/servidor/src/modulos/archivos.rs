@@ -7,7 +7,10 @@ use crate::{
     azar_hex,
     almacen::Almacen,
     http::{json, Ctx, HttpError},
-    modulos::medios::clips::{extension_de, tipo_clip},
+    modulos::{
+        medios::clips::{extension_de, tipo_clip},
+        sistema,
+    },
     texto_js,
     tiempo_real::parametro,
     App,
@@ -20,13 +23,17 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::time::MissedTickBehavior;
+use tokio::{sync::Semaphore, time::MissedTickBehavior};
 use unicode_normalization::UnicodeNormalization;
+
+mod importar;
+mod miniatura;
 
 const SOLO_VENTANA: &str = "El explorador solo funciona en la ventana principal de Manna.";
 const SIN_LUGAR: &str = "Ese lugar ya no está.";
 const RUTA_MALA: &str = "Esa ruta no es válida.";
 const SIN_CARPETA: &str = "Esa carpeta ya no está.";
+const SIN_ARCHIVO: &str = "Ese archivo ya no está.";
 const RAIZ_DEL_SISTEMA: &str = "El disco del sistema entero no se puede marcar: elige una carpeta dentro de él.";
 const CASA_ENTERA: &str = "La carpeta personal entera no se puede marcar: elige una carpeta dentro de ella.";
 const DEMASIADOS: &str = "Ya hay 50 favoritos: quita alguno para añadir otro.";
@@ -62,10 +69,12 @@ impl Lugar {
 /// Lo que otros módulos pueden pedirle: `app.servicio::<Archivos>()`.
 pub struct Archivos {
     favoritos: Arc<Almacen>,
+    /// Las miniaturas en preparación: no más de `miniatura::A_LA_VEZ` a la vez.
+    miniaturas: Semaphore,
 }
 
 pub fn registrar(app: &App) -> Router<App> {
-    app.dar_servicio(Arc::new(Archivos { favoritos: app.almacen("archivos", valor!({ "favoritos": [] })) }));
+    app.dar_servicio(Arc::new(Archivos { favoritos: app.almacen("archivos", valor!({ "favoritos": [] })), miniaturas: Semaphore::new(miniatura::A_LA_VEZ) }));
     tokio::spawn(vigilar_discos(app.clone()));
     app.accion("archivos.favorito", None, |app, ctx, d| async move {
         solo_ventana(&ctx)?;
@@ -89,12 +98,24 @@ pub fn registrar(app: &App) -> Router<App> {
             if lista.len() == antes { Err(HttpError::new(404, SIN_LUGAR)) } else { Ok(Value::Null) }
         })
     });
-    // La importación es la parte 4: hasta entonces solo da la misma puerta, para que la red de seguridad la cubra.
-    app.accion("archivos.importar", None, |_, ctx, _| async move {
+    // «Añadir una carpeta…»: la ventana del sistema de `system.contentPick`. Lo que la persona elige es decisión suya, pero
+    // pasa por las mismas validaciones que cualquier favorito (raíz, carpeta personal, oculto, datos y perfil).
+    app.accion("archivos.favoritoElegir", None, |app, ctx, _| async move {
         solo_ventana(&ctx)?;
-        Err(HttpError::new(501, "Importar todavía no está disponible."))
+        let inicio = casa().map_or_else(|| "/".into(), |c| c.to_string_lossy().into_owned());
+        let Some(elegida) = sistema::elegir_carpeta(inicio, "Elige una carpeta para tenerla a mano en el Explorador de Manna").await? else { return Ok(Value::Null) };
+        let ruta = PathBuf::from(elegida);
+        if !ruta.is_absolute() {
+            return Err(HttpError::new(400, RUTA_MALA));
+        }
+        let f = tokio::task::spawn_blocking(move || archivos(&app)?.agregar_favorito(&app, &ruta)).await.map_err(HttpError::interno)??;
+        Ok(valor!({ "id": f["id"], "nombre": f["nombre"], "tipo": "favorito", "disponible": true }))
     });
-    Router::new().route("/api/archivos/lugares", get(lugares_http)).route("/api/archivos", get(listado_http))
+    app.accion("archivos.importar", None, importar::importar);
+    Router::new()
+        .route("/api/archivos/lugares", get(lugares_http))
+        .route("/api/archivos", get(listado_http))
+        .route("/api/archivos/miniatura", get(miniatura::miniatura))
 }
 
 fn solo_ventana(ctx: &Ctx) -> Result<(), HttpError> {
@@ -382,6 +403,11 @@ fn partes(ruta: &str) -> Result<Vec<&str>, HttpError> {
 /// `partes` dentro de `base` (canónica): la carpeta real, o `None` si no existe, no es una carpeta, es oculta, o por un
 /// enlace saldría del lugar o entraría en algo oculto.
 fn resolver(base: &Path, partes: &[&str], ocultas: &[PathBuf]) -> Option<PathBuf> {
+    resolver_entrada(base, partes, ocultas).filter(|r| r.is_dir())
+}
+
+/// Lo mismo, pero sea lo que sea (carpeta o archivo): para abrir un archivo, con las mismas reglas que para listar.
+fn resolver_entrada(base: &Path, partes: &[&str], ocultas: &[PathBuf]) -> Option<PathBuf> {
     let mut actual = base.to_path_buf();
     for nombre in partes {
         actual.push(nombre);
@@ -390,7 +416,7 @@ fn resolver(base: &Path, partes: &[&str], ocultas: &[PathBuf]) -> Option<PathBuf
         }
     }
     let real = fs::canonicalize(actual).ok()?;
-    (real.is_dir() && !escondida(base, &real, ocultas)).then_some(real)
+    (!escondida(base, &real, ocultas)).then_some(real)
 }
 
 /// ¿Está `real` (canónica) fuera de `base`, dentro de lo oculto, o alguno de sus niveles bajo `base` es oculto? Mira cada

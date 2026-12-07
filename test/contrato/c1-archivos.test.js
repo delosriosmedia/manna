@@ -818,10 +818,11 @@ const letra = (titulo) => `# Himnario\n## Pruebas\n### 1. ${titulo}\n**Estrofa 1
 const mp4Falso = () => Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(4), Buffer.from('mp42isom'), Buffer.alloc(2048, 7)]);
 
 // Espera a que una tarea deje de estar en marcha: devuelve su ficha (o { state: 'done' } si ya se retiró de la lista).
-async function terminar(m, cookie, tarea, ms = 30_000) {
+async function terminar(m, cookie, tarea, vistos = [], ms = 30_000) {
   for (const fin = Date.now() + ms; Date.now() < fin; await sleep(50)) {
     const t = (await estadoDe(m, cookie)).jobs.list.find((j) => j.id === tarea);
     if (!t) return { state: 'done' };
+    vistos.push(JSON.stringify(t));
     if (t.state !== 'running') return t;
   }
   throw new Error('La tarea no terminó en el tiempo dado');
@@ -830,7 +831,11 @@ async function terminar(m, cookie, tarea, ms = 30_000) {
 async function importar(m, ventana, rutas, destino, lugar = 'lugar-0') {
   const r = await m.accion(ventana, 'archivos.importar', { lugar, rutas, destino });
   if (r.status !== 200) return { r };
-  return { r, fin: await terminar(m, ventana, r.body.result.tarea) };
+  const vistos = [];
+  const fin = await terminar(m, ventana, r.body.result.tarea, vistos);
+  // La tarea la ve toda la red: nunca lleva los nombres de los archivos de la persona.
+  for (const ruta of rutas) assert.equal(vistos.join('\n').includes(path.basename(ruta)), false, `la tarea dejó ver «${ruta}»`);
+  return { r, fin };
 }
 
 test('importar: 20 fotos y un video a Medios, con los originales intactos y ningún archivo abierto', rust, async () => {
@@ -858,8 +863,8 @@ test('importar: 20 fotos y un video a Medios, con los originales intactos y ning
 
     const despues = await estadoDe(m, cookie);
     assert.equal(despues.media.images.length, antes.media.images.length + 20);
-    assert.equal(despues.media.clips.length, antes.media.clips.length + 1);
-    assert.equal(despues.media.clips.find((c) => c.name === 'Culto')?.kind, 'video');
+    assert.equal(despues.media.videos.length, antes.media.videos.length + 1);
+    assert.equal(despues.media.videos.find((c) => c.name === 'Culto')?.kind, 'video');
     for (const [rel, huella] of huellas) assert.equal(sha(path.join(lugar, rel)), huella, `${rel} debe quedar intacto`);
 
     // Al terminar, el disco se puede quitar: Manna ya no tiene abierto ningún archivo de él.
@@ -935,29 +940,34 @@ test('importar: lo que no es del tipo del destino se rechaza con su motivo y no 
     const ventana = cookieVentana(m, cookie);
     const base = path.dirname(m.datos);
     const antes = await estadoDe(m, cookie);
+    const ev = m.eventos(ventana); // los nombres de lo rechazado le llegan solo a la ventana principal
+    const nombresRechazados = async (tarea) => (await ev.esperar((e) => e.event === 'signal' && e.data?.archivos === 'importacion' && e.data.tarea === tarea)).data.fallidos;
+    const MEDIO = /no es una imagen, un video ni un audio/;
     const casos = [
-      ['programa.xmm', 'biblias', /programa\.xmm/], ['notas.txt', 'biblias', /notas\.txt/], ['foto.png', 'biblias', /foto\.png/],
-      ['programa.xmm', 'letras', /programa\.xmm/], ['sin-himnos.md', 'letras', /sin-himnos\.md/],
-      ['notas.txt', 'medios', /notas\.txt/], ['Falso.png', 'medios', /Falso\.png/], ['programa.xmm', 'medios', /programa\.xmm/],
-      ['Informe.pdf', 'medios', /Informe\.pdf.*Diapositivas/],
+      ['programa.xmm', 'biblias', /una Biblia/], ['notas.txt', 'biblias', /una Biblia/], ['foto.png', 'biblias', /una Biblia/],
+      ['programa.xmm', 'letras', /una letra/], ['sin-himnos.md', 'letras', /una letra/],
+      ['notas.txt', 'medios', MEDIO], ['Falso.png', 'medios', MEDIO], ['programa.xmm', 'medios', MEDIO],
+      ['Informe.pdf', 'medios', /Diapositivas/],
     ];
     for (const [archivo, destino, motivo] of casos) {
       const { r, fin } = await importar(m, ventana, [archivo], destino);
       assert.equal(r.status, 200, `${archivo} → ${destino}: ${JSON.stringify(r.body)}`);
       assert.equal(fin.state, 'error', `${archivo} → ${destino} debía rechazarse`);
       assert.match(fin.error, motivo, `${archivo} → ${destino}`);
+      assert.deepEqual((await nombresRechazados(r.body.result.tarea)).map((f) => f.nombre), [archivo]);
     }
     assert.deepEqual(fs.readdirSync(path.join(base, 'biblias')).sort(), ['Reina Valera 1909.xmm', 'Versión de prueba.xmm']);
     assert.deepEqual(fs.readdirSync(path.join(base, 'himnario', 'letras')), []);
     const despues = await estadoDe(m, cookie);
     assert.equal(despues.media.images.length, antes.media.images.length);
-    assert.equal(despues.media.clips.length, antes.media.clips.length);
+    assert.equal(despues.media.videos.length, antes.media.videos.length);
 
     // En una orden con uno bueno y uno malo, el bueno entra y la tarea cuenta lo que falló.
-    const { fin } = await importar(m, ventana, ['bueno.png', 'Falso.png'], 'medios');
+    const { r, fin } = await importar(m, ventana, ['bueno.png', 'Falso.png'], 'medios');
     assert.equal(fin.state, 'error');
-    assert.match(fin.error, /Falso\.png/);
-    assert.doesNotMatch(fin.error, /bueno\.png/);
+    assert.match(fin.error, /Se importaron 1 de 2/);
+    assert.deepEqual((await nombresRechazados(r.body.result.tarea)).map((f) => f.nombre), ['Falso.png']);
+    ev.cerrar();
     assert.equal((await estadoDe(m, cookie)).media.images.length, antes.media.images.length + 1);
   } finally {
     await m.parar();

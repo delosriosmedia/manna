@@ -156,7 +156,7 @@ pub fn registrar(app: &App) -> Router<App> {
             return Err(HttpError::new(403, "Elegir la carpeta de contenido solo se puede desde el equipo principal."));
         }
         let actual = app.contenido.borrow().dir.to_string_lossy().into_owned();
-        let Some(mut dir) = elegir_carpeta(actual).await? else { return Ok(valor!({ "dir": null })) };
+        let Some(mut dir) = elegir_carpeta(actual, MENSAJE_CONTENIDO).await? else { return Ok(valor!({ "dir": null })) };
         if !parece_contenido(Path::new(&dir)) && parece_contenido(&Path::new(&dir).join("Contenido")) {
             dir = Path::new(&dir).join("Contenido").to_string_lossy().into_owned();
         }
@@ -278,10 +278,11 @@ fn parece_contenido(dir: &Path) -> bool {
 }
 
 // Los guiones son los de Manna web (`server/modules/system/contenido.js`), letra por letra.
+const MENSAJE_CONTENIDO: &str = "Elige la carpeta de contenido de tu iglesia (con Biblias, Himnario y Medios)";
 const GUION_MAC: &str = r#"on run argv
   activate
   try
-    return POSIX path of (choose folder with prompt "Elige la carpeta de contenido de tu iglesia (con Biblias, Himnario y Medios)" default location (POSIX file (item 1 of argv)))
+    return POSIX path of (choose folder with prompt (item 2 of argv) default location (POSIX file (item 1 of argv)))
   on error number -128
     return ""
   end try
@@ -291,7 +292,7 @@ Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-$dialog.Description = 'Elige la carpeta de contenido de tu iglesia (con Biblias, Himnario y Medios)'
+$dialog.Description = $env:MANNA_CARPETA_MENSAJE
 $dialog.ShowNewFolderButton = $true
 if ($env:MANNA_CARPETA_ACTUAL -and (Test-Path -LiteralPath $env:MANNA_CARPETA_ACTUAL)) { $dialog.SelectedPath = $env:MANNA_CARPETA_ACTUAL }
 if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }
@@ -301,14 +302,14 @@ $owner.Dispose()
 /// Programa, argumentos y variables de entorno que abren esa ventana en cada sistema; `None` si no hay ventana.
 type Plan = (&'static str, Vec<String>, Vec<(&'static str, String)>);
 
-fn plan_elegir(actual: &str, sistema: &str) -> Option<Plan> {
+fn plan_elegir(actual: &str, mensaje: &str, sistema: &str) -> Option<Plan> {
     match sistema {
-        "macos" => Some(("osascript", vec!["-e".into(), GUION_MAC.into(), actual.into()], vec![])),
+        "macos" => Some(("osascript", vec!["-e".into(), GUION_MAC.into(), actual.into(), mensaje.into()], vec![])),
         "windows" => {
             // PowerShell recibe el guion en base64 de UTF-16: así no hay comillas que escapar.
             let utf16: Vec<u8> = GUION_WIN.encode_utf16().flat_map(u16::to_le_bytes).collect();
             let args = ["-STA", "-NoProfile", "-NonInteractive", "-EncodedCommand"].map(String::from).into_iter().chain([base64(&utf16)]).collect();
-            Some(("powershell.exe", args, vec![("MANNA_CARPETA_ACTUAL", actual.into())]))
+            Some(("powershell.exe", args, vec![("MANNA_CARPETA_ACTUAL", actual.into()), ("MANNA_CARPETA_MENSAJE", mensaje.into())]))
         }
         _ => None,
     }
@@ -332,12 +333,12 @@ fn carpeta_elegida(salida: &str) -> Option<String> {
 }
 
 /// Abre la ventana del sistema y espera a que se cierre. `MANNA_CARPETA_PRUEBA` (solo pruebas): la ruta que «elige» la
-/// persona, sin abrir ninguna ventana.
-async fn elegir_carpeta(actual: String) -> Result<Option<String>, HttpError> {
+/// persona, sin abrir ninguna ventana. `mensaje` es lo que dice la ventana. También la usa el explorador (`archivos.favoritoElegir`).
+pub(crate) async fn elegir_carpeta(actual: String, mensaje: &'static str) -> Result<Option<String>, HttpError> {
     if let Some(ruta) = std::env::var("MANNA_CARPETA_PRUEBA").ok().filter(|r| !r.is_empty()) {
         return Ok(Some(ruta));
     }
-    let (programa, args, entorno) = plan_elegir(&actual, std::env::consts::OS)
+    let (programa, args, entorno) = plan_elegir(&actual, mensaje, std::env::consts::OS)
         .ok_or_else(|| HttpError::new(501, "En este equipo no se puede abrir la ventana para elegir carpetas."))?;
     let salida = tokio::task::spawn_blocking(move || {
         let mut orden = Command::new(programa);
@@ -479,16 +480,16 @@ mod pruebas {
 
     #[test]
     fn la_orden_de_elegir_carpeta_en_cada_sistema() {
-        let (programa, args, entorno) = plan_elegir("/Users/ana/Contenido", "macos").unwrap();
-        assert_eq!((programa, args.len(), args[0].as_str(), args[2].as_str()), ("osascript", 3, "-e", "/Users/ana/Contenido"));
+        let (programa, args, entorno) = plan_elegir("/Users/ana/Contenido", "Elige", "macos").unwrap();
+        assert_eq!((programa, args.len(), args[0].as_str(), args[2].as_str(), args[3].as_str()), ("osascript", 4, "-e", "/Users/ana/Contenido", "Elige"));
         assert!(entorno.is_empty());
-        let (programa, args, entorno) = plan_elegir("C:\\Iglesia", "windows").unwrap();
+        let (programa, args, entorno) = plan_elegir("C:\\Iglesia", "Elige", "windows").unwrap();
         assert_eq!(programa, "powershell.exe");
         assert_eq!(args[..4], ["-STA", "-NoProfile", "-NonInteractive", "-EncodedCommand"]);
         // El guion empieza por un salto de línea y «Add-Type», en UTF-16 y base64.
         assert!(args[4].starts_with("CgBBAGQAZAAt"), "{}", args[4]);
-        assert_eq!(entorno, [("MANNA_CARPETA_ACTUAL", "C:\\Iglesia".to_string())]);
-        assert!(plan_elegir("/x", "linux").is_none());
+        assert_eq!(entorno, [("MANNA_CARPETA_ACTUAL", "C:\\Iglesia".to_string()), ("MANNA_CARPETA_MENSAJE", "Elige".to_string())]);
+        assert!(plan_elegir("/x", "Elige", "linux").is_none());
     }
 
     #[test]
