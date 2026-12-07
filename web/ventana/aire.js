@@ -12,14 +12,13 @@ import { alCambiar, efectivo, vigilarInterfaz } from '/core/ajustes-equipo.js';
 import { dialog, guard, h, menu, toast } from '/core/dom.js';
 import { kindOf, titleOf } from '/core/kinds.js';
 import { createSender } from '/core/sender.js';
-import { describeDisplay, toggleMode } from '/modules/projection/controls.js';
+import { toggleMode } from '/modules/projection/controls.js';
 import { createLiveControls } from '/modules/projection/live.js';
 import { goToStep } from '/modules/projection/slot.js';
 import { createStage, lightLayer, withOver } from '/modules/projection/stage.js';
 import { readout } from '/modules/time/kind.js';
+import { createBarra } from './barra.js';
 import { ic, marcaAire, repintar, say, unidad } from './piezas.js';
-
-const PL = new Intl.PluralRules('es');
 
 // Lo que se ve, como lo dice el diseño: «aire», «negro», «fondo», «off» (ninguna pantalla proyecta) o «nada». El rojo, solo con «aire».
 export function modo(p = state.projection) {
@@ -49,7 +48,8 @@ export function puedePasar(d, p = state.projection) {
   return d > 0 ? Boolean(p.next) && !p.next.end : true;
 }
 export const pasar = (d) => { if (puedePasar(d)) guard(() => stepAir(d))(); };
-// El aviso del hueco del estado (Manna se actualizó, sin conexión): lo ponen ventana.js y Esc lo quita si se puede.
+// El aviso del hueco del estado (Manna se actualizó, sin conexión, programas que faltan…): lo ponen ventana.js y Esc o su × lo
+// quitan si se puede (cerrable; alCerrar le avisa a quien lo puso). Con `nota`, lo largo va sobre la vista.
 export const aviso = {};
 
 const SUENA = new Set(['song', 'video', 'audio', 'youtube']);
@@ -90,6 +90,8 @@ export function createAire({ isLocal }) {
   // Encima de la vista, reproducir y pausar y el avance de lo que suena (ver «Los mandos sobre la vista»)
   const vmandos = h('div', { class: 'vmandos', role: 'group', 'aria-label': 'Reproducción', hidden: true });
   const vista = h('div', { class: 'air-view' }, screen, nota, vmandos);
+  const arriba = createBarra({ isLocal, vista, stage, screen });
+  vista.append(arriba.herramientas);
   const cabeza = h('header', { class: 'air-h' });
   const pie = h('div', { class: 'air-tip status' });
   const air = h('section', { class: 'panel air', id: 'r-air', dataset: { reg: 'air' }, 'aria-labelledby': 'air-t' }, cabeza, vista, pie);
@@ -113,7 +115,7 @@ export function createAire({ isLocal }) {
   // ---- El aviso del hueco del estado (Manna se actualizó, sin conexión) ----
   let avisoActual = null; // { texto, boton?: { t, fn } }
   aviso.poner = (a) => { avisoActual = a; pintarAire(); };
-  aviso.cerrar = () => { if (avisoActual?.cerrable) { avisoActual = null; pintarAire(); } };
+  aviso.cerrar = () => { if (avisoActual?.cerrable) { avisoActual.alCerrar?.(); avisoActual = null; pintarAire(); } };
 
   // ---- Lo que está al aire ----
   function pildora(m) {
@@ -124,29 +126,24 @@ export function createAire({ isLocal }) {
     if (m === 'fondo') return h('span', { class: 'st st-fondo' }, 'Solo fondo');
     return h('span', { class: 'st st-aire' }, h('i', {}), 'Al aire');
   }
-  function proyector() {
-    const d = state.projection?.display || {};
-    const n = state.conexiones?.porRol?.proyeccion || 0;
-    if (d.hasSecond) {
-      const { text, warn } = describeDisplay(d);
-      return { texto: text, corto: text.replace(/ (encendido|apagado)$/, ''), mal: warn || !d.on };
-    }
-    if (n) return { texto: `${n} ${PL.select(n) === 'one' ? 'pantalla' : 'pantallas'} de proyección`, corto: `${n} ${PL.select(n) === 'one' ? 'pantalla' : 'pantallas'}`, mal: false };
-    return { texto: 'Sin segunda pantalla', corto: 'Sin segunda pantalla', mal: true };
+  const avisoNodo = () => h('div', { class: 'toast', role: 'status', title: avisoActual.ayuda || avisoActual.texto }, ic(avisoActual.icono || 'warning-circle'), h('span', { class: 'tx' }, avisoActual.texto),
+    avisoActual.boton && h('button', { type: 'button', class: 'btn sm btn-ink', onclick: avisoActual.boton.fn }, avisoActual.boton.t),
+    avisoActual.cerrable && h('button', { type: 'button', class: 'rb sm ghost', 'aria-label': 'Cerrar el aviso', onclick: () => aviso.cerrar() }, ic('x')));
+  // Con un aviso, el hueco es suyo: solo la píldora de tareas queda a su lado, reducida a su icono.
+  const estadoEquipos = () => (avisoActual ? [avisoNodo(), ...arriba.pildoras().filter((b) => b.dataset.act === 'tareas')] : arriba.pildoras());
+  // Las píldoras se encogen (texto entero, texto corto, solo el icono) hasta dejarle al título su sitio: el de su texto o la
+  // mitad de la fila, lo que sea menos. Nunca se cortan por la mitad.
+  function ajustar() {
+    const st = compact ? pie : cabeza.querySelector('.status');
+    if (!st) return;
+    const t = cabeza.querySelector('.air-t');
+    const libre = compact ? pie.clientWidth
+      : cabeza.clientWidth - cabeza.firstChild.offsetWidth - 24 - Math.min(cabeza.clientWidth / 2, Math.max(...[...t.children].map((c) => c.scrollWidth)));
+    let nivel = st.querySelector('.toast') ? 2 : 0;
+    for (; nivel < 2; nivel += 1) { st.dataset.nivel = nivel; if (st.scrollWidth <= libre) break; }
+    st.dataset.nivel = nivel;
   }
-  function dispositivos() {
-    const por = state.conexiones?.porRol || {};
-    const n = Math.max(0, Object.values(por).reduce((a, b) => a + b, 0) - (por.proyeccion || 0) - 1); // sin esta ventana
-    return n === 0 ? 'Ningún dispositivo' : `${n} ${PL.select(n) === 'one' ? 'dispositivo' : 'dispositivos'}`;
-  }
-  const avisoNodo = () => h('div', { class: 'toast', role: 'status' }, ic(avisoActual.icono || 'warning-circle'), h('span', { class: 'tx' }, avisoActual.texto),
-    avisoActual.boton && h('button', { type: 'button', class: 'btn sm btn-ink', onclick: avisoActual.boton.fn }, avisoActual.boton.t));
-  function estadoEquipos() {
-    if (avisoActual) return [avisoNodo()];
-    const pr = proyector();
-    return [h('span', { class: `dev${pr.mal ? ' bad' : ''}`, title: pr.texto }, ic('monitor'), h('span', {}, pr.corto, h('span', { class: 'w' }, pr.texto.slice(pr.corto.length)))),
-      h('span', { class: 'dev', title: `${dispositivos()} conectados` }, ic('devices'), h('span', {}, dispositivos()))];
-  }
+  new ResizeObserver(ajustar).observe(cabeza);
   function subtitulo(p) {
     const item = p.item;
     if (!item) return state.order?.items?.length ? 'Proyecta desde el Orden o desde un módulo' : 'Proyecta desde un módulo';
@@ -166,14 +163,14 @@ export function createAire({ isLocal }) {
     const d = p.display || {};
     const textos = { negro: 'La pantalla está en negro', fondo: 'Solo se ve el fondo', nada: 'Nada se proyecta',
       off: d.hasSecond ? 'El proyector está apagado: esto no se ve' : 'No hay segunda pantalla: nada se proyecta' };
-    nota.hidden = !textos[m];
+    const dice = avisoActual?.nota || textos[m]; // un aviso largo (sin conexión) explica aquí qué revisar
+    nota.hidden = !dice;
     nota.classList.toggle('off', m === 'off');
-    nota.firstChild.textContent = textos[m] || '';
+    nota.classList.toggle('top', Boolean(avisoActual?.nota));
+    nota.firstChild.textContent = dice || '';
     pie.hidden = !compact;
-    if (compact) {
-      const pr = proyector();
-      repintar(pie, ...(avisoActual ? [avisoNodo()] : [ic('monitor'), h('span', {}, pr.mal ? h('b', {}, pr.corto) : pr.corto, h('span', { class: 'w' }, pr.texto.slice(pr.corto.length))), h('span', { 'aria-hidden': 'true' }, '·'), ic('devices'), h('span', {}, dispositivos())]));
-    }
+    if (compact) repintar(pie, ...estadoEquipos());
+    ajustar();
   }
 
   // ---- Lo vivo ----
@@ -525,6 +522,7 @@ export function createAire({ isLocal }) {
     pintarAire();
     pintarZona();
     mudar(); // después de createLiveControls, que se suscribió antes y ya montó los mandos del tipo
+    arriba.pintar();
     // Lo que sale al aire se dice al lector de pantalla.
     const ahora = p.item ? `${p.item.uid}|${p.item.source?.step}` : '';
     if (antes !== null && ahora !== antes && p.item) say(`Al aire: ${titleOf(p.item)}`);
@@ -535,8 +533,10 @@ export function createAire({ isLocal }) {
     if (!enviarVol.busy) { volAhora = null; pintarVolumen(); }
     const kind = state.projection?.item?.kind;
     if (kind && kind !== 'image') pintarZona(); // la imagen se gobierna sola (pictureControls)
+    arriba.pintar(); // «Mover» solo se ofrece con lo que se acerca
   });
   subscribe('pointer', (pt) => stage.setPointer(pt));
+  subscribe('jobs', () => pintarAire()); // la píldora de tareas aparece y desaparece con ellas
   subscribe('layers', () => { pintarCapasVista(); pintarPila(); if (state.projection?.item?.kind === 'web') pintarZona(); });
   subscribe('conexiones', ({ sonido }) => { stage.setSound(Boolean(sonido) && sonido === connectionId()); pintarAire(); pintarZona(); });
   subscribe('order', () => pintarZona());
@@ -549,5 +549,6 @@ export function createAire({ isLocal }) {
     air,
     zona,
     setCompact(on) { compact = on; pintarAire(); pintarZona(); },
+    apagarHerramienta: arriba.apagar,
   };
 }

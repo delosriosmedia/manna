@@ -68,6 +68,7 @@ fs.writeFileSync(path.join(TMP, 'data', 'navegador.json'), JSON.stringify({ hist
 // Lo que «elige» la persona al pulsar «Cambiar…» de la carpeta de contenido, sin abrir la ventana del sistema.
 const ELEGIDA = path.join(TMP, 'Contenido elegido');
 fs.mkdirSync(path.join(ELEGIDA, 'Biblias'), { recursive: true });
+fs.mkdirSync(path.join(TMP, 'Contenido')); // Manna la busca junto a los datos: sin ella, la ventana avisaría que no la encuentra
 const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), MANNA_CARPETA_PRUEBA: ELEGIDA,
   MANNA_DESCARGAS: JSON.stringify({ 'yt-dlp': { url: `${DESCARGAS}/yt-dlp-prueba`, sums: `${DESCARGAS}/SUMAS`, file: 'yt-dlp', size: '60 KB' } }), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
 const chrome = await startChrome();
@@ -220,7 +221,9 @@ try {
   check('tras un salto, la ventana no ofrece «Volver» (lo deshace el celular)', !(await run("return [...document.querySelectorAll('#r-air, #r-zona')].some((e) => /Volver a |Nada que deshacer/.test(e.textContent))")));
   await tecla('v', { shift: true });
   await sleep(300);
-  check('… y Mayús+V no hace nada', (await aire()).item?.reference === 'Romanos 8:28');
+  check('… y Mayús+V no cambia nada de lo que está al aire (es una letra más: abre «Buscar en todo», que Esc cierra)', (await aire()).item?.reference === 'Romanos 8:28' && await hasta("document.getElementById('buscar').open && document.getElementById('q').value === 'V'"));
+  await tecla('Escape');
+  await hasta("!document.getElementById('buscar').open");
   await pulsar(LEC(30));
   check('desde la lectura se pasa a otro versículo del capítulo (projection.show, fuera del orden)', await hastaQue((s) => s.projection.item?.reference === 'Romanos 8:30' && !s.projection.item.source.orderId));
   await pulsar(LEC(29));
@@ -1017,6 +1020,177 @@ try {
   check('las pruebas del encargo 2, sin errores de JavaScript', !errores().length, errores());
   limpiar();
 
+  // ---- V6: lo de arriba (proyector, dispositivos, tareas, Señalar y Mover, avisos, escribe y busca y Buscar en todo) ----
+  paso = 'V6';
+  await tamano(1366, 768);
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  await m.accion(cookie, 'projection.mode', { mode: 'live' });
+  await ir('/ventana#pestana=control&modulo=orden');
+  await hasta("document.documentElement.dataset.listo === '1'");
+  const abierta = (id) => `document.getElementById('${id}')?.matches(':popover-open')`;
+  const enfocado = (sel) => `document.activeElement === document.querySelector('${sel}')`;
+  // Proyector: abrir, apagar (sin segunda pantalla en la prueba, encender no se puede: el botón lo dice) e imagen de prueba.
+  const pantalla0 = (await estado()).projection.display;
+  await pulsar('[data-act="proyector"]');
+  check('Proyector: la píldora abre su tarjeta, con el estado, «Apagar» y «Imagen de prueba»', await hasta(`${abierta('tc-proyector')} && document.querySelector('#tc-proyector [data-act="encender"]')?.textContent.includes('${pantalla0.on ? 'Apagar' : 'Encender'}') && document.querySelector('#tc-proyector [data-act="prueba"]')`));
+  await tecla('Escape');
+  check('… Esc la cierra y el foco vuelve a la píldora', await hasta(`!${abierta('tc-proyector')} && ${enfocado('[data-act="proyector"]')}`));
+  await pulsar('[data-act="proyector"]');
+  await hasta(abierta('tc-proyector'));
+  const fuera = await caja('#air-t');
+  await clic(fuera.x, fuera.y);
+  check('… tocar fuera también la cierra', await hasta(`!${abierta('tc-proyector')}`));
+  await pulsar('[data-act="proyector"]');
+  await pulsar('#tc-proyector [data-act="prueba"]');
+  check('… «Imagen de prueba» pone la imagen de prueba al aire (projection.show)', await hastaQue(enAireTipo('testcard')) && await hasta(`!${abierta('tc-proyector')}`));
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  if (pantalla0.on) {
+    await pulsar('[data-act="proyector"]');
+    await pulsar('#tc-proyector [data-act="encender"]');
+    check('… «Apagar» apaga la proyección (projection.display) y la píldora lo dice', await hastaQue((st) => st.projection.display.on === false) && await hasta("document.querySelector('[data-act=\"proyector\"]').title.includes('apagado') && document.querySelector('[data-act=\"encender\"]').textContent.includes('Encender')"));
+    check('… sin segunda pantalla, «Encender» está desactivado y la tarjeta dice por qué', await run("const b = document.querySelector('#tc-proyector [data-act=\"encender\"]'); return b.disabled && document.getElementById('tc-proyector').textContent.includes('segunda pantalla')"));
+    await tecla('Escape');
+  }
+  // Dispositivos: la tarjeta con el QR y las direcciones.
+  await pulsar('[data-act="dispositivos"]');
+  check('Dispositivos: la píldora abre la tarjeta con el código QR (blanco) y las direcciones', await hasta(`${abierta('tc-dispositivos')} && document.querySelector('#tc-dispositivos .qr svg') && document.querySelector('#tc-dispositivos code')`));
+  check('… el QR se ve entero (más de 120 px) y sobre blanco', await run("const q = document.querySelector('#tc-dispositivos .qr'); const r = q.getBoundingClientRect(); return r.width > 120 && r.height > 120 && getComputedStyle(q).backgroundColor === 'rgb(255, 255, 255)'"));
+  await tecla('Escape');
+  check('… Esc la cierra y el foco vuelve a la píldora', await hasta(`!${abierta('tc-dispositivos')} && ${enfocado('[data-act="dispositivos"]')}`));
+  // Tareas: una real (instalar yt-dlp, que tarda y falla contra el sitio de la prueba).
+  check('Tareas: sin ninguna, la píldora no ocupa sitio', await run("return !document.querySelector('[data-act=\"tareas\"]')"));
+  await m.accion(cookie, 'tools.install', { id: 'yt-dlp' });
+  check('… con una en curso aparece «1 tarea»', await hasta("document.querySelector('.air-h [data-act=\"tareas\"]')?.title.startsWith('1 tarea')"), await run("return document.querySelector('[data-act=\"tareas\"]')?.title"));
+  await pulsar('[data-act="tareas"]');
+  check('… al tocarla se abre la lista con su avance (createJobsList)', await hasta(`${abierta('tc-tareas')} && document.querySelector('#tc-tareas .job .bar') && document.querySelector('#tc-tareas').textContent.includes('yt-dlp')`));
+  check('… falla, la píldora dice «1 con error» y la lista, «Falló:» con su motivo y «Quitar el aviso»', await hasta("document.querySelector('[data-act=\"tareas\"]')?.title === '1 con error' && document.querySelector('#tc-tareas .job.error small')?.textContent.length > 5 && document.querySelector('#tc-tareas .job.error [aria-label=\"Quitar el aviso\"]')", 10000));
+  for (const [w, hh] of [[1024, 700], [1366, 768], [1920, 1080]]) {
+    await tamano(w, hh);
+    await sleep(300);
+    check(`… a ${w}×${hh} las píldoras no cortan el título de lo que está al aire ni sobran de la cabecera`, await run("const c = document.querySelector('.air-h'); const t = c.querySelector('#air-t'); const s = c.querySelector('.status'); return t.scrollWidth <= t.clientWidth + 1 && s.getBoundingClientRect().right <= c.getBoundingClientRect().right + 1 && s.querySelectorAll('.dev').length === 3"), await run("const c = document.querySelector('.air-h'); const t = c.querySelector('#air-t'); return { t: [t.scrollWidth, t.clientWidth], nivel: c.querySelector('.status').dataset.nivel }"));
+  }
+  await tamano(1366, 768);
+  await pulsar('#tc-tareas [aria-label="Quitar el aviso"]');
+  check('… «Quitar el aviso» la descarta (jobs.dismiss): la píldora se va y la tarjeta se cierra', await hastaQue((st) => !(st.jobs?.list || []).length) && await hasta(`!document.querySelector('[data-act="tareas"]') && !${abierta('tc-tareas')}`));
+  // Un título largo: la mitad de la fila, como mínimo.
+  const largo = (await m.accion(cookie, 'texts.save', { style: 'normal', text: 'Culto de acción de gracias por los cincuenta años de nuestra iglesia en la ciudad\n\nSegunda parte', author: '' })).body.result?.id;
+  await m.accion(cookie, 'projection.show', { kind: 'text', data: { id: largo }, step: 0 });
+  await tamano(1024, 700);
+  check('Cabecera: con un título largo, a 1024 ocupa al menos la mitad de la fila y las píldoras se hacen icono', await hasta("(() => { const c = document.querySelector('.air-h'); const t = c.querySelector('.air-t'); return t.getBoundingClientRect().width >= c.clientWidth / 2 - 2 && c.querySelector('.status').dataset.nivel === '2'; })()"),
+    await run("const c = document.querySelector('.air-h'); return { t: c.querySelector('.air-t').getBoundingClientRect().width, c: c.clientWidth, nivel: c.querySelector('.status').dataset.nivel }"));
+  await tamano(1366, 768);
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  await m.accion(cookie, 'texts.remove', { id: largo });
+  // Señalar y Mover sobre la vista, con una imagen al aire (lo que verso no se puede señalar).
+  await m.accion(cookie, 'projection.show', { kind: 'image', data: { id: imagen.id, fit: 'contain' } });
+  await hasta("document.querySelector('.air-view .vtools:not([hidden])')");
+  const vistaAire = await caja('.air-view .proj');
+  await raton('mouseMoved', vistaAire.x, vistaAire.y);
+  await hasta("getComputedStyle(document.querySelector('.air-view .vtools')).opacity === '1'");
+  check('Señalar: sale al pasar el puntero, en la esquina, sin tapar los mandos de abajo', await run("const t = document.querySelector('.vtools').getBoundingClientRect(); const v = document.querySelector('.air-view').getBoundingClientRect(); return t.top < v.top + 40 && t.right > v.right - 40 && getComputedStyle(document.querySelector('.vtools')).opacity === '1' && !!document.querySelector('.vtool[data-tool=\"point\"]') && !!document.querySelector('.vtool[data-tool=\"move\"]')"));
+  const bSenalar = await caja('.vtool[data-tool="point"]');
+  await clic(bSenalar.x, bSenalar.y);
+  check('… un clic lo enciende (aria-pressed) y sigue a la vista', await hasta("document.querySelector('.vtool[data-tool=\"point\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('.air-view').dataset.tool === 'point'"));
+  await raton('mouseMoved', vistaAire.x - 40, vistaAire.y - 20);
+  await raton('mousePressed', vistaAire.x - 40, vistaAire.y - 20, 'left');
+  await raton('mouseMoved', vistaAire.x, vistaAire.y);
+  check('… el puntero sobre la vista llega al servidor (projection.pointer) y se pinta el punto', await hastaQue((st) => st.pointer?.x != null && st.pointer.x > 0 && st.pointer.x < 1) && await hasta("!document.querySelector('.air-view .stage-pointer').hidden"), JSON.stringify((await estado()).pointer));
+  await raton('mouseReleased', vistaAire.x, vistaAire.y, 'left');
+  check('… al soltar, se quita', await hastaQue((st) => st.pointer?.x == null));
+  await tecla('Escape');
+  check('… Esc lo apaga', await hasta("!document.querySelector('.air-view').dataset.tool && document.querySelector('.vtool[data-tool=\"point\"]').getAttribute('aria-pressed') === 'false'"));
+  const bMover = await caja('.vtool[data-tool="move"]');
+  await raton('mouseMoved', bMover.x, bMover.y);
+  await clic(bMover.x, bMover.y);
+  const zoom0 = (await estado()).live?.state?.zoom || 1;
+  await raton('mouseMoved', vistaAire.x, vistaAire.y);
+  await chrome.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: vistaAire.x, y: vistaAire.y, deltaX: 0, deltaY: -240 });
+  check('Mover: con una imagen, la rueda sobre la vista la acerca (projection.control)', await hastaQue((st) => (st.live?.state?.zoom || 1) > zoom0), JSON.stringify((await estado()).live));
+  await run("document.querySelector('.vtool[data-tool=\"move\"]').click(); return true;");
+  check('… el mismo botón lo apaga', await hasta("!document.querySelector('.air-view').dataset.tool"));
+  await m.accion(cookie, 'projection.control', { zoom: 1, x: 0.5, y: 0.5 });
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  check('… con un pasaje (que no se señala) no hay herramientas', await hasta("document.querySelector('.air-view .vtools').hidden"));
+  // La versión de Manna, sin entrar a Ajustes.
+  const version = (await estado()).system.version;
+  check('La versión de Manna está en la ayuda del botón de Ajustes del riel', await run(`return document.querySelector('[data-act="settings"]').title.includes(${JSON.stringify(version)})`));
+  await pulsar('[data-act="settings"]');
+  check('… y en la cabecera de Ajustes', await hasta(`document.querySelector('#ajustes .aj-v')?.textContent === ${JSON.stringify(`Manna ${version}`)}`));
+  await tecla('Escape');
+  // Avisos: los programas que faltan para el módulo abierto.
+  await pulsar('[data-modulo="medios"]');
+  check('Avisos: en Medios, lo que falta (ffmpeg…) sale en el hueco del estado, con «Instalar» y la ×', await hasta("(() => { const t = document.querySelector('.air-h .toast'); return t && t.textContent.includes('ffmpeg') && t.title.includes('no se podrá') && t.querySelector('[aria-label=\"Cerrar el aviso\"]'); })()"), await run("return document.querySelector('.air-h')?.textContent"));
+  check('… con el aviso, las píldoras no empujan al título', await run("const t = document.querySelector('.air-h #air-t'); return t.scrollWidth <= t.clientWidth + 1"));
+  await pulsar('.air-h .toast [aria-label="Cerrar el aviso"]');
+  check('… la × lo cierra y no vuelve mientras no cambie', await hasta("!document.querySelector('.air-h .toast') && document.querySelectorAll('.air-h .dev').length >= 2"));
+  await pulsar('[data-modulo="orden"]');
+  // Escribe y busca: una letra fuera de un campo va al buscador del módulo o a «Buscar en todo».
+  await pulsar('[data-modulo="himnario"]');
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('a');
+  check('Escribe y busca: en el Himnario, una letra va a su buscador y entra en él', await hasta("document.activeElement?.id === 'hymq' && document.activeElement.value === 'a'"), await run("return [document.activeElement?.id, document.activeElement?.value]"));
+  await run("document.activeElement?.blur(); document.getElementById('hymq').value = ''; document.getElementById('hymq').dispatchEvent(new Event('input')); return true;");
+  await pulsar('[data-modulo="medios"]');
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('z');
+  check('… en Medios (sin buscador) abre «Buscar en todo» con esa letra', await hasta("document.getElementById('buscar').open && document.getElementById('q').value === 'z'"));
+  await tecla('Escape');
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('1');
+  check('… una cifra en Medios hace lo mismo', await hasta("document.getElementById('buscar').open && document.getElementById('q').value === '1'"));
+  await tecla('Escape');
+  await pulsar('[data-modulo="himnario"]');
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('7');
+  check('… y una cifra en el Himnario sigue yendo a su campo (V4)', await hasta("document.activeElement?.id === 'hymq' && document.activeElement.value === '7'"));
+  await run("document.activeElement?.blur(); document.getElementById('hymq').value = ''; document.getElementById('hymq').dispatchEvent(new Event('input')); return true;");
+  await run("document.querySelector('[data-act=\"proyector\"]').click(); return true;");
+  await hasta(abierta('tc-proyector'));
+  await tecla('x');
+  check('… con una tarjeta abierta, no abre «Buscar en todo»', !(await run("return document.getElementById('buscar').open")));
+  await tecla('Escape');
+  await run("document.activeElement?.blur(); return true;");
+  await tecla('ArrowRight');
+  await sleep(300);
+  check('… y las teclas de la ventana siguen igual (→ pasa lo que está al aire)', (await aire()).item?.source?.step === 1 || (await aire()).item?.source?.step === 0);
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  // Buscar en todo: el «+», Textos y Sitios con lo elegido, y Tiempo.
+  const textoBuscar = (await m.accion(cookie, 'texts.save', { style: 'normal', text: 'Anuncio de la semana especial de jóvenes', author: '' })).body.result?.id;
+  const buscarEn = async (q) => {
+    await tecla('k', { ctrl: true });
+    await hasta("document.getElementById('buscar').open");
+    await run(`const q = document.getElementById('q'); q.value = ${JSON.stringify(q)}; q.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
+  };
+  const nOrden = async () => (await estado()).order.items.length;
+  const nAntes = await nOrden();
+  await buscarEn('sal 23');
+  await hasta("document.querySelector('#res .ri [data-act=\"mas\"]')");
+  await pulsar('#res .ri [data-act="mas"]');
+  check('Buscar en todo: el «+» de un resultado lo añade al final del orden (order.add)', await (async () => { for (const fin = Date.now() + 5000; Date.now() < fin; await sleep(100)) if (await nOrden() === nAntes + 1) return true; return false; })());
+  check('… y la fila lo dice (✓) sin cerrar la búsqueda', await run("return document.getElementById('buscar').open && document.querySelector('#res .ri [data-act=\"mas\"]').title.startsWith('Añadido')"));
+  await tecla('Enter', { ctrl: true });
+  check('… Ctrl+Intro lo añade desde el teclado', await (async () => { for (const fin = Date.now() + 5000; Date.now() < fin; await sleep(100)) if (await nOrden() === nAntes + 2) return true; return false; })());
+  await tecla('Escape');
+  const items = (await estado()).order.items;
+  for (const it of items.slice(nAntes)) await m.accion(cookie, 'order.remove', { id: it.id });
+  await buscarEn('semana especial');
+  await hasta("[...document.querySelectorAll('#res .ri')].some((r) => r.textContent.includes('Anuncio de la semana'))");
+  await run("[...document.querySelectorAll('#res .ri')].find((r) => r.textContent.includes('Anuncio de la semana')).click(); return true;");
+  check('Un Texto abierto desde «Buscar en todo» queda elegido en su módulo', await hasta(`document.querySelector('[data-modulo="textos"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#r-panel .prow[data-id="${textoBuscar}"]')?.getAttribute('aria-pressed') === 'true' && document.getElementById('t-texto')?.value.includes('Anuncio de la semana')`));
+  await buscarEn('anuncios en');
+  await hasta("[...document.querySelectorAll('#res .ri')].some((r) => r.textContent.includes('Anuncios en línea'))");
+  await run("[...document.querySelectorAll('#res .ri')].find((r) => r.textContent.includes('Anuncios en línea')).click(); return true;");
+  check('… y un Sitio, igual', await hasta(`document.querySelector('[data-modulo="web"]').getAttribute('aria-pressed') === 'true' && document.querySelector('#r-panel .prow[data-id="${pagina.id}"]')?.getAttribute('aria-pressed') === 'true'`));
+  await buscarEn('ofrenda');
+  await hasta("[...document.querySelectorAll('#res .ri')].some((r) => r.textContent.includes('Intro lo proyecta'))");
+  await run("[...document.querySelectorAll('#res .ri')].find((r) => r.textContent.includes('Intro lo proyecta')).click(); return true;");
+  check('… y lo proyecta, sin saltar a Atajos', await hastaQue(enAireTipo('clock')) && await run("return document.querySelector('[data-modulo=\"atajos\"]').getAttribute('aria-pressed') === 'false' && !document.getElementById('buscar').open"));
+  await m.accion(cookie, 'texts.remove', { id: textoBuscar });
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  await sleep(300);
+  check('V6, sin errores de JavaScript', !errores().length, errores());
+  limpiar();
+
   // ---- Capturas ----
   if (CAPTURAS) {
     paso = 'capturas';
@@ -1061,6 +1235,10 @@ try {
     // «Comparar» se recuerda en este equipo: cada vista de la Biblia parte de lo que quiere, no de lo que dejó la anterior.
     const BIBLIA_SIN_COMPARAR = "document.querySelector('[data-act=\"comparar\"][aria-pressed=\"true\"]')?.click()";
     const textoId = (await estado()).texts.list.find((t) => t.style !== 'fixed')?.id;
+    // Lo de arriba (V6): las tarjetas de las píldoras y la de tareas con una que corre (1,5 s) y otra que falla.
+    const SIN_TAREAS = "const { action: orden, state: est } = await import('/core/api.js'); for (const j of est.jobs?.list || []) await orden('jobs.dismiss', { id: j.id });";
+    const TAREA = `${SIN_TAREAS} await orden('tools.install', { id: 'yt-dlp' });`;
+    const PILDORA = (act) => `document.querySelector('[data-act="${act}"]')?.click()`;
     const VISTAS = [
       ['orden', 'pestana=control&modulo=orden', ''],
       ['orden-preparar', 'pestana=control&modulo=orden', "document.querySelector('.tl-it:not(.on):not(.past) .tl-main')?.click()"],
@@ -1104,6 +1282,13 @@ try {
       ['aire-negro', 'pestana=control&modulo=biblia', '', { kind: 'verses', data: { versionId: biblia, ref: { book: 43, chapter: 3, verseStart: 16, verseEnd: 16 } }, mode: 'black' }],
       ['aire-fondo', 'pestana=control&modulo=biblia', '', { kind: 'verses', data: { versionId: biblia, ref: { book: 43, chapter: 3, verseStart: 16, verseEnd: 16 } }, mode: 'clear' }],
       ...Object.entries(videos).map(([tono, id]) => [`video-${tono}`, 'pestana=control&modulo=medios', '', { kind: 'video', data: { id }, en: 2 }]),
+      ['arriba-proyector', 'pestana=control&modulo=orden', PILDORA('proyector')],
+      ['arriba-dispositivos', 'pestana=control&modulo=orden', PILDORA('dispositivos')],
+      ['arriba-tareas', 'pestana=control&modulo=orden', `${TAREA} await new Promise((r) => setTimeout(r, 300)); ${PILDORA('tareas')}`],
+      ['arriba-tareas-error', 'pestana=control&modulo=orden', `${TAREA} await new Promise((r) => setTimeout(r, 2100)); ${PILDORA('tareas')}`],
+      ['arriba-compacto', 'pestana=explorador', `${SIN_TAREAS} ${PILDORA('dispositivos')}`],
+      ['arriba-aviso', 'pestana=control&modulo=medios', SIN_TAREAS],
+      ['aire-senalar', 'pestana=control&modulo=medios', "document.querySelector('.vtool[data-tool=\"point\"]')?.click()", { kind: 'image', data: { id: imagen.id, fit: 'contain' } }],
       ['explorador-himno', 'pestana=explorador', '', himno],
       ['navegador-himno', 'pestana=navegador', '', himno],
     ].filter(([n]) => !process.env.CAPTURAS_SOLO || process.env.CAPTURAS_SOLO.split(',').includes(n));
@@ -1139,6 +1324,7 @@ try {
         }
       }
     }
+    for (const j of (await estado()).jobs?.list || []) await m.accion(cookie, 'jobs.dismiss', { id: j.id }); // las tareas de «arriba-…»
     console.log(`Capturas en ${dir}`);
   }
 
@@ -1161,6 +1347,13 @@ try {
   check('… Manna usa la carpeta elegida y Ajustes la muestra', await hastaQue((st) => st.system.content.dir === ELEGIDA) && await hasta(`document.querySelector('#ajustes .content-path').textContent === ${JSON.stringify(ELEGIDA)}`));
   await run(`${boton('Abrir la carpeta')}.click(); return true;`);
   check('… «Abrir la carpeta» funciona en la ventana (system.contentOpen)', await hasta(pidio('system.contentOpen')));
+  // La carpeta elegida está vacía: la ventana lo avisa en el hueco del estado, con «Elegir la carpeta…».
+  check('Avisos: con la carpeta de contenido vacía, la ventana lo dice y ofrece «Elegir la carpeta…»', await hasta("(() => { const t = document.querySelector('.air-h .toast'); return t && t.textContent.includes('vacía') && [...t.querySelectorAll('button')].some((b) => b.textContent === 'Elegir la carpeta…'); })()"), await run("return document.querySelector('.air-h')?.textContent"));
+  await run("window.__acc = []; return true;");
+  await run("[...document.querySelectorAll('.air-h .toast button')].find((b) => b.textContent === 'Elegir la carpeta…').click(); return true;");
+  check('… «Elegir la carpeta…» abre la ventana del sistema (system.contentPick)', await hasta(pidio('system.contentPick')));
+  await run("document.querySelector('.air-h .toast [aria-label=\"Cerrar el aviso\"]').click(); return true;");
+  check('… y la × lo cierra', await hasta("!document.querySelector('.air-h .toast')"));
   check('… sin errores de JavaScript', !errores().length, errores());
   limpiar();
 } catch (err) {

@@ -170,5 +170,10 @@ export function createTextos({ abrir, can }) {
   subscribe('layers', pintar);
   subscribe('projection', (p) => { if (el.isConnected) { pintarVista(); if (p.item?.kind === 'text' || p.item?.kind === 'fixed') pintar(); } });
   if (!can('texts.edit')) area.readOnly = true;
-  return { el, mostrar: () => { if (!nuevo && !sucio()) llenar(); pintar(); } };
+  return {
+    el,
+    mostrar: () => { if (!nuevo && !sucio()) llenar(); pintar(); },
+    // Lo que abre «Buscar en todo»: ese texto, elegido y a la vista (sin llevar el foco al campo, para no escribir encima).
+    ir: (id) => pasar(() => { elegido = id; nuevo = false; }).then(() => requestAnimationFrame(() => el.querySelector(`.prow[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }))),
+  };
 }

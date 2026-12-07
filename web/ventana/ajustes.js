@@ -71,7 +71,10 @@ export function createAjustes({ me, puede, tema, setTema, alAbrir }) {
   });
 
   const cerrar = h('button', { type: 'button', class: 'rb sm ghost', 'aria-label': 'Cerrar Ajustes', onclick: () => caja.hidePopover() }, ic('x'));
-  caja.append(h('div', { class: 'aj-hd' }, h('h2', { id: 'aj-t' }, 'Ajustes'), cerrar), nav, secciones);
+  // La versión de Manna, a la vista sin bajar a «Acerca de».
+  const version = h('span', { class: 'aj-v' });
+  subscribe('system', (s) => { version.textContent = s.version ? `Manna ${s.version}` : ''; });
+  caja.append(h('div', { class: 'aj-hd' }, h('div', { class: 'aj-tt' }, h('h2', { id: 'aj-t' }, 'Ajustes'), version), cerrar), nav, secciones);
 
   // Sobre el panel del módulo (o de la pestaña): lo que está al aire sigue a la vista.
   function colocar() {
