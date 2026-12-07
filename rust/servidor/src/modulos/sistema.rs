@@ -5,7 +5,7 @@ use crate::{
     funciones::FUNCIONES,
     http::{json, Ctx, Cuerpo, HttpError},
     red::{self, Revisor},
-    texto_js, verdadero, App, Fin, VERSION,
+    activa, texto_js, verdadero, App, Fin, VERSION,
 };
 use axum::{
     extract::State,
@@ -15,7 +15,14 @@ use axum::{
     Router,
 };
 use serde_json::{json as valor, Value};
-use std::{fs, path::Path, sync::Arc};
+use std::{
+    fs,
+    io::Read,
+    path::Path,
+    process::{Command, Stdio},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub fn registrar(app: &App) -> Router<App> {
     app.estado.registrar("system", valor!({
@@ -143,6 +150,29 @@ pub fn registrar(app: &App) -> Router<App> {
         usar_contenido(&app, &datos["dir"])?;
         Ok(contenido(&app))
     });
+    // La ventana del sistema para elegir la carpeta: si la elegida no lo parece pero tiene una «Contenido» dentro, se propone esa.
+    app.accion("system.contentPick", Some("system.admin"), |app, ctx, _| async move {
+        if !ctx.local {
+            return Err(HttpError::new(403, "Elegir la carpeta de contenido solo se puede desde el equipo principal."));
+        }
+        let actual = app.contenido.borrow().dir.to_string_lossy().into_owned();
+        let Some(mut dir) = elegir_carpeta(actual).await? else { return Ok(valor!({ "dir": null })) };
+        if !parece_contenido(Path::new(&dir)) && parece_contenido(&Path::new(&dir).join("Contenido")) {
+            dir = Path::new(&dir).join("Contenido").to_string_lossy().into_owned();
+        }
+        Ok(valor!({ "looks": parece_contenido(Path::new(&dir)), "dir": dir }))
+    });
+    app.accion("system.contentOpen", Some("system.admin"), |app, ctx, _| async move {
+        if !ctx.local {
+            return Err(HttpError::new(403, "Abrir la carpeta de contenido solo se puede desde el equipo principal."));
+        }
+        let dir = app.contenido.borrow().dir.clone();
+        if !dir.exists() {
+            return Err(HttpError::new(404, "No se encuentra la carpeta de contenido."));
+        }
+        abrir_carpeta(&dir);
+        Ok(Value::Null)
+    });
 
     let mut rutas = Router::new()
         .route("/api/session", get(sesion).post(entrar))
@@ -242,6 +272,121 @@ fn usar_contenido(app: &App, dir: &Value) -> Result<(), HttpError> {
     Ok(())
 }
 
+/// ¿Parece una carpeta de contenido? Tiene alguna de sus tres carpetas.
+fn parece_contenido(dir: &Path) -> bool {
+    ["Biblias", "Himnario", "Medios"].iter().any(|n| dir.join(n).exists())
+}
+
+// Los guiones son los de Manna web (`server/modules/system/contenido.js`), letra por letra.
+const GUION_MAC: &str = r#"on run argv
+  activate
+  try
+    return POSIX path of (choose folder with prompt "Elige la carpeta de contenido de tu iglesia (con Biblias, Himnario y Medios)" default location (POSIX file (item 1 of argv)))
+  on error number -128
+    return ""
+  end try
+end run"#;
+const GUION_WIN: &str = r#"
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'Elige la carpeta de contenido de tu iglesia (con Biblias, Himnario y Medios)'
+$dialog.ShowNewFolderButton = $true
+if ($env:MANNA_CARPETA_ACTUAL -and (Test-Path -LiteralPath $env:MANNA_CARPETA_ACTUAL)) { $dialog.SelectedPath = $env:MANNA_CARPETA_ACTUAL }
+if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }
+$owner.Dispose()
+"#;
+
+/// Programa, argumentos y variables de entorno que abren esa ventana en cada sistema; `None` si no hay ventana.
+type Plan = (&'static str, Vec<String>, Vec<(&'static str, String)>);
+
+fn plan_elegir(actual: &str, sistema: &str) -> Option<Plan> {
+    match sistema {
+        "macos" => Some(("osascript", vec!["-e".into(), GUION_MAC.into(), actual.into()], vec![])),
+        "windows" => {
+            // PowerShell recibe el guion en base64 de UTF-16: así no hay comillas que escapar.
+            let utf16: Vec<u8> = GUION_WIN.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let args = ["-STA", "-NoProfile", "-NonInteractive", "-EncodedCommand"].map(String::from).into_iter().chain([base64(&utf16)]).collect();
+            Some(("powershell.exe", args, vec![("MANNA_CARPETA_ACTUAL", actual.into())]))
+        }
+        _ => None,
+    }
+}
+
+/// Base64 con relleno (no hay otra cosa en el servidor que lo necesite, y no se añade una dependencia por esto).
+fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    bytes.chunks(3).flat_map(|c| {
+        let n = c.iter().enumerate().fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        (0..4).map(move |i| if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' })
+    }).collect()
+}
+
+/// Lo que escribió la ventana: la ruta sin su separador final (o `None` si se cerró sin elegir).
+fn carpeta_elegida(salida: &str) -> Option<String> {
+    let t = salida.replace('\r', "");
+    let t = t.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let sin = t.trim_end_matches(['/', '\\']);
+    (!t.is_empty()).then(|| if sin.is_empty() { t } else { sin }.to_string())
+}
+
+/// Abre la ventana del sistema y espera a que se cierre. `MANNA_CARPETA_PRUEBA` (solo pruebas): la ruta que «elige» la
+/// persona, sin abrir ninguna ventana.
+async fn elegir_carpeta(actual: String) -> Result<Option<String>, HttpError> {
+    if let Some(ruta) = std::env::var("MANNA_CARPETA_PRUEBA").ok().filter(|r| !r.is_empty()) {
+        return Ok(Some(ruta));
+    }
+    let (programa, args, entorno) = plan_elegir(&actual, std::env::consts::OS)
+        .ok_or_else(|| HttpError::new(501, "En este equipo no se puede abrir la ventana para elegir carpetas."))?;
+    let salida = tokio::task::spawn_blocking(move || {
+        let mut orden = Command::new(programa);
+        orden.args(args).envs(entorno).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut orden, 0x0800_0000); // CREATE_NO_WINDOW
+        let mut hijo = orden.spawn().map_err(|e| e.to_string())?;
+        // Sin límite de tiempo corto: la persona puede tardar en encontrar su carpeta.
+        let limite = Instant::now() + Duration::from_secs(600);
+        let estado = loop {
+            match hijo.try_wait().map_err(|e| e.to_string())? {
+                Some(estado) => break estado,
+                None if Instant::now() < limite => std::thread::sleep(Duration::from_millis(100)),
+                None => {
+                    let _ = hijo.kill();
+                    let _ = hijo.wait();
+                    return Err("tardó más de 10 minutos".to_string());
+                }
+            }
+        };
+        let (mut salida, mut error) = (Vec::new(), Vec::new());
+        if let Some(mut s) = hijo.stdout.take() { let _ = s.read_to_end(&mut salida); }
+        if let Some(mut s) = hijo.stderr.take() { let _ = s.read_to_end(&mut error); }
+        if estado.success() { Ok(String::from_utf8_lossy(&salida).into_owned()) } else { Err(String::from_utf8_lossy(&error).trim().chars().take(300).collect()) }
+    })
+    .await
+    .map_err(HttpError::interno)?
+    .map_err(|e| {
+        eprintln!("No se pudo abrir la ventana para elegir la carpeta: {e}");
+        HttpError::new(500, "No se pudo abrir la ventana para elegir la carpeta.")
+    })?;
+    Ok(carpeta_elegida(&salida))
+}
+
+/// La abre en el Explorador o el Finder. No en las pruebas (`MANNA_NO_OPEN`), como el navegador.
+fn abrir_carpeta(dir: &Path) {
+    if activa("MANNA_NO_OPEN") {
+        return;
+    }
+    let programa = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+    match Command::new(programa).arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        // Se espera aparte, para no dejar un proceso a medio cerrar.
+        Ok(mut hijo) => {
+            let _ = std::thread::spawn(move || hijo.wait());
+        }
+        Err(e) => eprintln!("No se pudo abrir la carpeta de contenido: {e}"),
+    }
+}
+
 struct GrupoDisco {
     id: &'static str,
     etiqueta: &'static str,
@@ -321,4 +466,36 @@ fn uso_disco(datos: &Path) -> UsoDisco {
         })
         .collect();
     UsoDisco { grupos, total }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn base64_con_y_sin_relleno() {
+        assert_eq!(["", "M", "Ma", "Man", "Many"].map(|t| base64(t.as_bytes())), ["", "TQ==", "TWE=", "TWFu", "TWFueQ=="]);
+    }
+
+    #[test]
+    fn la_orden_de_elegir_carpeta_en_cada_sistema() {
+        let (programa, args, entorno) = plan_elegir("/Users/ana/Contenido", "macos").unwrap();
+        assert_eq!((programa, args.len(), args[0].as_str(), args[2].as_str()), ("osascript", 3, "-e", "/Users/ana/Contenido"));
+        assert!(entorno.is_empty());
+        let (programa, args, entorno) = plan_elegir("C:\\Iglesia", "windows").unwrap();
+        assert_eq!(programa, "powershell.exe");
+        assert_eq!(args[..4], ["-STA", "-NoProfile", "-NonInteractive", "-EncodedCommand"]);
+        // El guion empieza por un salto de línea y «Add-Type», en UTF-16 y base64.
+        assert!(args[4].starts_with("CgBBAGQAZAAt"), "{}", args[4]);
+        assert_eq!(entorno, [("MANNA_CARPETA_ACTUAL", "C:\\Iglesia".to_string())]);
+        assert!(plan_elegir("/x", "linux").is_none());
+    }
+
+    #[test]
+    fn la_carpeta_elegida_sale_sin_separador_final() {
+        assert_eq!(carpeta_elegida("/Users/ana/Iglesia/\n").as_deref(), Some("/Users/ana/Iglesia"));
+        assert_eq!(carpeta_elegida("\u{feff}C:\\Iglesia\\\r\n").as_deref(), Some("C:\\Iglesia"));
+        assert_eq!(carpeta_elegida("/\n").as_deref(), Some("/"));
+        assert_eq!(carpeta_elegida("  \r\n"), None);
+    }
 }

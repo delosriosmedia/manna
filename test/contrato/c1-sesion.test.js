@@ -173,6 +173,12 @@ test('desde la red (urlRed): proyección sin PIN, funciones con nombre y PIN, pe
     assert.equal(sofiaContenido.status, 403);
     assert.equal(sofiaContenido.body.error, 'Cambiar la carpeta de contenido solo se puede desde el equipo principal.');
 
+    for (const [tipo, que] of [['system.contentPick', 'Elegir'], ['system.contentOpen', 'Abrir']]) {
+      const res = await accionDesde(m.urlRed, sofia.cookie, tipo);
+      assert.equal(res.status, 403, `${tipo} es solo del equipo principal`);
+      assert.equal(res.body.error, `${que} la carpeta de contenido solo se puede desde el equipo principal.`);
+    }
+
     const sofiaApagar = await accionDesde(m.urlRed, sofia.cookie, 'system.shutdown');
     assert.equal(sofiaApagar.status, 403);
     assert.equal(sofiaApagar.body.error, 'Manna solo se puede apagar desde el equipo principal.');

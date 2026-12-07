@@ -58,10 +58,18 @@ const sitio = http.createServer((req, res) => {
 });
 await new Promise((ok) => { sitio.listen(0, '127.0.0.1', ok); });
 const SITIO = `http://127.0.0.1:${sitio.address().port}`;
+// El sitio de descargas de los programas, que tarda y falla: «Instalar» (Ajustes → Programas) muestra el avance y el error en su fila.
+const descargas = http.createServer((req, res) => { setTimeout(() => { res.writeHead(500); res.end(); }, 1500); });
+await new Promise((ok) => { descargas.listen(0, '127.0.0.1', ok); });
+const DESCARGAS = `http://127.0.0.1:${descargas.address().port}`;
 // Sesiones abiertas en el navegador y Manna cerrado de golpe (E7 parte 4): al abrir, recordarSesiones lo avisa.
 fs.mkdirSync(path.join(TMP, 'data'), { recursive: true });
 fs.writeFileSync(path.join(TMP, 'data', 'navegador.json'), JSON.stringify({ historial: [], descargas: [], sesiones: true }));
-const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
+// Lo que «elige» la persona al pulsar «Cambiar…» de la carpeta de contenido, sin abrir la ventana del sistema.
+const ELEGIDA = path.join(TMP, 'Contenido elegido');
+fs.mkdirSync(path.join(ELEGIDA, 'Biblias'), { recursive: true });
+const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), MANNA_CARPETA_PRUEBA: ELEGIDA,
+  MANNA_DESCARGAS: JSON.stringify({ 'yt-dlp': { url: `${DESCARGAS}/yt-dlp-prueba`, sums: `${DESCARGAS}/SUMAS`, file: 'yt-dlp', size: '60 KB' } }), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
 const chrome = await startChrome();
 try {
   // La clave del arranque, como la deja /arranque en la ventana principal de la app: con ella llega el estado «navegador».
@@ -174,45 +182,85 @@ try {
   check('Ajustes cambia el tema (oscuro)', await hasta("document.documentElement.dataset.theme === 'dark'"));
   await pulsar('#ajustes [data-opcion="claro"]');
   check('… y claro, y se recuerda en la dirección', await hasta("document.documentElement.dataset.theme === 'light' && location.hash.includes('tema=claro')"));
-  check('Ajustes lleva a la interfaz anterior (/control)', await run("return Boolean(document.querySelector('#ajustes a[href=\"/control\"]'))"));
   await tecla('Escape');
 
-  // ---- T2: la zona de mandos, con las órdenes reales ----
+  // ---- T2: la zona de mandos (V5), con las órdenes reales ----
   paso = 'T2';
   await pulsar('[data-modulo="orden"]');
-  await hasta("document.querySelector('.stepper')");
-  await pulsar('[data-act="step"][data-d="1"]');
-  check('› pasa al versículo siguiente (projection.step)', await hastaQue(enAire(juan.id, 1)));
-  check('en el último paso, › no salta a otro elemento del orden', await hasta("document.querySelector('[data-act=\"step\"][data-d=\"1\"]')?.getAttribute('aria-disabled') === 'true' && document.querySelector('.stepper .end')?.textContent.includes('Romanos')"));
+  const LEC = (n) => `#r-zona .lec[data-n="${n}"]`;
+  check('la lectura muestra el capítulo con el texto entero de los de antes y los de después, y marca el que está al aire',
+    await hasta(`document.querySelector('${LEC(16)}.cur .tag.live') && document.querySelector('${LEC(15)}.prev .x')?.textContent.includes('Para que todo aquel que en él creyere') && document.querySelector('${LEC(18)}.next .x')?.textContent.includes('no es condenado') && getComputedStyle(document.querySelector('${LEC(18)} .x')).whiteSpace !== 'nowrap' && document.querySelector('${LEC(17)} kbd')?.textContent === '→'`),
+    await run("return document.querySelector('#r-zona .vivo')?.innerText.slice(0, 300)"));
+  await pulsar(LEC(17));
+  check('tocar el versículo siguiente lo pone al aire, dentro del orden (projection.step)', await hastaQue(enAire(juan.id, 1)));
+  check('en el último paso no se ofrece pasar a otro elemento del orden', await hasta(`document.querySelector('${LEC(17)}.cur') && !document.querySelector('${LEC(18)} kbd') && document.querySelector('${LEC(16)} kbd')?.textContent === '←'`));
   await run("document.activeElement?.blur(); return true;");
   await tecla('ArrowRight');
   await sleep(400);
   check('→ tampoco salta: sigue Juan 3:17', enAire(juan.id, 1)(await estado()));
   await tecla('ArrowLeft');
   check('← vuelve al versículo anterior', await hastaQue(enAire(juan.id, 0)));
-  await pulsar('.srow[data-paso="1"]');
-  check('tocar una fila de los pasos la pone al aire', await hastaQue(enAire(juan.id, 1)));
+  await pulsar(LEC(17));
+  check('tocar una fila de la lectura la pone al aire', await hastaQue(enAire(juan.id, 1)));
   await tecla('b', { shift: true });
   check('Mayús+B pone la pantalla en negro', await hastaQue((s) => s.projection.mode === 'black'));
-  check('… y la vista y el estado lo dicen, sin rojo', await hasta("document.querySelector('.air-h .st-negro') && !document.querySelector('.air-h .st-aire') && document.querySelector('.mt[aria-pressed=\"true\"]')?.textContent.includes('Negro')"));
+  check('… y la vista, la tecla, la base de la pila y la lectura lo dicen, sin rojo', await hasta(`document.querySelector('.air-h .st-negro') && !document.querySelector('.air-h .st-aire') && document.querySelector('.key[data-mode="black"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.key[data-mode="black"] .ex')?.textContent.startsWith('Activo') && document.querySelector('#r-zona .base')?.textContent.startsWith('Negro') && !document.querySelector('#r-zona .tag.live')`));
   await tecla('b', { shift: true });
   check('Mayús+B otra vez vuelve al aire', await hastaQue((s) => s.projection.mode === 'live'));
-  await pulsar('.mt[aria-keyshortcuts="Shift+C"]');
-  check('«Solo fondo» deja solo el fondo', await hastaQue((s) => s.projection.mode === 'clear'));
+  await pulsar('.key[data-mode="clear"]');
+  check('la tecla «Solo fondo» deja solo el fondo', await hastaQue((s) => s.projection.mode === 'clear') && await hasta("document.querySelector('#r-zona .base')?.textContent.startsWith('Solo fondo')"));
   await tecla('c', { shift: true });
   check('Mayús+C lo quita', await hastaQue((s) => s.projection.mode === 'live'));
+  await pulsar('.key[data-mode="black"]');
+  check('la tecla «Negro» pone la pantalla en negro', await hastaQue((s) => s.projection.mode === 'black'));
+  await pulsar('.key[data-mode="black"]');
+  check('… y otro toque vuelve al aire', await hastaQue((s) => s.projection.mode === 'live'));
   await m.accion(cookie, 'projection.show', verso(45, 8, 28));
-  check('tras un salto, «Volver» ofrece lo de antes con su cuenta', await hasta("document.querySelector('.undo-b.on')?.textContent.includes('Volver a Juan 3:16') && /\\d s/.test(document.querySelector('.undo-b .cnt').textContent)"));
-  await pulsar('.undo-b');
-  check('«Volver» lo deshace (projection.back)', await hastaQue(enAire(juan.id, 1)));
-  await run("const r = document.querySelector('.blk .volume input[type=range]'); r.value = 40; r.dispatchEvent(new Event('input', { bubbles: true })); return true;");
-  check('el volumen de Manna cambia (projection.volume)', await hastaQue((s) => Math.abs((s.live.volume ?? 1) - 0.4) < 0.01));
+  await hasta(`document.querySelector('${LEC(28)}.cur')`);
+  check('tras un salto, la ventana no ofrece «Volver» (lo deshace el celular)', !(await run("return [...document.querySelectorAll('#r-air, #r-zona')].some((e) => /Volver a |Nada que deshacer/.test(e.textContent))")));
+  await tecla('v', { shift: true });
+  await sleep(300);
+  check('… y Mayús+V no hace nada', (await aire()).item?.reference === 'Romanos 8:28');
+  await pulsar(LEC(30));
+  check('desde la lectura se pasa a otro versículo del capítulo (projection.show, fuera del orden)', await hastaQue((s) => s.projection.item?.reference === 'Romanos 8:30' && !s.projection.item.source.orderId));
+  await pulsar(LEC(29));
+  check('… y se vuelve a uno anterior', await hastaQue((s) => s.projection.item?.reference === 'Romanos 8:29'));
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 1 });
+  await hastaQue(enAire(juan.id, 1));
+  // El volumen vertical: las flechas, el altavoz y un clic de ratón de verdad en la barra.
+  const vol0 = Math.round(((await estado()).live?.volume ?? 1) * 100);
+  await run("document.querySelector('#r-zona .vol').focus(); return true;");
+  await tecla('ArrowDown');
+  check('el volumen vertical baja con ↓ (projection.volume)', await hastaQue((s) => Math.round((s.live.volume ?? 1) * 100) === vol0 - 5), JSON.stringify((await estado()).live));
+  check('… y lo dice (aria-valuenow)', await hasta(`document.querySelector('#r-zona .vol').getAttribute('aria-valuenow') === '${vol0 - 5}'`));
+  await pulsar('#r-zona .mute');
+  check('el altavoz lo silencia', await hastaQue((s) => s.live.volume === 0) && await hasta("document.querySelector('#r-zona .vol').getAttribute('aria-valuetext') === 'Silencio'"));
+  await pulsar('#r-zona .mute');
+  check('… y otro toque lo devuelve a donde estaba', await hastaQue((s) => Math.round(s.live.volume * 100) === vol0 - 5));
+  const barraVol = await run("const r = document.querySelector('#r-zona .vol').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.6 };");
+  await chrome.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: barraVol.x, y: barraVol.y, button: 'left', clickCount: 1 });
+  await chrome.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: barraVol.x, y: barraVol.y, button: 'left', clickCount: 1 });
+  check('un clic en la barra pone el volumen a esa altura (40 %)', await hastaQue((s) => Math.abs(s.live.volume - 0.4) < 0.03), JSON.stringify((await estado()).live));
+  // Las capas: la pila, de la 4 arriba a la 1, con lo que está al aire debajo; cada una con su interruptor.
   await m.accion(cookie, 'layers.set', { n: 1, kind: 'clock', data: { type: 'hora' }, visible: true });
-  await hasta("document.querySelector('.cchip[data-capa=\"1\"]')");
-  await pulsar('.cchip[data-capa="1"]');
-  check('el interruptor de una capa la apaga (layers.visible)', await hastaQue((s) => s.layers.slots[0].visible === false));
-  check('… y lo dice', await hasta("document.querySelector('.cchip[data-capa=\"1\"]')?.getAttribute('aria-checked') === 'false'"));
-  check('los mandos del tipo al aire están en la zona (versión del pasaje)', await run("return Boolean(document.querySelector('#r-zona .live-controls .bible-bar'))"));
+  await m.accion(cookie, 'layers.set', { n: 3, kind: 'clock', data: { type: 'hora' }, visible: true });
+  await hasta("document.querySelector('.lay[data-capa=\"3\"][aria-checked]')");
+  check('la pila de capas va de la 4 (encima) a la 1, y debajo lo que está al aire', await run("return [...document.querySelectorAll('#r-zona .pile > .lay')].map((e) => e.dataset.capa).join() === '4,3,2,1' && document.querySelector('#r-zona .pile > :last-child').classList.contains('base') && document.querySelector('#r-zona .base').textContent.includes('Juan 3:17')"));
+  for (const n of [1, 3]) {
+    await pulsar(`.lay[data-capa="${n}"]`);
+    check(`el interruptor de la capa ${n} la apaga (layers.visible)`, await hastaQue((s) => s.layers.slots[n - 1].visible === false) && await hasta(`document.querySelector('.lay[data-capa="${n}"]')?.getAttribute('aria-checked') === 'false'`));
+    await pulsar(`.lay[data-capa="${n}"]`);
+    check(`… y la vuelve a encender`, await hastaQue((s) => s.layers.slots[n - 1].visible === true));
+  }
+  await pulsar('.lay.empty[data-capa="2"]');
+  check('una capa vacía ofrece poner algo (lo de «Poner aquí» del módulo Capas)', await hasta("[...document.querySelectorAll('.menu button')].some((b) => b.textContent.includes('Hora'))"));
+  await run("[...document.querySelectorAll('.menu button')].find((b) => b.textContent.includes('Hora'))?.click(); return true;");
+  check('… y lo pone en esa capa (layers.set)', await hastaQue((s) => s.layers.slots[1].kind === 'clock'));
+  await m.accion(cookie, 'layers.clear', { n: 2 });
+  await m.accion(cookie, 'layers.clear', { n: 3 });
+  await pulsar('.lay[data-capa="1"]');
+  await hastaQue((s) => s.layers.slots[0].visible === false);
+  check('los mandos del pasaje están en la zona (versión, comparar, otro versículo)', await run("return Boolean(document.querySelector('#r-zona .vivo .live-controls .bible-bar'))"));
 
   // ---- T3: Orden, Biblia y Buscar ----
   paso = 'T3 Orden';
@@ -594,7 +642,9 @@ try {
   await pulsar('#r-panel [data-act="proyectar"]');
   check('… «Proyectar» pone el himno cantado al aire (projection.show, song)', await hastaQue((s) => s.projection.item?.kind === 'song' && s.projection.item.number === 2));
   check('… y su fila dice AL AIRE', await hasta("document.querySelector('.hrow[data-n=\"2\"] .tag.live')"));
-  check('… sus mandos en la zona no repiten el volumen (el fijo ya está a la derecha)', await hasta("!!document.querySelector('.air-view .vmandos .clip-time') && !!document.querySelector('.blk .volume') && ![...document.querySelectorAll('.zctl .volume')].some((v) => v.offsetParent)"));
+  check('… sus mandos en la zona no repiten el volumen (el fijo ya está a la derecha)', await hasta("!!document.querySelector('.air-view .vmandos .clip-time') && !!document.querySelector('#r-zona .fx .vol') && ![...document.querySelectorAll('#r-zona .volume')].some((v) => v.offsetParent)"));
+  check('… y su letra para seguirla, con la última estrofa marcada', await hasta("document.querySelector('#r-zona .lyrs')?.textContent.includes('brilla la lámpara encendida') && document.querySelector('#r-zona .stz.last .tag')?.textContent === 'Última'"), await run("return document.querySelector('#r-zona .vivo')?.innerText.slice(0, 200)"));
+  check('… Cantado y Pista a lo ancho, la pista desactivada sin ffmpeg', await run("const b = document.querySelector('#r-zona [data-track=\"instrumental\"]'); return document.querySelector('#r-zona [data-track=\"vocal\"]')?.getAttribute('aria-pressed') === 'true' && b?.disabled"));
   await pulsar('[data-act="fav"]');
   check('… la estrella lo marca como favorito (hymns.favorite)', await hastaQue((s) => (s.hymns.favorites || []).includes(2)));
   await escribir('#hymq', '');
@@ -660,10 +710,10 @@ try {
   const nombres = (sel) => `[...document.querySelectorAll('${sel} :is(button, input, select)')].filter((el) => el.getClientRects().length).map((el) => el.getAttribute('aria-label') || el.textContent.trim() || el.title)`;
   const reparto = await run(`return { vista: ${nombres('.air-view')}, zona: ${nombres('#r-zona')} };`);
   check('ningún mando aparece a la vez en la vista y en la zona', reparto && reparto.vista.length >= 2 && !reparto.vista.some((n) => reparto.zona.includes(n)) && !reparto.zona.some((n) => /^(Pausar|Reproducir|Otra vez|Avance)$/.test(n)), JSON.stringify(reparto));
-  check('… la zona se queda con Cantado o Pista, la letra, el principio y ±10 s', reparto && ['Cantado', 'Pista', 'Letra', 'Volver al principio', '−10', '+10'].every((n) => reparto.zona.includes(n)), JSON.stringify(reparto?.zona));
+  check('… la zona se queda con Cantado o Pista, sin el principio ni ±10 s (el avance ya está en la vista)', reparto && ['Cantado', 'Pista'].every((n) => reparto.zona.includes(n)) && !['Volver al principio', '−10', '+10'].some((n) => reparto.zona.includes(n)), JSON.stringify(reparto?.zona));
   await raton('mouseMoved', 5, 5);
   await hasta(escondidos);
-  await run("document.querySelector('#r-zona .zctl button:not([disabled])')?.focus(); return true;");
+  await run("document.querySelector('#r-zona button:not([disabled])')?.focus(); return true;");
   await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: MOD.shift });
   await chrome.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: MOD.shift });
   check('… con el teclado se llega a ellos (Mayús+Tab desde la zona), y con el foco dentro se ven', await hasta(`document.activeElement?.closest('.vmandos') && ${seVen}`), await run("return document.activeElement?.outerHTML.slice(0, 120)"));
@@ -721,7 +771,9 @@ try {
   await pulsar(`.mcard[data-id="${imagen.id}"]`);
   await pulsar('#r-panel [data-act="proyectar"]');
   check('… «Proyectar» la pone al aire (image)', await hastaQue(enAireTipo('image')));
-  check('… y la zona tiene sus mandos de imagen', await hasta("document.querySelector('#r-zona .zctl') && document.querySelector('#r-zona .zctl').childElementCount > 0"));
+  check('… y la zona tiene sus mandos de imagen (el mapa con el encuadre, el zoom y Completa o Llenar)', await hasta("document.querySelector('#r-zona .vivo .zctl .nav') && document.querySelector('#r-zona .vivo .zctl [data-fit=\"cover\"]')"));
+  await pulsar('#r-zona [data-fit="cover"]');
+  check('… «Llenar» desde la zona (projection.control)', await hastaQue((s) => s.live?.state?.fit === 'cover'), JSON.stringify((await estado()).live?.state));
   await pulsar(`[data-act="mas"][data-id="${imagen.id}"]`);
   await menuItem('Cambiar el nombre');
   await hasta("document.querySelector('.modal input')");
@@ -770,7 +822,7 @@ try {
     await pulsar('#r-panel [data-act="quitarsubs"]');
     check('… «Quitar los subtítulos» (media.subtitlesRemove)', await hastaQue((s) => !s.media.videos[0].subtitles));
     await pulsar('#r-panel [data-act="proyectar"]');
-    check('… un video al aire (video), con su reproducción en la zona', await hastaQue(enAireTipo('video')) && await hasta("document.querySelector('#r-zona .zctl button')"));
+    check('… un video al aire (video): reproducir y el avance sobre la vista y, sin subtítulos, nada más en la zona', await hastaQue(enAireTipo('video')) && await hasta("document.querySelector('.air-view .vmandos button') && document.getElementById('r-zona').classList.contains('sinvivo')"));
     await pulsar(`[data-act="mas"][data-id="${video.id}"]`);
     await menuItem('Quitar');
     await hasta("document.querySelector('.modal .btn.danger')");
@@ -788,8 +840,12 @@ try {
   check('… elegirla muestra sus diapositivas', await hasta("document.querySelectorAll('#r-panel .lthumb').length === 3"));
   await pulsar('#r-panel .lthumb[data-i="1"]');
   check('… y tocar una la proyecta desde ahí (slides)', await hastaQue((s) => s.projection.item?.kind === 'slides' && s.projection.item.source?.step === 1));
-  await pulsar('[data-act="step"][data-d="1"]');
-  check('… y › pasa a la siguiente diapositiva', await hastaQue((s) => s.projection.item?.kind === 'slides' && s.projection.item.source?.step === 2));
+  check('… la zona muestra la de antes y la de después, del mismo tamaño', await hasta("document.querySelectorAll('#r-zona .sth img').length === 2") && await run("const [a, b] = [...document.querySelectorAll('#r-zona .sth .th')].map((e) => e.getBoundingClientRect()); return a.width > 80 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1"));
+  await pulsar('#r-zona .sth[data-dir="1"]');
+  check('… «Después» pasa a la siguiente diapositiva', await hastaQue((s) => s.projection.item?.kind === 'slides' && s.projection.item.source?.step === 2));
+  check('… y en la última no hay después', await hasta("document.querySelector('#r-zona .sth[data-dir=\"1\"]')?.disabled"));
+  await pulsar('#r-zona .sth[data-dir="-1"]');
+  check('… «Antes» vuelve a la anterior', await hastaQue((s) => s.projection.item?.kind === 'slides' && s.projection.item.source?.step === 1));
 
   paso = 'Textos';
   await pulsar('[data-modulo="textos"]');
@@ -801,6 +857,11 @@ try {
   check('… con sus dos partes a la vista', await hasta("document.querySelectorAll('#r-panel .txtprev p').length === 2"));
   await pulsar('#r-panel [data-act="proyectar"]');
   check('… «Proyectar» lo pone al aire (text)', await hastaQue(enAireTipo('text')));
+  check('… la zona lee sus partes con el texto entero, y «Todo junto»', await hasta("document.querySelectorAll('#r-zona .lec').length === 2 && document.querySelector('#r-zona .lec[data-n=\"2\"] .x')?.textContent === 'Hoy celebramos juntos' && document.querySelector('#r-zona [data-act=\"todo\"]')"));
+  await pulsar('#r-zona .lec[data-n="2"]');
+  check('… tocar la segunda parte la pone al aire', await hastaQue((s) => s.projection.item?.kind === 'text' && s.projection.item.source?.step === 1));
+  await pulsar('#r-zona [data-act="todo"]');
+  check('… y «Todo junto», el texto entero', await hastaQue((s) => s.projection.item?.kind === 'text' && s.projection.item.source?.step == null));
   await pulsar('[data-act="nuevo"]');
   await pulsar('[data-estilo="fixed"]');
   await escribir('#t-texto', 'Culto en vivo');
@@ -832,6 +893,25 @@ try {
   check('… elegirla la muestra en 16:9', await hasta("document.querySelector('#r-panel .side-sticky .proj')"));
   await pulsar('#r-panel [data-act="proyectar"]');
   check('… «Proyectar» la pone al aire (web)', await hastaQue(enAireTipo('web')));
+  check('… una página que se maneja con el ratón no tiene mandos en la zona: la ocupa el bloque fijo', await hasta("document.getElementById('r-zona').classList.contains('sinvivo')"));
+
+  paso = 'Temporizador en la zona';
+  const reloj = (await m.accion(cookie, 'time.save', { type: 'timer', title: 'Ofrenda', seconds: 300 })).body.result?.id;
+  const elReloj = (st) => (st.time?.timers || []).find((t) => t.id === reloj);
+  await m.accion(cookie, 'projection.show', { kind: 'clock', data: { id: reloj } });
+  check('un temporizador al aire: cuatro teclas grandes en la zona, sin repetir su cuenta (ya está en la vista)', await hasta("document.querySelectorAll('#r-zona .tiles .tbtn').length === 4 && !/\\d:\\d\\d/.test(document.querySelector('#r-zona .tiles').textContent)"), await run("return document.querySelector('#r-zona .vivo')?.innerText"));
+  const corria = Boolean(elReloj(await estado())?.clock?.playing);
+  await pulsar('#r-zona [data-act="reloj"]');
+  check(`… «${corria ? 'Pausar' : 'Empezar'}» (time.${corria ? 'pause' : 'start'})`, await hastaQue((st) => Boolean(elReloj(st)?.clock?.playing) !== corria));
+  const dur = elReloj(await estado())?.clock?.duration;
+  await pulsar('#r-zona [data-act="mas"]');
+  check('… y +1 min (time.adjust)', await hastaQue((st) => elReloj(st)?.clock?.duration !== dur), JSON.stringify(elReloj(await estado())?.clock));
+  await pulsar('#r-zona [data-act="reiniciar"]');
+  check('… y «Reiniciar» (time.reset)', await hastaQue((st) => elReloj(st)?.clock?.playing === false || elReloj(st)?.clock?.position === 0), JSON.stringify(elReloj(await estado())?.clock));
+  await m.accion(cookie, 'projection.show', { kind: 'clock', data: { type: 'hora' } });
+  check('la hora no tiene mandos: lo vivo desaparece', await hasta("document.getElementById('r-zona').classList.contains('sinvivo')"));
+  await m.accion(cookie, 'projection.show', { kind: 'web', data: { id: pagina.id } });
+  await hastaQue(enAireTipo('web'));
 
   paso = 'Atajos';
   await pulsar('[data-modulo="atajos"]');
@@ -899,6 +979,20 @@ try {
   check('Ajustes: todas las secciones de /control y las de la ventana', ['Esta ventana', 'Apariencia', 'Proyector', 'Este equipo', 'Dispositivos', 'Usuarios', 'Internet', 'Programas', 'Apagar', 'Acerca de'].every((t) => (secciones || []).some((x) => x.startsWith(t))), secciones);
   check('… Este equipo, con sus tres filas', await run("return document.querySelectorAll('#ajustes .equipo-fila').length === 3"));
   check('… los programas del equipo', await hasta("document.querySelectorAll('#ajustes .tool').length > 0"));
+  check('… sin «Abrir la interfaz anterior» ni «Cambiar de función», que sacan de la ventana', await run("const a = document.getElementById('ajustes'); return !a.textContent.includes('Abrir la interfaz anterior') && !a.textContent.includes('Cambiar de función') && !a.querySelector('a[href=\"/control\"], a[href=\"/\"], [data-act=\"anterior\"]')"));
+  const yt = "document.querySelector('#ajustes .tool[data-id=\"yt-dlp\"]')";
+  await run(`[...${yt}.querySelectorAll('button')].find((b) => b.textContent.includes('Instalar')).click(); return true;`);
+  check('Instalar un programa: el aviso no manda a la cola del culto (la ventana no la tiene)', await hasta("document.getElementById('toast')?.textContent === 'Instalando yt-dlp.'"), await run("return document.getElementById('toast')?.textContent"));
+  check('… y su avance sale en la propia fila del programa', await hasta(`${yt}.querySelector('.job')`));
+  check('… si falla, la fila lo dice con su error, y el aviso se puede quitar', await hasta(`${yt}.querySelector('.job.error small')?.textContent.length > 5`, 10000) && (await run(`${yt}.querySelector('.job.error .icon-btn').click(); return true;`)) && await hasta(`!${yt}.querySelector('.job')`));
+  await run("[...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.includes('Revisar el equipo')).click(); return true;");
+  check('«Revisar el equipo» se abre dentro de Ajustes, sin salir de /ventana', await hasta("document.querySelector('#ajustes .rev .mod') && document.querySelectorAll('#ajustes .rev .req').length > 3") && await run("return location.pathname === '/ventana' && document.getElementById('ajustes').matches(':popover-open')"));
+  check('… dice qué funcionará en cada módulo (con su texto, no solo el color) y qué hacer con cada programa', await run("const r = document.querySelector('#ajustes .rev'); const m = r.querySelector('.mod.limited'); const f = r.querySelector('.req.missing'); return Boolean(m && m.querySelector('.ic') && m.textContent.includes('No se podrá') && f && f.querySelector('.req-state').textContent === 'Falta' && f.querySelector('.req-fix a[href]') && f.querySelector('.req-fix details code') && r.querySelector('.rev-lead').textContent.startsWith('Manna funciona'))"));
+  check('… no lleva «Abrir Manna»', await run("return !document.querySelector('#ajustes .rev').textContent.includes('Abrir Manna') && !document.querySelector('#ajustes .rev a[href=\"/control\"]')"));
+  await run("[...document.querySelectorAll('#ajustes .rev button')].find((b) => b.textContent.includes('Volver a comprobar')).click(); return true;");
+  check('… «Volver a comprobar» revisa el equipo (tools.scan)', await hasta("document.getElementById('toast')?.textContent === 'Equipo revisado'"), await run("return document.getElementById('toast')?.textContent"));
+  await run("[...document.querySelectorAll('#ajustes .rev button')].find((b) => b.textContent.includes('Volver a los programas')).click(); return true;");
+  check('… y «Volver a los programas» deja la lista de antes', await hasta("document.querySelector('#ajustes .tool') && !document.querySelector('#ajustes .rev')"));
   await pulsar('#ajustes [data-opcion="oscuro"]');
   check('… el tema oscuro, desde Ajustes', await hasta("document.documentElement.dataset.theme === 'dark'"));
   await pulsar('#ajustes [data-opcion="claro"]');
@@ -966,6 +1060,7 @@ try {
     const BIBLIA_CITA = (q) => `const ci = document.getElementById('cita'); ci.value = ${JSON.stringify(q)}; ci.closest('form').requestSubmit(); await new Promise((r) => setTimeout(r, 700))`;
     // «Comparar» se recuerda en este equipo: cada vista de la Biblia parte de lo que quiere, no de lo que dejó la anterior.
     const BIBLIA_SIN_COMPARAR = "document.querySelector('[data-act=\"comparar\"][aria-pressed=\"true\"]')?.click()";
+    const textoId = (await estado()).texts.list.find((t) => t.style !== 'fixed')?.id;
     const VISTAS = [
       ['orden', 'pestana=control&modulo=orden', ''],
       ['orden-preparar', 'pestana=control&modulo=orden', "document.querySelector('.tl-it:not(.on):not(.past) .tl-main')?.click()"],
@@ -990,9 +1085,24 @@ try {
       ['sitios', 'pestana=control&modulo=web', "document.querySelector('#r-panel .prow')?.click()"],
       ['atajos', 'pestana=control&modulo=atajos', ''],
       ['ajustes', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click()"],
+      // Ajustes con «Revisar el equipo» abierta dentro de Programas.
+      ['ajustes-revision', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click(); await new Promise((r) => setTimeout(r, 500)); [...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.includes('Revisar el equipo'))?.click(); await new Promise((r) => setTimeout(r, 600)); document.querySelector('#ajustes .rev')?.closest('.set').scrollIntoView({ block: 'start' })"],
       ['explorador', 'pestana=explorador', ''],
       ['navegador', 'pestana=navegador', ''],
       ['himno', 'pestana=control&modulo=himnario', '', himno],
+      // Lo vivo de cada tipo al aire (V5), con el módulo que lo pone al aire abierto al lado.
+      ['aire-pasaje', 'pestana=control&modulo=biblia', ''],
+      ...(otraVersion ? [['aire-comparar', 'pestana=control&modulo=biblia', '', { kind: 'compare', data: { versions: [biblia, otraVersion.id], ref: { book: 43, chapter: 3, verseStart: 16, verseEnd: 16 }, layout: 'columns' } }]] : []),
+      ['aire-letras', 'pestana=control&modulo=himnario', '', { kind: 'lyrics', data: { number: 9 }, step: 1 }],
+      ['aire-imagen', 'pestana=control&modulo=medios', '', { kind: 'image', data: { id: imagen.id, fit: 'contain' } }],
+      ['aire-presentacion', 'pestana=control&modulo=medios', '', { kind: 'slides', data: { id: deck.id }, step: 1 }],
+      ['aire-texto', 'pestana=control&modulo=textos', '', { kind: 'text', data: { id: textoId }, step: 0 }],
+      ['aire-web', 'pestana=control&modulo=web', '', { kind: 'web', data: { id: pagina.id } }],
+      ['aire-reloj', 'pestana=control&modulo=orden', '', { kind: 'clock', data: { id: reloj } }],
+      ['aire-hora', 'pestana=control&modulo=orden', '', { kind: 'clock', data: { type: 'hora' } }],
+      ['aire-nada', 'pestana=control&modulo=orden', '', { nada: true }],
+      ['aire-negro', 'pestana=control&modulo=biblia', '', { kind: 'verses', data: { versionId: biblia, ref: { book: 43, chapter: 3, verseStart: 16, verseEnd: 16 } }, mode: 'black' }],
+      ['aire-fondo', 'pestana=control&modulo=biblia', '', { kind: 'verses', data: { versionId: biblia, ref: { book: 43, chapter: 3, verseStart: 16, verseEnd: 16 } }, mode: 'clear' }],
       ...Object.entries(videos).map(([tono, id]) => [`video-${tono}`, 'pestana=control&modulo=medios', '', { kind: 'video', data: { id }, en: 2 }]),
       ['explorador-himno', 'pestana=explorador', '', himno],
       ['navegador-himno', 'pestana=navegador', '', himno],
@@ -1007,10 +1117,12 @@ try {
           if (quiero !== puesto) {
             puesto = quiero;
             if (!suena) await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+            else if (suena.nada) await m.accion(cookie, 'projection.clear');
             else {
-              await m.accion(cookie, 'projection.show', { kind: suena.kind, data: suena.data });
-              await m.accion(cookie, 'projection.control', { playing: false, position: suena.en });
+              await m.accion(cookie, 'projection.show', { kind: suena.kind, data: suena.data, ...(suena.step != null ? { step: suena.step } : {}) });
+              if (suena.en != null) await m.accion(cookie, 'projection.control', { playing: false, position: suena.en });
             }
+            await m.accion(cookie, 'projection.mode', { mode: suena?.mode || 'live' });
           }
           const abre = nombre === 'orden-nota' ? jovenes : orig;
           if (abierto !== abre) { abierto = abre; await m.accion(cookie, 'order.open', { id: abre }); }
@@ -1029,10 +1141,33 @@ try {
     }
     console.log(`Capturas en ${dir}`);
   }
+
+  // ---- Ajustes: el tamaño de la interfaz y la carpeta de contenido ----
+  // Al final: cambiar la carpeta de contenido deja sin el himnario de mentira (MANNA_HIMNARIO) a lo que viniera después.
+  paso = 'Ajustes: tamaño y carpeta de contenido';
+  await tamano(1366, 768);
+  await ir('/ventana');
+  await hasta("document.documentElement.dataset.listo === '1'");
+  await pulsar('[data-act="settings"]');
+  await hasta("document.getElementById('ajustes').matches(':popover-open')");
+  check('Ajustes de la ventana no ofrece «Tamaño de la interfaz» (la ventana se adapta sola)', await run("return !document.querySelector('#ajustes input[aria-label=\"Tamaño de la interfaz\"]')"));
+  await hasta("document.getElementById('ajustes').matches(':popover-open')");
+  // Lo que la página manda al servidor, para ver que «Abrir la carpeta» y «Cambiar…» hicieron su pedido y no fallaron.
+  await run("window.__acc = []; const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a); if (String(a[0]).includes('/api/action')) window.__acc.push({ cuerpo: String(a[1]?.body), estado: r.status }); return r; }; return true;");
+  const pidio = (tipo) => `window.__acc.some((x) => x.cuerpo.includes('${tipo}') && x.estado === 200)`;
+  const boton = (texto) => `[...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.trim() === ${JSON.stringify(texto)})`;
+  await run(`${boton('Cambiar…')}.click(); return true;`);
+  check('Carpeta de contenido: «Cambiar…» elige la carpeta (system.contentPick) y la usa (system.contentSet)', await hasta(`${pidio('system.contentPick')} && ${pidio('system.contentSet')}`));
+  check('… Manna usa la carpeta elegida y Ajustes la muestra', await hastaQue((st) => st.system.content.dir === ELEGIDA) && await hasta(`document.querySelector('#ajustes .content-path').textContent === ${JSON.stringify(ELEGIDA)}`));
+  await run(`${boton('Abrir la carpeta')}.click(); return true;`);
+  check('… «Abrir la carpeta» funciona en la ventana (system.contentOpen)', await hasta(pidio('system.contentOpen')));
+  check('… sin errores de JavaScript', !errores().length, errores());
+  limpiar();
 } catch (err) {
   check(`sin fallos inesperados (${paso})`, false, err.stack || err);
 } finally {
   sitio.close();
+  descargas.close();
   chrome.close();
   await m.parar();
   // Después de parar Manna: en Windows, con sus archivos abiertos, no se deja borrar (EPERM).
