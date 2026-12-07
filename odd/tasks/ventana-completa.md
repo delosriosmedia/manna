@@ -18,9 +18,9 @@ S1. «no quiero que manna rust esté montada sobre la interfaz manna web… Quie
 - [x] V3. Biblia: capítulos en botones grandes a la izquierda y versículos completos del capítulo a la derecha; comparar, buscar y poner en capa.
 - [x] V4. Himnario: categorías en acordeón y avisos.
 - [x] V5. Panel de mandos replanteado según el contenido (se conservan Negro, Solo fondo, volumen vertical tipo iOS y capas apiladas con nombre), módulo Tiempo y gestión de capas.
-- [ ] V6. Barra de arriba: tareas, QR, proyector, señalar y «Buscar en todo» completo.
+- [x] V6. Barra de arriba: tareas, QR, proyector, señalar y «Buscar en todo» completo.
 - [x] V7. Ajustes y «Revisar equipo» dentro de la ventana (`system.contentPick` y `contentOpen` en Rust), sin «Abrir la interfaz anterior» ni «Cambiar de función» que saquen de ella.
-- [ ] V8. Explorador: favoritos propios y cualquier disco externo.
+- [x] V8. Explorador: favoritos propios y cualquier disco externo.
 - [x] V9. La pestaña compartida se ve en el Control igual que en la pantalla externa.
 
 ## Log
@@ -29,7 +29,9 @@ L2 (2026-12-07): V2 (Sonnet · high), V3 (Sonnet · high) y V4 (Gemini 4 Neon ·
 L3 (2026-12-07): V5 propuesto (`concepto-v5` en la sesión): zona según el contenido y bloque fijo tipo Centro de control. El dueño quiere cambiar algo antes del prototipo.
 L4 (2026-12-07): V5 hecho. El dueño pidió cero redundancia (nada de cuenta grande ni tira de cuadros, que ya están sobre la vista), antes y después en pasajes y presentaciones, y quitar «Volver». Prototipo de Opus · high (`ui-prototipos/prototipos/ui-rust/mandos-v5.html`, f00ba90), aprobado y construido por el mismo. No entraron «estrofa que suena» (la letra no trae tiempos), «Repetir» ni «Bajar y parar» (ningún tipo tiene ese mando).
 L5 (2026-12-07): V7 hecho (Sonnet · high): `system.contentPick` y `contentOpen` en Manna rust; la revisión del equipo dentro de Ajustes (`web/core/revision.js`, compartida con `/requisitos`). El tamaño de la interfaz no se ofrece en la ventana (se adapta sola; un zoom movería las vistas del Navegador).
-L6 (2026-12-07): V8a (servidor del Explorador, E8 partes 1 y 2, más discos externos y favoritos) escrito por Sonnet · high y revisado por Gemini 4 Neon · high: 3 hallazgos altos y 5 medios corregidos con pruebas (ab103e8); segunda ronda en curso.
+L6 (2026-12-07): V8a (servidor del Explorador, E8 partes 1 y 2, más discos externos y favoritos) escrito por Sonnet · high y revisado por Gemini 4 Neon · high: 3 hallazgos altos y 5 medios corregidos con pruebas (ab103e8); segunda ronda aprobada.
+L7 (2026-12-07): V6 (Sonnet · high), V8b (servidor: miniaturas, importar, `favoritoElegir`, permisos de macOS; Sonnet · high, dos rondas de Neon · high y tres arreglos finales), V8c y su ajuste al servidor real (Sonnet · high), V9 (espejo en vivo de la pestaña compartida en Control; Opus · high, probado en Mac con una ventana de proyección de prueba) y V10 (módulo Tiempo, capas completas y Textos; Sonnet · high, añadido al plan: faltaban en V5). Prueba en el PC de Leidy (Sonnet · high): todo lo propio de Windows del Explorador pasa (D: como disco, ocultos, uniones, tildes, miniaturas, importar); las pruebas ahora usan una carpeta temporal fuera de AppData en Windows. `cargo deny`: los dos avisos de serde_json de hoy se ignoran con motivo (solo con `raw_value`, que no se usa).
+- [x] V10. Tiempo, capas completas y Textos.
 L7 (2026-12-07): V9 hecho en la rama `v9-espejo` (Opus): con la pestaña compartida en la ventana de proyección, la app captura esa ventana y la pinta en el rectángulo de la vista al aire que da la web (`navegador.espejo`), sin copiar cuadros. Se esconde mientras algo de la página cae encima (`tapado` de `piezas.js`). Probado en Mac con la proyección en ventana de prueba; sin probar con el televisor y en Windows.
 
 ## 1. Resumen ejecutivo
