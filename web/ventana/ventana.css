@@ -662,9 +662,9 @@ kbd { font-family: var(--mono); font-size: var(--t-xs); font-weight: 500; letter
 .tl-it.past .tl-node { filter: grayscale(1); opacity: 0.75; }
 .tl-card { position: relative; border-radius: var(--r-in); background: var(--well); min-width: 0; transition: background-color 150ms var(--ease), box-shadow 150ms var(--ease); }
 /* La fila no cambia de alto al prepararla: «Proyectar» va dentro de su cabecera (A-2) */
-.tl-head { position: relative; }
-.tl-main { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--row); padding: 8px 14px 8px 16px; border-radius: var(--r-in); text-align: left; }
-.tl-it.marked .tl-main { padding-right: 132px; }
+.tl-head { position: relative; display: flex; align-items: center; }
+.tl-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: var(--row); padding: 8px 14px 8px 16px; border-radius: var(--r-in); text-align: left; }
+.tl-it.pg .tl-main { padding-right: 132px; }
 .tl-main .tt { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
 .tl-main .tt b { font-weight: 500; font-size: var(--t-md); }
 .tl-main .tt span { font-size: var(--t-xs); color: var(--ink2); }
@@ -691,6 +691,61 @@ kbd { font-family: var(--mono); font-size: var(--t-xs); font-weight: 500; letter
 .tl-thumbs { position: relative; display: flex; gap: 8px; overflow-x: auto; padding: 4px 10px 10px; }
 .tl-thumbs .sthumb > .proj { height: 66px; }
 .tl-foot { padding: 10px var(--pad) var(--pad); border-top: 1px solid var(--line); font-size: var(--t-xs); color: var(--ink2); display: flex; gap: 12px; align-items: center; }
+
+/* ---- Orden: preparar (cabecera, añadir, ⋯ de cada fila, arrastrar, cita rápida, «Órdenes» y «Favoritos») ---- */
+.ord-tit { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ord-tit .pt { flex: 0 1 auto; text-wrap: nowrap; } /* el text-wrap de .pt anularía el nowrap de .ell */
+.ord-tit .rb { flex: none; }
+.ord-sub { display: flex; align-items: center; gap: 8px; }
+.ord-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px var(--pad) 0; }
+.ord-bar .seg { min-width: 0; }
+/* Módulo estrecho (1024): «Añadir» y «Proyectar» quedan con su icono, para que el nombre de cada fila se lea */
+@container mod (max-width: 440px) {
+  .ord-bar .btn .t, .tl-go .t { display: none; }
+  .ord-bar .btn { width: var(--h); padding: 0; }
+  .tl-go { width: var(--h-sm); padding: 0; }
+  .tl-it.pg .tl-main { padding-right: 52px; }
+}
+.ord-nota { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px var(--pad) 0; padding: 10px 14px; border-radius: var(--r-sm); background: var(--well); font-size: var(--t-sm); }
+.ord-nota > span { flex: 1 1 180px; min-width: 0; line-height: 1.35; }
+.ord-add { flex: none; padding: 12px var(--pad) 0; border-top: 1px solid var(--line); }
+.ord-add:last-child { padding-bottom: var(--pad); }
+.ord-add + .tl-foot { border-top: 0; padding-top: 10px; }
+/* El ⋯ y el asa de cada fila: junto a lo que está al aire y a «Proyectar», no compiten con ellos */
+.tl-head > .mas { margin-right: 8px; }
+.tl-it.ed .tl-go { right: 48px; }
+.tl-it.ed:not(.pg) .tl-main { padding-right: 6px; }
+.asa { position: absolute; left: 2px; top: 50%; transform: translateY(-50%); color: var(--ink2); opacity: 0; pointer-events: none; transition: opacity 140ms var(--ease); }
+.asa .ic { width: 14px; height: 14px; }
+.tl-sec { align-items: center; }
+.tl-sec-t { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 6px; margin: -2px -6px; border-radius: var(--r-xs); text-align: left; font: inherit; color: inherit; }
+.tl-sec .mas { margin: -6px 0 -6px auto; }
+@media (hover: hover) and (pointer: fine) {
+  .tl .mas, .ord-fila .mas { opacity: 0.55; transition: opacity 140ms var(--ease), background-color 150ms var(--ease); }
+  .tl li:hover .mas, .tl li:focus-within .mas, .tl .mas[aria-expanded='true'], .ord-fila:hover .mas, .ord-fila:focus-within .mas { opacity: 1; }
+  .tl-card:hover .asa, .tl-card:focus-within .asa { opacity: 0.55; }
+  .tl-sec-t:is(button):hover { background: var(--well); }
+  .ord-fila:not(.open):hover { background: var(--well2); }
+}
+/* Arrastrar en una lista de una columna: la raya va entre filas, desde la columna del texto */
+.tl-it.drop-before::after, .tl-it.drop-after::after, .tl-sec.drop-before::after, .tl-sec.drop-after::after { content: ''; position: absolute; z-index: 2; left: calc(var(--ico) + 14px); right: 0; height: 3px; border-radius: 3px; background: var(--ring); pointer-events: none; }
+.tl .drop-before::after { top: -2px; }
+.tl .drop-after::after { bottom: -2px; }
+.ord-vista { display: grid; gap: 16px; align-content: start; padding: 12px var(--pad) 20px; }
+.ord-nuevo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ord-nuevo .ps { margin-top: 0; }
+.ord-semanas { display: grid; gap: 28px; }
+.ord-sem { display: grid; gap: 8px; min-width: 0; }
+.ord-sem h3 { padding: 0 4px; font-size: var(--t-md); font-weight: 500; }
+.ord-lista { display: grid; gap: 6px; }
+.ord-fila { display: flex; align-items: center; gap: 6px; min-height: var(--row); padding: 4px 8px 4px 4px; border-radius: 999px; background: var(--well); transition: background-color 150ms var(--ease), box-shadow 150ms var(--ease); }
+.ord-fila.open { background: var(--panel); box-shadow: inset 0 0 0 2px var(--ring); }
+.ord-main { flex: 1; min-width: 0; display: flex; align-items: center; align-self: stretch; padding: 0 12px; border-radius: 999px; text-align: left; }
+.ord-main .tt { display: grid; min-width: 0; line-height: 1.25; }
+.ord-main .tt b { font-weight: 500; font-size: var(--t-md); }
+.ord-main .tt span { font-size: var(--t-xs); color: var(--ink2); }
+.ord-form { display: grid; gap: 12px; }
+.ord-form label { display: grid; gap: 6px; font-size: var(--t-sm); font-weight: 500; }
 
 
 /* ================= Capas: Buscar en todo (diálogo modal) y Ajustes (panel no modal) ================= */

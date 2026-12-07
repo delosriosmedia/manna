@@ -134,7 +134,7 @@ try {
   const MOD = { shift: 8, ctrl: 2, meta: 4 };
   const tecla = async (key, { shift = false, ctrl = false } = {}) => {
     const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
-    const vk = { ArrowRight: 39, ArrowLeft: 37, Enter: 13, Escape: 27, PageDown: 34, PageUp: 33 }[key] || key.toUpperCase().charCodeAt(0);
+    const vk = { ArrowRight: 39, ArrowLeft: 37, Enter: 13, Escape: 27, PageDown: 34, PageUp: 33, ContextMenu: 93 }[key] || key.toUpperCase().charCodeAt(0);
     const modifiers = (shift ? MOD.shift : 0) | (ctrl ? MOD.ctrl : 0);
     const text = key === 'Enter' ? '\r' : key.length === 1 ? (shift ? key.toUpperCase() : key) : undefined;
     await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: shift && key.length === 1 ? key.toUpperCase() : key, code, windowsVirtualKeyCode: vk, modifiers, text });
@@ -280,6 +280,168 @@ try {
   };
   const escribir = (sel, valor) => run(`const i = document.querySelector(${JSON.stringify(sel)}); if (!i) throw new Error('no está ${sel.replace(/'/g, '')}'); i.focus(); i.value = ${JSON.stringify(valor)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
   const enAireTipo = (kind) => (s) => s.projection.item?.kind === kind;
+
+  // ---- Orden: prepararlo aquí mismo (V2) ----
+  // Cada orden y botón nuevo se pulsa de verdad: añadir, nombre, subir y bajar, quitar, arrastrar, cita rápida, «Todo» y los
+  // órdenes guardados. Al terminar, el orden en uso es el de antes y queda como estaba (lo siguen usando las capturas).
+  paso = 'Orden: preparar';
+  const raton0 = (type, x, y, boton = 'none') => chrome.send('Input.dispatchMouseEvent', { type, x, y, button: boton, clickCount: boton === 'none' ? 0 : 1 });
+  const caja0 = (sel) => run(`const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r && { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, t: r.top, r: r.right, b: r.bottom };`);
+  const ids = (s) => s.order.items.map((i) => i.id);
+  const nombre0 = (await estado()).order.name;
+  const orig = (await estado()).order.active;
+  await pulsar('[data-modulo="orden"]');
+  check('Orden: el título es el nombre del orden, con su fecha, sus elementos y «En uso»', await hasta(`document.querySelector('.ord-tit .pt')?.textContent === ${JSON.stringify(nombre0)} && /3 elementos/.test(document.querySelector('.ord-sub')?.textContent) && document.querySelector('.ord-sub .tag')?.textContent === 'En uso'`));
+  check('… con «Este orden», «Órdenes» y «Favoritos» y «Añadir»', await run("return [...document.querySelectorAll('.ord-bar .seg button')].map((b) => b.textContent).join('|') === 'Este orden|Órdenes|Favoritos' && Boolean(document.querySelector('[data-act=\"anadir\"]'))"));
+  await pulsar('[data-act="anadir"]');
+  check('«Añadir» ofrece la cita, Biblia, Himnario, Medios, Textos, Sitios, una sección y las citas de un texto', await hasta("document.querySelector('.menu')") && await run("const t = [...document.querySelectorAll('.menu button')].map((b) => b.textContent).join('|'); return ['Una cita bíblica', 'Desde la Biblia', 'Desde el Himnario', 'Desde Medios', 'Desde Textos', 'Desde Sitios', 'Una sección', 'Citas de un texto o documento'].every((x) => t.includes(x));"));
+  await menuItem('Desde el Himnario');
+  check('… «Desde el Himnario» abre ese módulo', await hasta("document.querySelector('#hymq')"));
+  await pulsar('[data-modulo="orden"]');
+  await hasta("document.querySelector('[data-act=\"anadir\"]')");
+  await pulsar('[data-act="anadir"]');
+  await menuItem('Una cita bíblica');
+  check('… «Una cita bíblica» lleva el foco al campo de abajo', await hasta("document.activeElement?.id === 'ord-cita'"));
+  await pulsar('[data-act="anadir"]');
+  await menuItem('Una sección');
+  await hasta("document.querySelector('.modal input')");
+  await escribir('.modal input', 'Despedida');
+  await pulsar('.modal .btn.primary');
+  check('… «Una sección» la pone al final (order.addSection)', await hastaQue((s) => s.order.items.at(-1)?.kind === 'section' && s.order.items.at(-1).title === 'Despedida'));
+  const despedida = (await estado()).order.items.at(-1);
+  check('… y sale en la línea con su ⋯', await hasta(`document.querySelector('.tl-sec .mas[data-id="${despedida.id}"]')`));
+
+  await pulsar(`.tl-it .mas[data-id="${romanos.id}"]`);
+  await menuItem('Cambiar el nombre');
+  await hasta("document.querySelector('.modal input')");
+  await escribir('.modal input', 'Confianza');
+  await pulsar('.modal .btn.primary');
+  check('el ⋯ de una fila cambia su nombre (order.rename)', await hastaQue((s) => s.order.items.find((i) => i.id === romanos.id)?.title === 'Confianza') && await hasta(`document.querySelector('.tl-main[data-id="${romanos.id}"] b')?.textContent === 'Confianza'`));
+  await pulsar(`.tl-it .mas[data-id="${romanos.id}"]`);
+  await menuItem('Cambiar el nombre');
+  await hasta("document.querySelector('.modal input')");
+  await escribir('.modal input', '');
+  await pulsar('.modal .btn.primary');
+  check('… y vacío vuelve al nombre original', await hastaQue((s) => s.order.items.find((i) => i.id === romanos.id)?.title === romanos.title), romanos.title);
+  await pulsar(`.tl-it .mas[data-id="${juan.id}"]`);
+  await menuItem('Bajar');
+  check('«Bajar» lo pasa detrás del siguiente (order.move)', await hastaQue((s) => ids(s).indexOf(juan.id) === ids(s).indexOf(romanos.id) + 1));
+  await pulsar(`.tl-it .mas[data-id="${juan.id}"]`);
+  await menuItem('Subir');
+  check('«Subir» lo devuelve a su sitio', await hastaQue((s) => ids(s).indexOf(juan.id) === ids(s).indexOf(romanos.id) - 1));
+
+  // La cita rápida: al final, sin salir de la línea; con «;», la lista para revisarlas; si no la entiende, lo dice.
+  await escribir('#ord-cita', 'sal 23 1');
+  await run("document.getElementById('ord-cita').closest('form').requestSubmit(); return true;");
+  check('la cita rápida añade al final del orden (order.add) y vacía el campo', await hastaQue((s) => /Salmos 23:1/.test(s.order.items.at(-1)?.title || '')) && await hasta("document.getElementById('ord-cita').value === ''"));
+  const extra = (await estado()).order.items.at(-1);
+  await escribir('#ord-cita', 'zzz 9');
+  await run("document.getElementById('ord-cita').closest('form').requestSubmit(); return true;");
+  check('… una cita que no entiende, lo dice con un aviso', await hasta("document.getElementById('toast')?.textContent.includes('No reconozco')"));
+  await escribir('#ord-cita', 'jn 3 16; sal 23 1');
+  await run("document.getElementById('ord-cita').closest('form').requestSubmit(); return true;");
+  check('… con «;» abre la lista para revisar las citas', await hasta("document.querySelector('.modal .review-box, .review-box')"));
+  await tecla('Escape');
+  await hasta("!document.querySelector('.modal-backdrop')");
+  await run("const i = document.getElementById('ord-cita'); i.value = ''; return true;");
+
+  // Arrastrar: la última fila, antes de la de Romanos (la raya de «antes» se ve mientras se arrastra).
+  await run(`document.querySelector('.tl-it[data-drag="${extra.id}"]').scrollIntoView({ block: 'end' }); return true;`);
+  await sleep(200);
+  const de0 = await caja0(`.tl-it[data-drag="${extra.id}"] .tl-main`);
+  const hacia0 = await caja0(`.tl-it[data-drag="${romanos.id}"]`);
+  await raton0('mousePressed', de0.x, de0.y, 'left');
+  const ayY = hacia0.t + 8;
+  for (let i = 1; i <= 8; i += 1) await raton0('mouseMoved', de0.x + ((hacia0.x - de0.x) * i) / 8, de0.y + ((ayY - de0.y) * i) / 8, 'left');
+  check('arrastrar una fila: la etiqueta la sigue y la raya de «antes» marca dónde cae', await hasta(`document.querySelector('.drag-ghost') && document.querySelector('.tl-it.drop-before[data-drag="${romanos.id}"].drop-column')`));
+  await raton0('mouseReleased', hacia0.x, ayY, 'left');
+  await sleep(500); // tras soltar, drag.js ignora los clics 400 ms
+  check('… soltarla la pone antes de Romanos (order.move con su puesto)', await hastaQue((s) => ids(s).indexOf(extra.id) === ids(s).indexOf(romanos.id) - 1), JSON.stringify(ids(await estado())));
+
+  // Quitar: lo que está al aire no se puede quitar, con su motivo; lo demás, sí.
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 0 });
+  await hasta(`document.querySelector('.tl-it.on[data-drag="${juan.id}"]')`);
+  await pulsar(`.tl-it .mas[data-id="${juan.id}"]`);
+  await hasta("document.querySelector('.menu')");
+  check('«Quitar» sale desactivado en lo que está al aire, y dice por qué', await run("const b = [...document.querySelectorAll('.menu button')].find((x) => x.textContent.includes('Quitar')); return Boolean(b?.disabled && b.textContent.includes('Está al aire'));"));
+  await tecla('Escape');
+  await pulsar(`.tl-it .mas[data-id="${extra.id}"]`);
+  await menuItem('Quitar');
+  check('«Quitar» saca la fila (order.remove)', await hastaQue((s) => !ids(s).includes(extra.id)));
+  await pulsar(`.tl-sec .mas[data-id="${despedida.id}"]`);
+  await menuItem('Quitar');
+  check('… y también una sección', await hastaQue((s) => !ids(s).includes(despedida.id)));
+
+  // La tecla de menú abre el ⋯ de la fila con el foco; el campo de la cita vacío deja pasar ← →; «Todo» prepara el elemento entero.
+  await run(`document.querySelector('.tl-main[data-id="${salmo.id}"]').focus(); return true;`);
+  await tecla('ContextMenu');
+  check('con el foco en una fila, la tecla de menú abre su ⋯ (Subir, Bajar, Quitar…)', await hasta("document.querySelector('.menu') && ['Cambiar el nombre', 'Subir', 'Bajar', 'Quitar'].every((x) => document.querySelector('.menu').textContent.includes(x))"));
+  await tecla('Escape');
+  await run("document.activeElement?.blur(); return true;");
+  await run("document.getElementById('ord-cita').focus(); return true;");
+  await tecla('ArrowRight');
+  check('el campo de la cita, vacío, deja pasar → a lo que está al aire', await hastaQue(enAire(juan.id, 1)));
+  await tecla('ArrowLeft');
+  await hastaQue(enAire(juan.id, 0));
+  await run("document.activeElement?.blur(); return true;");
+  await pulsar(`.tl-step[data-todo][data-id="${juan.id}"]`);
+  check('«Todo» (antes del 1) prepara el elemento entero, con «Proyectar»', await hasta(`document.querySelector('.tl-it.marked .tl-go') && document.querySelector('.tl-todo.marked .tag.prep')`) && enAire(juan.id, 0)(await estado()));
+  await pulsar('.tl-it.marked .tl-go');
+  check('… y «Proyectar» lo pone al aire entero (order.show sin paso)', await hastaQue((s) => s.projection.item?.source?.orderId === juan.id && s.projection.item.source.step == null));
+  await m.accion(cookie, 'order.show', { id: juan.id, step: 1 });
+  await hasta(`document.querySelector('.tl-todo:not(.cur)')`);
+  await run(`document.querySelector('.tl-step[data-todo][data-id="${juan.id}"]').focus(); return true;`);
+  await tecla('Enter');
+  check('… y con Intro sobre «Todo», igual', await hastaQue((s) => s.projection.item?.source?.orderId === juan.id && s.projection.item.source.step == null));
+  check('… y «Todo» queda marcado como lo que está al aire', await hasta(`document.querySelector('.tl-todo.cur')`));
+
+  // «Órdenes» y «Favoritos»: «Nuevo orden», la estrella, abrir otro y «Usar este orden».
+  await pulsar('[data-vista="ordenes"]');
+  check('«Órdenes» muestra los órdenes por semanas, con el abierto marcado y «En uso»', await hasta(`document.querySelector('.ord-sem h3') && document.querySelector('.ord-fila.open .tag')?.textContent === 'En uso' && document.querySelector('.ord-fila.open .ord-main b')?.textContent === ${JSON.stringify(nombre0)}`));
+  await pulsar('[data-act="nuevoorden"]');
+  await hasta("document.querySelector('.ord-form')");
+  await escribir('.ord-form input:not([type=date])', 'Culto de jóvenes');
+  await pulsar('.ord-form .btn.primary');
+  check('«Nuevo orden» lo crea (order.create) y pasa a «Este orden»', await hastaQue((s) => s.orders.list.some((o) => o.name === 'Culto de jóvenes' && o.id === s.orders.editing)) && await hasta("document.querySelector('[data-vista=\"este\"][aria-pressed=\"true\"]')"));
+  const otro = (await estado()).orders.editing;
+  check('… como no está en uso, dice «Estás preparando…» y el que sí lo está, sin AL AIRE', await hasta(`document.querySelector('.ord-nota')?.textContent.includes('Estás preparando «Culto de jóvenes»') && document.querySelector('.ord-nota').textContent.includes(${JSON.stringify(`«${nombre0}»`)}) && !document.querySelector('#r-panel .tag.live, #r-panel .tl-it.on')`));
+  check('… vacío, dice cómo empezar (Añadir, la cita y «Órdenes»), sin la interfaz anterior', await hasta("document.querySelector('.lempty')?.textContent.includes('Añadir') && document.querySelector('.lempty').textContent.includes('Órdenes') && !document.querySelector('.lempty').textContent.includes('anterior')"));
+  await pulsar('[data-act="veruso"]');
+  check('«Ver el que está en uso» abre el que lo está (order.open)', await hastaQue((s) => s.orders.editing === orig) && await hasta("!document.querySelector('.ord-nota')"));
+  await pulsar('[data-vista="ordenes"]');
+  await hasta(`document.querySelector('[data-act="favorito"][data-id="${otro}"]')`);
+  await pulsar(`[data-act="favorito"][data-id="${otro}"]`);
+  check('la estrella lo marca como favorito (order.favorite)', await hastaQue((s) => s.orders.list.find((o) => o.id === otro)?.favorite === true) && await hasta(`document.querySelector('[data-act="favorito"][data-id="${otro}"]')?.getAttribute('aria-pressed') === 'true'`));
+  await pulsar('[data-vista="favoritos"]');
+  check('«Favoritos» muestra solo los marcados', await hasta(`document.querySelectorAll('.ord-fila').length === 1 && document.querySelector('.ord-main[data-id="${otro}"]')`));
+  await pulsar(`.ord-main[data-id="${otro}"]`);
+  check('un toque en la fila lo abre para prepararlo (order.open) y pasa a «Este orden»', await hastaQue((s) => s.orders.editing === otro) && await hasta("document.querySelector('[data-vista=\"este\"][aria-pressed=\"true\"]') && document.querySelector('.ord-nota')"));
+  await pulsar('.ord-nota [data-act="usar"]');
+  await hasta("document.querySelector('.modal [data-act=\"confirmar\"]')");
+  await pulsar('.modal [data-act="confirmar"]');
+  check('«Usar este orden» pregunta y lo pone en uso (order.use)', await hastaQue((s) => s.order.active === otro) && await hasta("!document.querySelector('.ord-nota') && document.querySelector('.ord-sub .tag')?.textContent === 'En uso'"));
+  await pulsar('[data-vista="ordenes"]');
+  await hasta(`document.querySelector('[data-act="usarorden"][data-id="${orig}"]')`);
+  await pulsar(`[data-act="usarorden"][data-id="${orig}"]`);
+  await hasta("document.querySelector('.modal [data-act=\"confirmar\"]')");
+  await pulsar('.modal [data-act="confirmar"]');
+  check('«Usar» en la fila devuelve el de antes a la cola', await hastaQue((s) => s.order.active === orig));
+  await pulsar(`.ord-main[data-id="${orig}"]`);
+  await hastaQue((s) => s.orders.editing === orig);
+  await hasta("document.querySelector('[data-vista=\"este\"][aria-pressed=\"true\"]')");
+  await pulsar('[data-vista="ordenes"]');
+  await hasta(`document.querySelector('[data-act="mas"][data-id="${otro}"]')`);
+  await pulsar(`[data-act="mas"][data-id="${otro}"]`);
+  await menuItem('Eliminar');
+  await hasta("document.querySelector('.modal [data-act=\"confirmar\"]')");
+  await pulsar('.modal [data-act="confirmar"]');
+  check('«Eliminar» pregunta y borra el orden (order.deleteOrder)', await hastaQue((s) => !s.orders.list.some((o) => o.id === otro)));
+  await pulsar('[data-vista="este"]');
+  await hasta(`document.querySelector('.tl-it')`);
+  await sleep(300);
+  check('el orden queda como estaba y la línea de tiempo sigue con sus 3 elementos y 2 secciones', await run("return document.querySelectorAll('.tl-it').length === 3 && document.querySelectorAll('.tl-sec').length === 2"));
+  check('Orden: preparar, sin errores de JavaScript', !errores().length, errores());
+  limpiar();
 
   paso = 'encargo 2: módulos';
   for (const mod of ['himnario', 'medios', 'textos', 'web', 'atajos']) {
@@ -642,12 +804,27 @@ try {
         videos[tono] = (await estado()).media.videos.find((v) => !antes.has(v.id))?.id;
       }
     }
+    // Órdenes guardados para «Órdenes» y «Favoritos» (uno largo, uno favorito, uno de la semana pasada); «Culto de jóvenes»,
+    // abierto sin estar en uso, es el de «orden-nota». Los demás se ven con el orden de antes abierto.
+    const crear = async (name, date) => (await m.accion(cookie, 'order.create', { name, date })).body.result.id;
+    const dia = (dias) => new Date(Date.now() - dias * 86_400_000).toLocaleDateString('sv'); // AAAA-MM-DD, del equipo
+    await crear('Santa Cena', dia(7)).then((id) => m.accion(cookie, 'order.favorite', { id, on: true }));
+    await crear('Culto de acción de gracias por los cincuenta años de la iglesia', dia(14));
+    await crear('Vigilia de oración', dia(0));
+    const jovenes = await crear('Culto de jóvenes', dia(0));
+    let abierto = null;
     const himno = { kind: 'song', data: { number: 3 }, en: 12 };
     const MEDIOS_CUADRICULA = "if (document.querySelector('.msecs[data-vista=\"lista\"]')) document.querySelector('[data-act=\"vista\"]')?.click()";
     // Cada vista con algo elegido, como la vería el voluntario. CAPTURAS_SOLO=himnario,medios y
     // CAPTURAS_TAMANOS=1366x768 acotan la tanda (para corregir, una pasada rápida; las seis, al cerrar).
     const VISTAS = [
       ['orden', 'pestana=control&modulo=orden', ''],
+      ['orden-preparar', 'pestana=control&modulo=orden', "document.querySelector('.tl-it:not(.on):not(.past) .tl-main')?.click()"],
+      ['orden-menu', 'pestana=control&modulo=orden', "document.querySelector('.tl-it:not(.on):not(.past) .mas')?.click()"],
+      ['orden-anadir', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"anadir\"]')?.click()"],
+      ['orden-ordenes', 'pestana=control&modulo=orden', "document.querySelector('[data-vista=\"ordenes\"]')?.click()"],
+      ['orden-favoritos', 'pestana=control&modulo=orden', "document.querySelector('[data-vista=\"favoritos\"]')?.click()"],
+      ['orden-nota', 'pestana=control&modulo=orden', ''],
       ['biblia', 'pestana=control&modulo=biblia', ''],
       ['himnario', 'pestana=control&modulo=himnario', "document.querySelector('.hrow[data-n=\"2\"]')?.click()"],
       // Medios: la imagen (en la categoría «Anuncios»), un video y la presentación (en Principal) y la vista de lista.
@@ -681,9 +858,13 @@ try {
               await m.accion(cookie, 'projection.control', { playing: false, position: suena.en });
             }
           }
+          const abre = nombre === 'orden-nota' ? jovenes : orig;
+          if (abierto !== abre) { abierto = abre; await m.accion(cookie, 'order.open', { id: abre }); }
           await ir(`/ventana?captura=${w}${tema}${nombre}#${hash}&tema=${tema}`);
           await hasta("document.documentElement.dataset.listo === '1'");
-          if (preparar) await run(`${preparar}; return true;`);
+          // La vista del Orden se recuerda en el dispositivo: cada captura de «orden» parte de «Este orden».
+          const parte = nombre.startsWith('orden') ? `document.querySelector('[data-vista="este"]')?.click(); ${preparar}` : preparar;
+          if (parte) await run(`${parte}; return true;`);
           await raton('mouseMoved', 1, 1);
           if (suena) { await sleep(500); const v = await caja('.air-view'); if (v) await raton('mouseMoved', v.x, v.y - 20); }
           await sleep(700);
