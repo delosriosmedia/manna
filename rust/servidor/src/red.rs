@@ -263,7 +263,7 @@ async fn buscar_en(ip: Ipv4Addr, aqui: bool, puertos: &[u16], mi_id: &str, mi_no
     for &puerto in puertos {
         let (host, mi_id, mi_nombre) = (host.clone(), mi_id.to_string(), mi_nombre.to_string());
         tareas.spawn(async move {
-            let ping = pedir_ping(ip, puerto).await?;
+            let ping = pedir_ping(ip, puerto, TIMEOUT_PING).await?;
             evaluar_rival(&ping, &mi_id, &mi_nombre, &host, puerto, aqui).map(|v| (puerto, v))
         });
     }
@@ -281,12 +281,12 @@ fn es_local_o_lan(ip: Ipv4Addr) -> bool {
     ip.is_loopback() || ip.is_private() || ip.is_link_local()
 }
 
-async fn pedir_ping(ip: Ipv4Addr, puerto: u16) -> Option<Value> {
+pub(crate) async fn pedir_ping(ip: Ipv4Addr, puerto: u16, tope: Duration) -> Option<Value> {
     if !es_local_o_lan(ip) {
         return None;
     }
     let consulta = format!("GET /api/ping HTTP/1.1\r\nHost: {ip}\r\nConnection: close\r\n\r\n");
-    let bytes = tokio::time::timeout(TIMEOUT_PING, async {
+    let bytes = tokio::time::timeout(tope, async {
         let mut flujo = TcpStream::connect((ip, puerto)).await.ok()?;
         flujo.write_all(consulta.as_bytes()).await.ok()?;
         let mut buf = Vec::new();

@@ -1,6 +1,6 @@
 //! La proyección (`server/modules/projection/`): qué se muestra (contenido, modo, estilos), sus mandos en vivo, el
 //! puntero, el volumen, los fondos y lo que vuelve si Manna se reinicia en menos de 15 minutos. Trae el tipo `testcard`.
-//! La ventana de la segunda pantalla es de la app (`rust/app`): publica `projection.display` (`hasSecond`, `open`).
+//! La ventana de la segunda pantalla es de la app (`rust/app`): publica `projection.display` (`hasSecond`, `open`, `busy`: quién tiene la pantalla si es otro Manna).
 //!
 //! Todo lo que cambia lo que está al aire pasa por el candado de `Interior`, como pasaba en orden en Manna web.
 use crate::{
@@ -383,7 +383,7 @@ pub fn registrar(app: &App) -> Router<App> {
         "item": null,
         "styles": estilos,
         "backgrounds": [],
-        "display": { "supported": true, "hasSecond": false, "on": pantalla, "open": false },
+        "display": { "supported": true, "hasSecond": false, "on": pantalla, "open": false, "busy": null },
         "next": null,
         "back": null,
         "over": null,
