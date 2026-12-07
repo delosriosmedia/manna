@@ -6,7 +6,9 @@
 //! se ve solo con su pestaña delante; lo demás (`target=_blank`) es una pestaña nueva. Parte 3: las descargas, a la
 //! carpeta que da el servidor. Parte 4: vaciar el perfil entero («Cerrar todas las sesiones»), sin autorrelleno, sin
 //! guardar contraseñas y sin notificaciones de los sitios. Parte 5: compartir una pestaña en vivo en la proyección
-//! (captura mientras está delante; movida a la ventana de proyección con `reparent` cuando se deja de ver).
+//! (captura mientras está delante; movida a la ventana de proyección con `reparent` cuando se deja de ver). Parte 6:
+//! AvPág y RePág sin modificadores llegan a Manna aunque el foco esté en una pestaña (en Windows por
+//! `AcceleratorKeyPressed`; en Mac por el monitor local de `teclas.rs`).
 use crate::compartir::{self, Recorte};
 use manna_app::PREFIJO_NAVEGADOR;
 use manna_servidor::{
@@ -73,8 +75,12 @@ pub fn iniciar(app: &AppHandle, servidor: &App, foco: bool) {
     }
     #[cfg(target_os = "macos")]
     if let Some(wv) = app.get_webview(VENTANA) {
-        // unsafe: `inner()` es el WKWebView de la ventana principal, vivo durante `with_webview`.
-        let _ = wv.with_webview(|w| unsafe { objc::atender_cierre(w.inner()) });
+        let nav_teclas = nav.clone();
+        let _ = wv.with_webview(move |w| {
+            // unsafe: `inner()` es el WKWebView de la ventana principal, vivo durante `with_webview`.
+            unsafe { objc::atender_cierre(w.inner()) };
+            crate::teclas::instalar(w.inner(), nav_teclas);
+        });
     }
     let vistas = Vistas {
         app: app.clone(),
@@ -228,6 +234,7 @@ impl Vistas {
             Ok(wv) => {
                 let _ = wv.hide();
                 sin_contrasenas(&wv);
+                escuchar_teclas(&wv, &self.nav);
                 self.aplicar();
             }
             Err(e) => {
@@ -573,6 +580,59 @@ fn sin_contrasenas(wv: &Webview) {
 
 #[cfg(not(windows))]
 fn sin_contrasenas(_: &Webview) {}
+
+/// AvPág y RePág sin modificadores llegan a Manna aunque el foco esté en una pestaña (E7, parte 6); ninguna otra tecla se toca.
+#[cfg(windows)]
+fn escuchar_teclas(wv: &Webview, nav: &Arc<Navegador>) {
+    let nav = nav.clone();
+    let _ = wv.with_webview(move |w| {
+        use webview2_com::{
+            AcceleratorKeyPressedEventHandler,
+            Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS},
+        };
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyState, VK_CONTROL, VK_MENU, VK_NEXT, VK_PRIOR, VK_SHIFT,
+        };
+        let manejador = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut tipo = Default::default();
+            let mut vk = 0u32;
+            let mut fisico = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+            // unsafe: COM de WebView2 y `GetKeyState` sobre el evento vivo, en el hilo principal.
+            let nombre = unsafe {
+                args.KeyEventKind(&mut tipo)?;
+                if tipo != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                    return Ok(());
+                }
+                args.VirtualKey(&mut vk)?;
+                let nombre = if vk == u32::from(VK_NEXT) {
+                    "PageDown"
+                } else if vk == u32::from(VK_PRIOR) {
+                    "PageUp"
+                } else {
+                    return Ok(());
+                };
+                args.PhysicalKeyStatus(&mut fisico)?;
+                if fisico.IsMenuKeyDown.as_bool() || [VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().any(|k| GetKeyState(i32::from(k)) < 0) {
+                    return Ok(());
+                }
+                // Sostenida, la página tampoco la recibe, pero solo cuenta la primera.
+                args.SetHandled(true)?;
+                (!fisico.WasKeyDown.as_bool()).then_some(nombre)
+            };
+            if let Some(nombre) = nombre {
+                nav.tecla(nombre);
+            }
+            Ok(())
+        }));
+        let mut token = Default::default();
+        // unsafe: COM de WebView2 sobre el controlador vivo que da `with_webview`, en el hilo principal.
+        let _ = unsafe { w.controller().add_AcceleratorKeyPressed(&manejador, &mut token) };
+    });
+}
+
+#[cfg(not(windows))]
+fn escuchar_teclas(_: &Webview, _: &Arc<Navegador>) {}
 
 /// Si la pestaña puede ir atrás o adelante, preguntado al motor: la página no puede mentir sobre eso.
 fn historial(wv: &Webview, id: u64, nav: &Arc<Navegador>) {

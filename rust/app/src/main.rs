@@ -7,6 +7,8 @@
 mod compartir;
 mod navegador;
 mod pantallas;
+#[cfg(target_os = "macos")]
+mod teclas;
 
 use manna_servidor::ventana::{arrancar, Arranque};
 use std::time::Duration;

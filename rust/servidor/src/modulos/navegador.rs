@@ -7,6 +7,7 @@
 //! Parte 4 (decisión 98, Q10): las sesiones se quedan hasta que alguien las cierra (`navegador.cerrarSesiones` vacía el
 //! perfil entero); `sesiones` dice si hay, y si Manna se cerró sin que nadie eligiera, al abrir `recordarSesiones` lo avisa.
 //! Parte 5 (decisión 86): compartir una pestaña al aire con el tipo `share` (`nativa: true`); la app pone la imagen.
+//! Parte 6: AvPág y RePág sin modificadores llegan a la ventana principal en `tecla` aunque el foco esté en una pestaña.
 use crate::{
     ahora_ms,
     almacen::Almacen,
@@ -114,6 +115,8 @@ struct Interior {
     activa: Option<u64>,
     compartida: Option<u64>,
     uid_compartida: Option<Value>,
+    /// Última AvPág o RePág sin modificadores tomada de una pestaña, con un contador que sube de uno en uno.
+    tecla: Option<(String, u64)>,
     siguiente: u64,
     siguiente_descarga: u64,
     /// Sin área es como no tener hueco: las vistas, ocultas.
@@ -140,8 +143,9 @@ impl Interior {
             .map(|d| json!({ "id": d["id"], "nombre": d["nombre"], "estado": d["estado"], "bytes": d["bytes"], "tarea": d["tarea"], "medio": d["medio"] }))
             .collect();
         let emergentes: Vec<Value> = self.emergentes.iter().map(|(_, de, titulo)| json!({ "de": de, "titulo": titulo })).collect();
+        let tecla = self.tecla.as_ref().map(|(nombre, n)| json!({ "nombre": nombre, "n": n }));
         json!({
-            "disponible": self.motor.is_ok(), "visible": self.visible, "activa": self.activa, "compartida": self.compartida, "pestanas": pestanas, "descargas": descargas,
+            "disponible": self.motor.is_ok(), "visible": self.visible, "activa": self.activa, "compartida": self.compartida, "tecla": tecla, "pestanas": pestanas, "descargas": descargas,
             "emergentes": emergentes, "sesiones": self.sesiones, "recordarSesiones": self.recordar,
         })
     }
@@ -316,7 +320,7 @@ impl Navegador {
             Ok::<_, ()>(())
         });
         let interior = Interior {
-            motor: Err(SIN_APP.into()), descargas: vivas, bajando: HashMap::new(), siguiente_descarga, lista: Vec::new(), activa: None, compartida: None, uid_compartida: None, siguiente: 0,
+            motor: Err(SIN_APP.into()), descargas: vivas, bajando: HashMap::new(), siguiente_descarga, lista: Vec::new(), activa: None, compartida: None, uid_compartida: None, tecla: None, siguiente: 0,
             hueco: None, visible: false, emergentes: Vec::new(), sesiones, recordar, vaciando: false,
         };
         Navegador { interior: Mutex::new(interior), estado, guardado, tareas, carpeta, nombre_red, ips }
@@ -515,6 +519,17 @@ impl Navegador {
     /// La vista no se pudo crear: la pestaña se quita.
     pub fn quitar(&self, id: u64) {
         self.cambiar(|i| i.quitar(id));
+    }
+
+    /// AvPág o RePág sin modificadores que la app toma de una pestaña: la ventana principal la recibe en `navegador.tecla`.
+    pub fn tecla(&self, nombre: &str) {
+        if !matches!(nombre, "PageDown" | "PageUp") {
+            return;
+        }
+        self.cambiar(|i| {
+            let n = i.tecla.as_ref().map_or(0, |(_, n)| *n) + 1;
+            i.tecla = Some((nombre.into(), n));
+        });
     }
 
     /// Cambia con el candado puesto y publica si cambió; si cambió lo que se ve, avisa al motor ya sin candado (en el
@@ -1016,7 +1031,7 @@ mod pruebas {
     #[test]
     fn sin_app_responde_409_pero_revisa_antes_lo_que_llega() {
         let (nav, estado) = navegador();
-        assert_eq!(estado.leer(NS), json!({ "disponible": false, "visible": false, "activa": null, "compartida": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
+        assert_eq!(estado.leer(NS), json!({ "disponible": false, "visible": false, "activa": null, "compartida": null, "tecla": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
         let e = nav.abrir(&json!({ "url": "https://example.org" })).unwrap_err();
         assert_eq!((e.0.as_u16(), e.1.as_str()), (409, SIN_APP));
         assert_eq!(nav.cerrar(None, &json!({ "id": 1 })).unwrap_err().0.as_u16(), 409);
@@ -1030,7 +1045,7 @@ mod pruebas {
     #[test]
     fn abrir_elegir_cerrar_y_lo_que_se_ve() {
         let (nav, estado, motor) = con_motor();
-        assert_eq!(estado.leer(NS), json!({ "disponible": true, "visible": false, "activa": null, "compartida": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
+        assert_eq!(estado.leer(NS), json!({ "disponible": true, "visible": false, "activa": null, "compartida": null, "tecla": null, "pestanas": [], "descargas": [], "emergentes": [], "sesiones": false, "recordarSesiones": false }));
         assert_eq!(nav.abrir(&json!({ "url": "https://example.org" })).unwrap(), json!({ "id": 1 }));
         assert_eq!(nav.abrir(&json!({ "url": "example.com" })).unwrap(), json!({ "id": 2 }));
         let e = estado.leer(NS);
@@ -1095,6 +1110,25 @@ mod pruebas {
         assert!(cambios.try_recv().is_err());
         nav.quitar(1);
         assert_eq!(estado.leer(NS)["pestanas"], json!([]));
+    }
+
+    #[test]
+    fn tecla_solo_acepta_avpag_y_repag_y_sube_el_contador() {
+        let (nav, estado, motor) = con_motor();
+        assert_eq!(estado.leer(NS)["tecla"], Value::Null);
+        let mut cambios = estado.suscribir();
+        nav.tecla("PageDown");
+        let c = cambios.try_recv().unwrap();
+        assert!(c.de_ventana);
+        assert_eq!(c.estado["tecla"], json!({ "nombre": "PageDown", "n": 1 }));
+        nav.tecla("PageUp");
+        assert_eq!(estado.leer(NS)["tecla"], json!({ "nombre": "PageUp", "n": 2 }));
+        let _ = cambios.try_recv();
+        nav.tecla("B");
+        assert!(cambios.try_recv().is_err());
+        assert_eq!(estado.leer(NS)["tecla"], json!({ "nombre": "PageUp", "n": 2 }));
+        assert_eq!(motor.colocadas.load(SeqCst), 0);
+        assert!(bloquear(&motor.pasos).is_empty());
     }
 
     #[test]

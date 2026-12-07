@@ -17,7 +17,7 @@ serde_json.workspace = true
 
 # Windows: un «job» para que, al terminar la app, Windows cierre todo lo que lanzó.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse"] }
 # Dormir las pestañas del navegador que no se ven (decisión 90): Tauri no da `TrySuspend`. Las mismas versiones que trae wry.
 webview2-com = "=0.39.1"
 windows-core = "=0.62.2"
@@ -30,6 +30,7 @@ windows = { version = "=0.62.2", features = ["Foundation", "Graphics", "Graphics
 block2 = "=0.6.2"
 dispatch2 = "=0.3.1"
 objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", features = ["NSEvent", "NSResponder", "NSView", "NSWindow", "bitflags", "block2"] }
 objc2-core-foundation = "=0.3.2"
 objc2-foundation = "=0.3.2"
 objc2-quartz-core = "=0.3.2"
