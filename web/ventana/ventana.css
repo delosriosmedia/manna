@@ -26,6 +26,10 @@
   --blk: 300px; --side: calc(var(--blk) + 2 * var(--pad));
   --h: 40px; --h-sm: 32px; --h-lg: 52px; --row: 56px; --ico: 36px; --disc: 44px; --disc2: 38px;
   --t-xs: 0.75rem; --t: 0.875rem; --t-sm: var(--t); --t-md: 1rem; --t-lg: 1.25rem; --t-xl: 1.875rem;
+  /* Los mandos que flotan sobre lo que está al aire: oscuros y translúcidos en los dos temas, como los de un video.
+     Medidos sobre un video blanco y uno negro: el texto a 7,2:1 o más y la barra a 3,4:1 o más. */
+  --over-bg: rgba(22, 22, 24, 0.72); --over-ink: #ffffff; --over-track: rgba(255, 255, 255, 0.55);
+  --over-hover: rgba(255, 255, 255, 0.16); --over-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
 }
 @media (max-width: 1599px) {
   :root {
@@ -349,7 +353,7 @@ kbd { font-family: var(--mono); font-size: var(--t-xs); font-weight: 500; letter
 @media (max-width: 1599px) { .tab, .mb { padding: 2px 0; } }
 
 
-/* ================= Al aire (la vista limpia: lo que sale, sin mandos encima) ================= */
+/* ================= Al aire (la vista limpia: los mandos de lo que suena solo salen al pasar el puntero) ================= */
 .air { padding: var(--pad); gap: 12px; flex: none; }
 .air-h { display: flex; align-items: center; gap: 12px; min-height: 40px; }
 .air-t { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
@@ -373,8 +377,9 @@ kbd { font-family: var(--mono); font-size: var(--t-xs); font-weight: 500; letter
 .air-note { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: rgba(255, 255, 255, 0.78); font-size: var(--t-sm); font-weight: 500; text-align: center; }
 .air-note span { padding: 6px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); }
 .air-note.off { background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.04) 0 10px, transparent 10px 20px); }
-/* Sin proyector se sigue viendo lo preparado: el aviso va abajo, sobre un fondo que se lee encima de cualquier texto */
-.air-note.off { place-items: end center; padding-bottom: 14px; }
+/* Sin proyector se sigue viendo lo preparado: el aviso va arriba (abajo salen los mandos de lo que suena), sobre un
+   fondo que se lee encima de cualquier texto */
+.air-note.off { place-items: start center; padding-top: 14px; }
 .air-note.off span { background: rgba(0, 0, 0, 0.78); color: #fff; }
 .air-tip { display: flex; align-items: center; gap: 8px; font-size: var(--t-xs); color: var(--ink2); min-height: 32px; min-width: 0; }
 .air-tip .ic { width: 16px; height: 16px; flex: none; }
@@ -744,12 +749,48 @@ dialog { color: var(--ink); }
 @container zmain (max-width: 420px) { .zctl .bar-verses { display: none; } }
 .zctl .transport { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .zctl p { font-size: var(--t-xs); color: var(--ink2); }
-.zctl .lbl, .zctl .clip-time { font-family: var(--mono); font-size: var(--t-xs); font-variant-numeric: tabular-nums; color: var(--ink2); white-space: nowrap; }
+.zctl .lbl { font-family: var(--mono); font-size: var(--t-xs); font-variant-numeric: tabular-nums; color: var(--ink2); white-space: nowrap; }
 .zctl .btn.grow { flex: 1 1 0; min-width: 0; }
 .zctl .btn .lbl { font: inherit; color: inherit; }
 .zctl .bible-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .zctl .bible-bar .btn .ic { width: 14px; height: 14px; }
 .zctl .nav-frame { border-radius: var(--r-sm); overflow: hidden; }
+/* Lo que suena: reproducir y pausar y el avance van sobre la vista (.vmandos); la zona se queda con lo que los
+   complementa, en filas a lo ancho y en partes iguales, y con lo que falta, que llena el alto que queda */
+.zctl .transport:has(> .clip-jump) > .btn { flex: 1 1 0; min-width: 0; }
+.zctl .transport:has(> .clip-jump) > .btn.t3 { flex-grow: 1.5; } /* lleva texto; −10 y +10, solo la cifra */
+.zctl .transport:has(> .clip-jump) > .btn.t3::after { content: 'Al principio'; }
+@container zmain (max-width: 250px) { .zctl .transport:has(> .clip-jump) > .btn.t3::after { content: none; } }
+.zctl:has(.clip-jump) .transport > :is(.btn, .select) { min-height: var(--h); }
+.zqueda { flex: 1 1 auto; min-height: 0; display: grid; place-content: center; text-align: center; gap: 2px; line-height: 1.15; }
+.zqueda[hidden] { display: none; }
+.zqueda span { font-size: var(--t-xs); color: var(--ink2); }
+.zqueda b { font-size: var(--t-xl); font-weight: 300; letter-spacing: -0.02em; min-height: 1.15em; }
+@container zmain (max-height: 170px) { .zqueda { display: none; } }
+/* Con alto de sobra (1080), la cifra crece en vez de quedar perdida en el hueco */
+@container zmain (min-height: 300px) { .zqueda b { font-size: calc(var(--t-xl) * 1.6); } .zqueda span { font-size: var(--t-sm); } }
+
+/* Los mandos sobre la vista. Salen al mover el puntero encima o con el foco del teclado dentro; un clic en la vista o
+   salir de ella los esconde. Escondidos no reciben el puntero: un clic donde estaban no pausa nada. */
+.vmandos { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 14px 0 6px;
+  border-radius: 999px; background: var(--over-bg); color: var(--over-ink); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); box-shadow: var(--over-shadow);
+  opacity: 0; transform: translateY(6px); pointer-events: none; transition: opacity 120ms var(--ease), transform 120ms var(--ease); }
+.vmandos[hidden] { display: none; }
+.air-view[data-mandos='1'] .vmandos, .vmandos:has(:focus-visible) { opacity: 1; transform: none; pointer-events: auto; transition-duration: 200ms; }
+.vmandos:has(:focus-visible) { transition: none; } /* lo que trae el teclado sale sin animar */
+.vmandos :focus-visible { outline-color: var(--over-ink); }
+.air-view .vmandos > .btn { flex: none; width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: 50%; background: transparent; color: inherit; box-shadow: none; }
+.air-view .vmandos > .btn .lbl { display: none; } /* el verbo queda en su nombre y su ayuda */
+.air-view .vmandos > .btn .ic { width: 18px; height: 18px; }
+@media (hover: hover) and (pointer: fine) { .air-view .vmandos > .btn:hover:not(:disabled) { background: var(--over-hover); } }
+.vmandos .clip-seek { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.vmandos .clip-time { font-family: var(--mono); font-size: var(--t-xs); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 4ch; }
+.vmandos .clip-time:first-child { text-align: right; }
+.air-view .vmandos input[type='range'] { flex: 1; min-width: 40px; }
+.air-view .vmandos input[type='range']::-webkit-slider-runnable-track { background: var(--over-track); }
+.air-view .vmandos input[type='range']::-moz-range-track { background: var(--over-track); }
+.air.compact .vmandos { left: 8px; right: 8px; bottom: 8px; height: 40px; padding-left: 4px; padding-right: 12px; }
+.air.compact .vmandos .clip-seek { gap: 8px; }
 .lempty > .ic { width: 28px; height: 28px; color: var(--ink2); }
 .lempty .btn { margin-top: 6px; }
 /* El volumen de Manna (createVolume), con la forma del prototipo: silenciar, deslizador y la cifra */

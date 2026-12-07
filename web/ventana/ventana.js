@@ -216,6 +216,14 @@ function pintarAvisos() {
 onConnection((on) => { conectada = on; if (state.projection) pintarAvisos(); });
 subscribe('system', pintarAvisos);
 subscribe('navegador', pintarAvisos);
+// AvPág y RePág con el foco dentro de una pestaña del Navegador: la página no las recibe y la app las cuenta en
+// `navegador.tecla` ({ nombre, n }, E7 parte 6). Un `n` nuevo es una pulsación; el primero que llega solo se anota.
+let teclaVista;
+subscribe('navegador', (n) => {
+  const t = n.tecla;
+  if (teclaVista !== undefined && t && t.n !== teclaVista) pasar(t.nombre === 'PageDown' ? 1 : -1);
+  teclaVista = t?.n ?? null;
+});
 watchBlocked({ isLocal: me.isLocal });
 
 // ---- Arranque ----
