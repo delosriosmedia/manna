@@ -17,6 +17,14 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-07 · Claude Code · Claude Sonnet 5.5 (Explorador, servidor, encargo V8b)
+
+Rama: `v8b-servidor` · Commits: `9ad23d2` (pruebas en rojo) y `03f2a4d` (el código), más el de la documentación
+
+- Hecho: E8 partes 3 (miniaturas), 4 (importar) y 7 (permisos de macOS) y `archivos.favoritoElegir`. Código en `rust/servidor/src/modulos/archivos/{miniatura,importar}.rs` (el módulo `archivos.rs` pasa a tener hijos), `sistema.rs` (el selector de carpetas ahora recibe el mensaje) y `rust/app/Info.plist`. API y decisiones en `docs/plan-escritorio-rust.md`, E8.
+- Pruebas: 12 nuevas del contrato en `test/contrato/c1-archivos.test.js` (se vieron fallar antes del código; dos mutaciones del código las hicieron fallar), 11 de Rust (importar, miniatura y una foto de cámara con metadatos grandes) y 1 de `rust/app/tests/seguridad.rs`.
+- Para el siguiente: la pantalla (V8c) usa `GET /api/archivos/miniatura`, `archivos.importar` y `archivos.favoritoElegir`; los nombres de lo que no se pudo importar llegan solo a la ventana principal por `signal { archivos: "importacion" }`, no en la tarea. Sin comprobar: Windows, el `.app` empaquetado y el aviso de permisos en un Mac con un disco real.
+
 ## 2026-12-07 · Claude Code · Claude Sonnet 5.5 (Ajustes de la ventana, encargo V7)
 
 Rama: `v7-ajustes` · Commits: ninguno (cambios sin confirmar)
