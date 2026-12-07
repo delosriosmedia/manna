@@ -176,7 +176,7 @@ test('el estado navegador solo le llega a la ventana principal', SOLO_RUST, asyn
     const ventana = `${cookie}; manna-arranque=${m.clave}`;
     const estado = async (c) => (await m.pedir('/api/state', { cookie: c })).json();
     assert.deepEqual((await estado(ventana)).navegador, {
-      disponible: false, visible: false, activa: null, compartida: null, pestanas: [], descargas: [], emergentes: [], sesiones: false, recordarSesiones: false,
+      disponible: false, visible: false, activa: null, compartida: null, tecla: null, pestanas: [], descargas: [], emergentes: [], sesiones: false, recordarSesiones: false,
     });
     assert.equal('navegador' in (await estado(cookie)), false);
     assert.equal('navegador' in (await estado()), false);
