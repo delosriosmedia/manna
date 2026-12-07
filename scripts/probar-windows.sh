@@ -89,13 +89,18 @@ function Correr($nombre, $exe, $argumentos, $tope) {
   if ($cod -ne '0') { $out | Where-Object { $_ -match '^not ok|FAILED|panicked|^failures:|^    [a-z_0-9:]+$' } | Select-Object -First 30 | ForEach-Object { "   $_" } }
 }
 
+# Compilados desde el Mac, estos binarios llevan fija la ruta del Mac (env!("CARGO_MANIFEST_DIR"), CARGO_BIN_EXE_*): en el PC no
+# existe y fallan por eso, no por Windows. Se omiten y se dicen; los corre el trabajo `rust` de GitHub (Windows, a pedido).
+$omitir = 'citas-', 'robustez-', 'biblia-', 'ventana-', 'candado-'
 foreach ($n in (Get-Content -LiteralPath (Join-Path $ruta 'bin\pruebas.txt'))) {
-  Correr ('rust-' + [IO.Path]::GetFileNameWithoutExtension($n)) (Join-Path $ruta "bin\$n") '--color=never' $TopeRust
+  if ($omitir | Where-Object { $n.StartsWith($_) }) { "OMITIDO $n (ruta del Mac fija al compilar)"; continue }
+  $extra = if ($n.StartsWith('borde-')) { '--skip usa_el_certificado_de_manna_web_sin_tocarlo' } else { '--color=never' }
+  Correr ('rust-' + [IO.Path]::GetFileNameWithoutExtension($n)) (Join-Path $ruta "bin\$n") $extra $TopeRust
 }
 $env:MANNA_CONTRATO = Join-Path $ruta 'bin\manna.exe'
 Correr 'contrato' $node '--test --test-concurrency=1 --test-force-exit --test-reporter=tap test/contrato/*.test.js' $TopeContrato
 PS1
-tar -cf "$LOG/p.tar" -C "$STAGE" bin pc.ps1 -C "$RAIZ" web scripts test/contrato package.json "Contenido/Biblias/Reina Valera 1909.xmm"
+tar -cf "$LOG/p.tar" -C "$STAGE" bin pc.ps1 -C "$RAIZ" web server scripts test/contrato package.json "Contenido/Biblias/Reina Valera 1909.xmm"
 ssh windows "New-Item -ItemType Directory -Force -Path '$BASE_PC' | Out-Null"
 trap limpiar EXIT   # a partir de aquí hay algo en el PC
 scp -q "$LOG/p.tar" "$SCP_PC/p.tar"
@@ -112,6 +117,6 @@ marca "probado"
 scp -q -r "$SCP_PC/logs" "$LOG/" 2>/dev/null || echo "(no se pudieron traer los registros)"
 
 echo "== Resumen ($SHA)"
-grep '^PASO' "$LOG/resumen.txt" || { echo "No hay resumen: la corrida no terminó."; exit 1; }
+grep '^PASO\|^OMITIDO' "$LOG/resumen.txt" || { echo "No hay resumen: la corrida no terminó."; exit 1; }
 if grep -q '^PASO.*codigo=[^0]' "$LOG/resumen.txt"; then echo "FALLÓ algo en Windows (registros en $LOG/logs)."; exit 1; fi
 echo "Todo pasó en Windows. Tiempo total: $((SECONDS - INICIO)) s"
