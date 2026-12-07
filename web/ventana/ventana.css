@@ -1134,6 +1134,45 @@ textarea.input { border-radius: var(--r-sm); padding: 12px 14px; line-height: 1.
 #ajustes .about img { width: 64px; }
 #ajustes .about .wordmark { font-weight: 600; letter-spacing: 0.2em; color: var(--ink); }
 #ajustes .about .row { justify-content: flex-start !important; }
+/* El avance de instalar un programa, en su fila (jobRow de core/jobs.js); el fallo lleva su palabra, no solo el tono */
+#ajustes .tool { flex-wrap: wrap; }
+#ajustes .tool-job { flex: 1 0 100%; padding-bottom: 6px; }
+#ajustes .job { display: grid; gap: 4px; }
+#ajustes .job-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#ajustes .job-head strong { font-weight: 500; }
+#ajustes .job small { font-size: var(--t-xs); color: var(--ink2); }
+#ajustes .job.error small { color: var(--ink); }
+#ajustes .job.error small::before { content: 'Falló: '; font-weight: 600; }
+/* «Revisar el equipo» dentro de Programas (core/revision.js): primero qué funciona, después qué hacer, en filas separadas por una línea */
+#ajustes .rev { display: grid; gap: 16px; min-width: 0; }
+#ajustes .rev > .row { justify-content: space-between; }
+#ajustes .rev-lead { color: var(--ink); font-weight: 500; }
+#ajustes .rev h3 { font-size: var(--t-sm); font-weight: 600; color: var(--ink2); margin-bottom: 2px; }
+#ajustes .rev-mods, #ajustes .rev-list { display: grid; align-content: start; }
+#ajustes .rev .mod { container: none; display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); color: var(--k-image); }
+#ajustes .rev .mod.limited { color: var(--k-video); }
+#ajustes .rev .mod > .ic { flex: none; margin-top: 1px; }
+#ajustes .rev .mod p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--ink2); }
+#ajustes .rev .mod strong { color: var(--ink); font-weight: 500; }
+#ajustes .rev .mod small { font-size: var(--t-xs); border: 1px solid var(--line2); border-radius: 999px; padding: 0 7px; }
+#ajustes .rev .mod span { flex-basis: 100%; }
+#ajustes .req { display: grid; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+#ajustes .req-head { display: flex; align-items: flex-start; gap: 10px; }
+#ajustes .req-mark { display: inline-grid; margin-top: 1px; color: var(--k-image); }
+#ajustes .req.missing .req-mark { color: var(--k-video); }
+#ajustes .req.optional.missing .req-mark { color: var(--ink2); }
+#ajustes .req-head .item-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+#ajustes .req-head h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: var(--t-sm); font-weight: 500; color: var(--ink); margin: 0; }
+#ajustes .req-head h3 small { font-size: var(--t-xs); font-weight: 400; color: var(--ink2); }
+#ajustes .req-head p { font-size: var(--t-xs); color: var(--ink2); }
+#ajustes .req-state { margin-left: auto; font-size: var(--t-xs); font-weight: 600; white-space: nowrap; color: var(--ink); }
+#ajustes .req-fix, #ajustes .req-job { margin-left: 30px; }
+#ajustes .req-fix { display: grid; gap: 8px; }
+#ajustes .req-fix details { color: var(--ink2); }
+#ajustes .req-fix summary { cursor: pointer; min-height: var(--h-sm); display: flex; align-items: center; }
+#ajustes .req-fix ol { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: var(--t-xs); }
+#ajustes .command { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+#ajustes .command code { flex: 1; min-width: 0; padding: 8px 10px; background: var(--well); border-radius: var(--r-xs); font: 500 var(--t-xs) var(--mono); overflow-x: auto; white-space: nowrap; user-select: all; }
 .user-form { display: grid; gap: 12px; }
 .user-field { display: grid; gap: 6px; }
 .user-field > span:first-child, .user-functions legend { color: var(--ink2); font-size: var(--t-xs); font-weight: 600; }

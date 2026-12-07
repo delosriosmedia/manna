@@ -58,10 +58,18 @@ const sitio = http.createServer((req, res) => {
 });
 await new Promise((ok) => { sitio.listen(0, '127.0.0.1', ok); });
 const SITIO = `http://127.0.0.1:${sitio.address().port}`;
+// El sitio de descargas de los programas, que tarda y falla: «Instalar» (Ajustes → Programas) muestra el avance y el error en su fila.
+const descargas = http.createServer((req, res) => { setTimeout(() => { res.writeHead(500); res.end(); }, 1500); });
+await new Promise((ok) => { descargas.listen(0, '127.0.0.1', ok); });
+const DESCARGAS = `http://127.0.0.1:${descargas.address().port}`;
 // Sesiones abiertas en el navegador y Manna cerrado de golpe (E7 parte 4): al abrir, recordarSesiones lo avisa.
 fs.mkdirSync(path.join(TMP, 'data'), { recursive: true });
 fs.writeFileSync(path.join(TMP, 'data', 'navegador.json'), JSON.stringify({ historial: [], descargas: [], sesiones: true }));
-const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
+// Lo que «elige» la persona al pulsar «Cambiar…» de la carpeta de contenido, sin abrir la ventana del sistema.
+const ELEGIDA = path.join(TMP, 'Contenido elegido');
+fs.mkdirSync(path.join(ELEGIDA, 'Biblias'), { recursive: true });
+const m = await arrancar({ datos: path.join(TMP, 'data'), env: { MANNA_HIMNARIO: path.join(TMP, 'himnario'), MANNA_CARPETA_PRUEBA: ELEGIDA,
+  MANNA_DESCARGAS: JSON.stringify({ 'yt-dlp': { url: `${DESCARGAS}/yt-dlp-prueba`, sums: `${DESCARGAS}/SUMAS`, file: 'yt-dlp', size: '60 KB' } }), ...(process.env.VENTANA_WEB ? { MANNA_WEB: process.env.VENTANA_WEB } : {}) } });
 const chrome = await startChrome();
 try {
   // La clave del arranque, como la deja /arranque en la ventana principal de la app: con ella llega el estado «navegador».
@@ -174,7 +182,6 @@ try {
   check('Ajustes cambia el tema (oscuro)', await hasta("document.documentElement.dataset.theme === 'dark'"));
   await pulsar('#ajustes [data-opcion="claro"]');
   check('… y claro, y se recuerda en la dirección', await hasta("document.documentElement.dataset.theme === 'light' && location.hash.includes('tema=claro')"));
-  check('Ajustes lleva a la interfaz anterior (/control)', await run("return Boolean(document.querySelector('#ajustes a[href=\"/control\"]'))"));
   await tecla('Escape');
 
   // ---- T2: la zona de mandos, con las órdenes reales ----
@@ -899,6 +906,20 @@ try {
   check('Ajustes: todas las secciones de /control y las de la ventana', ['Esta ventana', 'Apariencia', 'Proyector', 'Este equipo', 'Dispositivos', 'Usuarios', 'Internet', 'Programas', 'Apagar', 'Acerca de'].every((t) => (secciones || []).some((x) => x.startsWith(t))), secciones);
   check('… Este equipo, con sus tres filas', await run("return document.querySelectorAll('#ajustes .equipo-fila').length === 3"));
   check('… los programas del equipo', await hasta("document.querySelectorAll('#ajustes .tool').length > 0"));
+  check('… sin «Abrir la interfaz anterior» ni «Cambiar de función», que sacan de la ventana', await run("const a = document.getElementById('ajustes'); return !a.textContent.includes('Abrir la interfaz anterior') && !a.textContent.includes('Cambiar de función') && !a.querySelector('a[href=\"/control\"], a[href=\"/\"], [data-act=\"anterior\"]')"));
+  const yt = "document.querySelector('#ajustes .tool[data-id=\"yt-dlp\"]')";
+  await run(`[...${yt}.querySelectorAll('button')].find((b) => b.textContent.includes('Instalar')).click(); return true;`);
+  check('Instalar un programa: el aviso no manda a la cola del culto (la ventana no la tiene)', await hasta("document.getElementById('toast')?.textContent === 'Instalando yt-dlp.'"), await run("return document.getElementById('toast')?.textContent"));
+  check('… y su avance sale en la propia fila del programa', await hasta(`${yt}.querySelector('.job')`));
+  check('… si falla, la fila lo dice con su error, y el aviso se puede quitar', await hasta(`${yt}.querySelector('.job.error small')?.textContent.length > 5`, 10000) && (await run(`${yt}.querySelector('.job.error .icon-btn').click(); return true;`)) && await hasta(`!${yt}.querySelector('.job')`));
+  await run("[...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.includes('Revisar el equipo')).click(); return true;");
+  check('«Revisar el equipo» se abre dentro de Ajustes, sin salir de /ventana', await hasta("document.querySelector('#ajustes .rev .mod') && document.querySelectorAll('#ajustes .rev .req').length > 3") && await run("return location.pathname === '/ventana' && document.getElementById('ajustes').matches(':popover-open')"));
+  check('… dice qué funcionará en cada módulo (con su texto, no solo el color) y qué hacer con cada programa', await run("const r = document.querySelector('#ajustes .rev'); const m = r.querySelector('.mod.limited'); const f = r.querySelector('.req.missing'); return Boolean(m && m.querySelector('.ic') && m.textContent.includes('No se podrá') && f && f.querySelector('.req-state').textContent === 'Falta' && f.querySelector('.req-fix a[href]') && f.querySelector('.req-fix details code') && r.querySelector('.rev-lead').textContent.startsWith('Manna funciona'))"));
+  check('… no lleva «Abrir Manna»', await run("return !document.querySelector('#ajustes .rev').textContent.includes('Abrir Manna') && !document.querySelector('#ajustes .rev a[href=\"/control\"]')"));
+  await run("[...document.querySelectorAll('#ajustes .rev button')].find((b) => b.textContent.includes('Volver a comprobar')).click(); return true;");
+  check('… «Volver a comprobar» revisa el equipo (tools.scan)', await hasta("document.getElementById('toast')?.textContent === 'Equipo revisado'"), await run("return document.getElementById('toast')?.textContent"));
+  await run("[...document.querySelectorAll('#ajustes .rev button')].find((b) => b.textContent.includes('Volver a los programas')).click(); return true;");
+  check('… y «Volver a los programas» deja la lista de antes', await hasta("document.querySelector('#ajustes .tool') && !document.querySelector('#ajustes .rev')"));
   await pulsar('#ajustes [data-opcion="oscuro"]');
   check('… el tema oscuro, desde Ajustes', await hasta("document.documentElement.dataset.theme === 'dark'"));
   await pulsar('#ajustes [data-opcion="claro"]');
@@ -990,6 +1011,8 @@ try {
       ['sitios', 'pestana=control&modulo=web', "document.querySelector('#r-panel .prow')?.click()"],
       ['atajos', 'pestana=control&modulo=atajos', ''],
       ['ajustes', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click()"],
+      // Ajustes con «Revisar el equipo» abierta dentro de Programas.
+      ['ajustes-revision', 'pestana=control&modulo=orden', "document.querySelector('[data-act=\"settings\"]')?.click(); await new Promise((r) => setTimeout(r, 500)); [...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.includes('Revisar el equipo'))?.click(); await new Promise((r) => setTimeout(r, 600)); document.querySelector('#ajustes .rev')?.closest('.set').scrollIntoView({ block: 'start' })"],
       ['explorador', 'pestana=explorador', ''],
       ['navegador', 'pestana=navegador', ''],
       ['himno', 'pestana=control&modulo=himnario', '', himno],
@@ -1029,10 +1052,33 @@ try {
     }
     console.log(`Capturas en ${dir}`);
   }
+
+  // ---- Ajustes: el tamaño de la interfaz y la carpeta de contenido ----
+  // Al final: cambiar la carpeta de contenido deja sin el himnario de mentira (MANNA_HIMNARIO) a lo que viniera después.
+  paso = 'Ajustes: tamaño y carpeta de contenido';
+  await tamano(1366, 768);
+  await ir('/ventana');
+  await hasta("document.documentElement.dataset.listo === '1'");
+  await pulsar('[data-act="settings"]');
+  await hasta("document.getElementById('ajustes').matches(':popover-open')");
+  check('Ajustes de la ventana no ofrece «Tamaño de la interfaz» (la ventana se adapta sola)', await run("return !document.querySelector('#ajustes input[aria-label=\"Tamaño de la interfaz\"]')"));
+  await hasta("document.getElementById('ajustes').matches(':popover-open')");
+  // Lo que la página manda al servidor, para ver que «Abrir la carpeta» y «Cambiar…» hicieron su pedido y no fallaron.
+  await run("window.__acc = []; const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a); if (String(a[0]).includes('/api/action')) window.__acc.push({ cuerpo: String(a[1]?.body), estado: r.status }); return r; }; return true;");
+  const pidio = (tipo) => `window.__acc.some((x) => x.cuerpo.includes('${tipo}') && x.estado === 200)`;
+  const boton = (texto) => `[...document.querySelectorAll('#ajustes button')].find((b) => b.textContent.trim() === ${JSON.stringify(texto)})`;
+  await run(`${boton('Cambiar…')}.click(); return true;`);
+  check('Carpeta de contenido: «Cambiar…» elige la carpeta (system.contentPick) y la usa (system.contentSet)', await hasta(`${pidio('system.contentPick')} && ${pidio('system.contentSet')}`));
+  check('… Manna usa la carpeta elegida y Ajustes la muestra', await hastaQue((st) => st.system.content.dir === ELEGIDA) && await hasta(`document.querySelector('#ajustes .content-path').textContent === ${JSON.stringify(ELEGIDA)}`));
+  await run(`${boton('Abrir la carpeta')}.click(); return true;`);
+  check('… «Abrir la carpeta» funciona en la ventana (system.contentOpen)', await hasta(pidio('system.contentOpen')));
+  check('… sin errores de JavaScript', !errores().length, errores());
+  limpiar();
 } catch (err) {
   check(`sin fallos inesperados (${paso})`, false, err.stack || err);
 } finally {
   sitio.close();
+  descargas.close();
   chrome.close();
   await m.parar();
   // Después de parar Manna: en Windows, con sus archivos abiertos, no se deja borrar (EPERM).

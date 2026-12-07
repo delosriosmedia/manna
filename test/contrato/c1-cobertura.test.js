@@ -14,8 +14,6 @@ const SIN_PROBAR = {
   'projection.display': 'Abrir la ventana de proyección requiere segunda pantalla física y navegador (el arnés corre con MANNA_SIN_VENTANA=1).',
   'system.shutdown': 'Apaga el proceso del servidor bajo prueba; en Manna rust pide además la clave del arranque.',
   'system.restart': 'Cierra el proceso actual y relanza otro; el arnés perdería el control del proceso hijo.',
-  'system.contentPick': 'Abre la ventana nativa del sistema (osascript o FolderBrowserDialog) para elegir una carpeta.',
-  'system.contentOpen': 'Abre el Explorador o el Finder del sistema (inhibido por MANNA_NO_OPEN=1 en el arnés).',
   'POST /api/bible/ocr': 'El reconocimiento de texto depende de la API nativa del sistema operativo (Apple Vision o Windows.Media.Ocr).',
   'tools.install': 'Descargar e instalar un programa requiere internet (o un binario propio del sistema) y el arnés corre sin red.',
   'GET /api/hymns/:number/pista.mp4': 'Sacar la segunda pista de sonido de un himno requiere ffmpeg (el arnés corre con MANNA_FALTA).',

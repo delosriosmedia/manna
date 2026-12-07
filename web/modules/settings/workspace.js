@@ -6,6 +6,7 @@ import { alCambiar, estadoDe, forzar, modoDe } from '/core/ajustes-equipo.js';
 import { whenLabel } from '/core/time.js';
 import { chooseContent } from '../../core/contenido.js';
 import { createDisplayToggle, createStylePanel, createTestCardButton, describeDisplay } from '../projection/controls.js';
+import { jobRow } from '../../core/jobs.js';
 import { openDevicesDialog } from '../system/devices.js';
 import { usersBody } from './usuarios.js';
 
@@ -115,7 +116,7 @@ function mount(el, ctx) {
       section('Usuarios', 'Usuarios', 'Quién puede entrar en las funciones de control y en cuáles. Cada persona entra con su nombre y su PIN; el equipo principal entra sin PIN, como administrador.',
         ...usersBody(ctx.user)),
       section('Programas', 'Programas del equipo principal', 'Lo que Manna usa para convertir videos, descargar de YouTube y abrir presentaciones. Ninguno que falte impide abrir Manna.',
-        tools, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/requisitos') }, icon('check-circle', 16), 'Revisar el equipo'))),
+        tools, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => (ctx.revisarEquipo ? ctx.revisarEquipo() : go('/requisitos')) }, icon('check-circle', 16), 'Revisar el equipo'))),
       section('Contenido', 'Carpeta de contenido', 'Las biblias, el himnario y los videos y audios de la iglesia. Al cambiarla, Manna usa la nueva al momento, sin reiniciar; la anterior queda como estaba.',
         contentPath, contentHas,
         ctx.isLocal ? h('div', { class: 'row', style: 'flex-wrap: wrap;' },
@@ -125,9 +126,10 @@ function mount(el, ctx) {
       section('Disco', 'Espacio en disco', 'Lo que ocupa lo subido o descargado desde Manna. Lo de la carpeta Contenido (himnario, biblias y medios) no cuenta y nunca se borra.',
         diskList, diskFree),
       section('Este dispositivo', 'Este dispositivo', 'Solo cambia aquí: cada celular, tableta o equipo tiene lo suyo.',
-        h('div', { class: 'label' }, 'Tamaño de la interfaz'),
-        h('div', { class: 'ui-size' }, h('span', { class: 'ui-a', 'aria-hidden': 'true' }, 'A'), sizeSlider, h('span', { class: 'ui-a big', 'aria-hidden': 'true' }, 'A')),
-        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/') }, icon('arrows-left-right', 16), 'Cambiar de función')),
+        // La ventana de Manna rust se adapta sola a su pantalla, y un zoom movería las pestañas nativas del Navegador.
+        !ctx.enVentana && h('div', { class: 'label' }, 'Tamaño de la interfaz'),
+        !ctx.enVentana && h('div', { class: 'ui-size' }, h('span', { class: 'ui-a', 'aria-hidden': 'true' }, 'A'), sizeSlider, h('span', { class: 'ui-a big', 'aria-hidden': 'true' }, 'A')),
+        !ctx.enVentana && h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go('/') }, icon('arrows-left-right', 16), 'Cambiar de función')),
         nueva),
       ctx.isLocal && section('Apagar', 'Apagar o reiniciar', 'Al apagarlo se cierra la proyección y los demás dispositivos se desconectan. Reiniciarlo sirve para terminar una actualización: vuelve a abrirse solo.',
         h('div', { class: 'row', style: 'flex-wrap: wrap;' },
@@ -152,22 +154,31 @@ function mount(el, ctx) {
       ? 'No hay una segunda pantalla conectada. Al conectar el proyector, la ventana se abre sola.'
       : `${d.text}.`;
   });
-  subscribe('tools', ({ list }) => {
-    tools.replaceChildren(...list.map((t) => h('div', { class: `tool${t.found ? '' : ' missing'}`, dataset: { id: t.id } },
+  // La ventana principal no tiene la cola del culto: el avance de instalar o actualizar se ve en la fila del programa,
+  // hasta que termina (ya no hace falta) o falla (con su error).
+  let toolList = [];
+  let jobList = [];
+  const jobOf = (t) => (ctx.enVentana ? jobList.filter((j) => j.owner === 'tools' && j.ref === t.id && j.state !== 'done').at(-1) : null);
+  const aviso = (t, verbo) => toast(ctx.enVentana ? `${verbo} ${t.name}.` : `${verbo} ${t.name}. El avance está en la cola del culto.`);
+  function paintTools() {
+    tools.replaceChildren(...toolList.map((t) => h('div', { class: `tool${t.found ? '' : ' missing'}`, dataset: { id: t.id } },
       icon(t.found ? 'check-circle' : 'warning-circle', 18),
       h('span', { class: 'item-text' }, h('strong', {}, t.name),
         h('small', {}, t.found ? [t.detail !== t.name && t.detail, t.version && `versión ${t.version}`].filter(Boolean).join(' · ') || 'Instalado' : t.level === 'optional' ? 'No está (opcional)' : 'Falta')),
       // Uno que falta y Manna sabe instalar, se instala desde aquí, en el equipo principal.
       !t.found && t.installable && ctx.isLocal && h('button', { class: 'btn', disabled: t.installing, onclick: guard(async () => {
         await action('tools.install', { id: t.id });
-        toast(`Instalando ${t.name}. El avance está en la cola del culto.`);
+        aviso(t, 'Instalando');
       }) }, icon('download-simple', 15), t.installing ? 'Instalando…' : 'Instalar'),
       // Un programa que conviene tener al día (yt-dlp) se actualiza desde aquí, en el equipo principal.
       t.found && t.update && ctx.isLocal && h('button', { class: 'btn', title: t.update, disabled: t.installing, onclick: guard(async () => {
         await action('tools.install', { id: t.id });
-        toast(`Actualizando ${t.name}. El avance está en la cola del culto.`);
-      }) }, icon('arrow-clockwise', 15), t.installing ? 'Actualizando…' : 'Actualizar'))));
-  });
+        aviso(t, 'Actualizando');
+      }) }, icon('arrow-clockwise', 15), t.installing ? 'Actualizando…' : 'Actualizar'),
+      jobOf(t) && h('div', { class: 'tool-job' }, jobRow(jobOf(t), { canDismiss: ctx.isLocal })))));
+  }
+  subscribe('tools', ({ list }) => { toolList = list; paintTools(); });
+  if (ctx.enVentana) subscribe('jobs', ({ list }) => { jobList = list; paintTools(); });
 
   subscribe('conexiones', ({ porRol = {} }) => {
     const n = (role) => porRol[role] || 0;
