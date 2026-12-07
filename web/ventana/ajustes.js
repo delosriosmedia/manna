@@ -1,8 +1,9 @@
 // Ajustes de la ventana principal: una capa no modal (popover) sobre el panel del módulo, con lo que está al aire a la
 // vista. Monta el módulo Ajustes de /control (web/modules/settings/workspace.js: apariencia de la proyección, proyector,
 // este equipo, dispositivos, usuarios, programas, contenido, disco, este dispositivo, apagar y acerca de) para no
-// duplicarlo, con el estilo nuevo (#ajustes en ventana.css), y le suma lo de esta ventana: el tema, «Abrir la interfaz
-// anterior» y la sección Internet.
+// duplicarlo, con el estilo nuevo (#ajustes en ventana.css), y le suma lo de esta ventana: el tema y la sección Internet.
+// Nada de aquí saca de la ventana: «Revisar el equipo» se abre dentro de Programas.
+import { subscribe } from '/core/api.js';
 import { guard, h } from '/core/dom.js';
 import settings from '/modules/settings/workspace.js';
 import { ic } from './piezas.js';
@@ -11,9 +12,10 @@ export function createAjustes({ me, puede, tema, setTema, alAbrir }) {
   const caja = h('div', { id: 'ajustes', popover: 'auto', role: 'dialog', 'aria-labelledby': 'aj-t' });
   document.body.append(caja);
 
-  // El módulo de /control, montado una vez. ctx.enVentana: sin «Abrir la interfaz nueva», que es esta.
+  // El módulo de /control, montado una vez. ctx.enVentana: sin «Abrir la interfaz nueva» ni «Cambiar de función», y el
+  // avance de instalar un programa en su fila. ctx.revisarEquipo: la revisión dentro de Ajustes, no la página /requisitos.
   const raiz = h('div', { class: 'ws' });
-  const ctx = { role: 'control', isLocal: me.isLocal, user: me.user, can: puede, canProject: true, layout: () => 'computador', setPart: () => {}, go: () => {}, has: () => true, enVentana: true };
+  const ctx = { role: 'control', isLocal: me.isLocal, user: me.user, can: puede, canProject: true, layout: () => 'computador', setPart: () => {}, go: () => {}, has: () => true, enVentana: true, revisarEquipo: () => revisarEquipo() };
   const modulo = settings.mount(raiz, ctx);
   const nav = raiz.querySelector('.set-nav');
   const secciones = raiz.querySelector('.settings');
@@ -30,10 +32,7 @@ export function createAjustes({ me, puede, tema, setTema, alAbrir }) {
     return [box, b];
   };
   const [ventana, bVentana] = seccion('Esta ventana', 'Esta ventana', 'El tema solo cambia aquí. La proyección tiene su propia apariencia, debajo.',
-    h('div', { class: 'label' }, 'Tema'), temaSeg,
-    h('div', { class: 'label', style: 'margin-top:14px' }, 'Interfaz anterior'),
-    h('p', { class: 'muted' }, 'Si algo falla aquí, la interfaz de siempre sigue en /control, con todo. Desde sus Ajustes se vuelve a esta.'),
-    h('a', { class: 'btn btn-line', href: '/control', dataset: { act: 'anterior' } }, ic('arrow-square-out', 'sm'), 'Abrir la interfaz anterior'));
+    h('div', { class: 'label' }, 'Tema'), temaSeg);
   // shortcut: la primera versión de Manna rust es solo local (decisión 82): esta sección explica; cuando vuelva la
   // conexión por internet (el túnel), va aquí su interruptor, como en Manna web.
   const [internet, bInternet] = seccion('Internet', 'Internet', null,
@@ -45,6 +44,31 @@ export function createAjustes({ me, puede, tema, setTema, alAbrir }) {
   (usuarios || secciones.lastElementChild).after(internet);
   const bUsuarios = [...nav.children].find((b) => b.textContent === 'Usuarios');
   (bUsuarios || nav.lastElementChild).after(bInternet);
+
+  // «Revisar el equipo»: reemplaza la lista de Programas por la revisión (el resumen por módulo, cada programa con su
+  // avance y cómo instalarlo), con «Volver a los programas». Se carga al pedirla: web/core/revision.js trae el registro de módulos.
+  const programas = [...secciones.querySelectorAll('.set')].find((s) => s.querySelector('h2')?.textContent.startsWith('Programas'));
+  const cuerpo = programas.querySelector('.set-body');
+  const lista = [...cuerpo.childNodes];
+  let vista;
+  const revisarEquipo = guard(async () => {
+    if (!vista) {
+      const { crearRevision, resumen, volverAComprobar } = await import('/core/revision.js');
+      const lead = h('p', { class: 'rev-lead' });
+      const modulos = h('div', { class: 'rev-mods' });
+      const programasRev = h('div', { class: 'rev-list' });
+      const revision = crearRevision({ modules: modulos, list: programasRev, esLocal: me.isLocal, puedeActuar: me.isLocal, nivel: 'h3' });
+      subscribe('tools', ({ list, pending, checked }) => { if (checked) { revision.pintar(list); lead.textContent = resumen(pending); } });
+      subscribe('jobs', ({ list }) => revision.trabajos(list));
+      vista = h('div', { class: 'rev' },
+        h('div', { class: 'row' },
+          h('button', { type: 'button', class: 'btn', onclick: () => cuerpo.replaceChildren(...lista) }, ic('arrow-left'), 'Volver a los programas'),
+          me.isLocal && volverAComprobar()),
+        lead, modulos, h('h3', {}, 'Programas'), programasRev);
+    }
+    cuerpo.replaceChildren(vista);
+    vista.querySelector('button').focus();
+  });
 
   const cerrar = h('button', { type: 'button', class: 'rb sm ghost', 'aria-label': 'Cerrar Ajustes', onclick: () => caja.hidePopover() }, ic('x'));
   caja.append(h('div', { class: 'aj-hd' }, h('h2', { id: 'aj-t' }, 'Ajustes'), cerrar), nav, secciones);

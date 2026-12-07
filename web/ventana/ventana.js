@@ -9,7 +9,7 @@ import { guard, h } from '/core/dom.js';
 import { prefs } from '/core/prefs.js';
 import { can, ensureRole } from '/core/session.js';
 import { toggleMode } from '/modules/projection/controls.js';
-import { aviso, createAire, modo, pasar, volver, volverQueda } from './aire.js';
+import { aviso, createAire, modo, pasar } from './aire.js';
 import { createAjustes } from './ajustes.js';
 import { createAtajos } from './atajos.js';
 import { createBiblia } from './biblia.js';
@@ -153,7 +153,7 @@ window.addEventListener('hashchange', () => { leerHash(); aplicarTema(); pintarT
 
 // ---- Teclado ----
 // - Ctrl+1/2/3 cambian de pestaña y Ctrl+K abre Buscar, desde donde sea (también ⌘ en el Mac).
-// - Teclas de emergencia: Mayús+B (Negro), Mayús+C (Solo fondo) y Mayús+V (Volver), desde cualquier lado salvo
+// - Teclas de emergencia: Mayús+B (Negro) y Mayús+C (Solo fondo), desde cualquier lado salvo
 //   escribiendo en un campo (A-1, C-2, D-1).
 // - ← → y AvPág RePág pasan dentro de lo que está al aire, salvo con el foco en una lista o rejilla que usa esas flechas,
 //   en un deslizador o en un campo. Nunca saltan a otro elemento del orden: eso solo se hace en su módulo.
@@ -180,7 +180,6 @@ document.addEventListener('keydown', (ev) => {
     const k = ev.key.toLowerCase();
     if (k === 'b') { ev.preventDefault(); toggleMode('black'); return; }
     if (k === 'c') { ev.preventDefault(); toggleMode('clear'); return; }
-    if (k === 'v') { ev.preventDefault(); if (volverQueda() > 0) volver(); return; }
   }
   if (ev.key === 'Escape') { aviso.cerrar?.(); return; }
   if (ev.key === 'F6') {

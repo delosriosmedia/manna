@@ -17,6 +17,13 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-07 · Claude Code · Claude Sonnet 5.5 (Ajustes de la ventana, encargo V7)
+
+Rama: `v7-ajustes` · Commits: ninguno (cambios sin confirmar)
+
+- Hecho: `system.contentPick` y `system.contentOpen` en `rust/servidor/src/modulos/sistema.rs`; `web/core/revision.js` (la revisión del equipo, compartida con `/requisitos`) montada dentro de Ajustes → Programas; sin «Abrir la interfaz anterior» ni «Cambiar de función»; el avance de instalar sale en la fila; el tamaño de la interfaz no se ofrece en la ventana (se adapta sola; un zoom movería el popover de Ajustes y las vistas del Navegador).
+- Pruebas nuevas: 3 de Rust, `test/contrato/c1-contenido.test.js` y los casos de la ventana en `scripts/probar-ventana.mjs` (más la vista `ajustes-revision` de las capturas).
+
 ## 2026-12-06 · Claude Code · Claude Opus 5.5 (ventana principal de Manna rust, encargo 2)
 
 Rama: `ui-ventana` · Commits: 8dfb45e (junta `app`, E7 partes 2 y 3) y de 7639141 a f190dc2
