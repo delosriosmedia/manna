@@ -202,13 +202,17 @@ test('tras un reinicio, el himno al aire vuelve', async () => {
   await s.send('projection.show', { kind: 'song', data: { number: 2, track: 'vocal' } });
   assert.equal((await s.state()).projection.item?.kind, 'song');
   await s.stop();
+  // Sin esto, con una segunda pantalla conectada, «listening» abre la proyección de verdad en ella y la prueba se cuelga.
+  process.env.MANNA_SIN_VENTANA = '1';
   const app = createApp({ rootDir: ROOT, dataDir: s.dataDir, biblesDir: path.join(tmp, 'biblias'), hymnsDir: s.hymnsDir });
   try {
     for (const setup of [projection, order, hymns]) await setup(app);
+    delete process.env.MANNA_SIN_VENTANA;
     app.store.emit('listening', 0);
     await new Promise((resolve) => { setImmediate(resolve); });
     assert.deepEqual([app.store.get('projection').item?.kind, app.store.get('projection').item?.source.data.number], ['song', 2]);
   } finally {
+    delete process.env.MANNA_SIN_VENTANA;
     await app.close();
   }
 });
