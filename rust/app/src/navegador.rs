@@ -6,7 +6,8 @@
 //! se ve solo con su pestaña delante; lo demás (`target=_blank`) es una pestaña nueva. Parte 3: las descargas, a la
 //! carpeta que da el servidor. Parte 4: vaciar el perfil entero («Cerrar todas las sesiones»), sin autorrelleno, sin
 //! guardar contraseñas y sin notificaciones de los sitios. Parte 5: compartir una pestaña en vivo en la proyección
-//! (captura mientras está delante; movida a la ventana de proyección con `reparent` cuando se deja de ver). Parte 6:
+//! (captura mientras está delante; movida a la ventana de proyección con `reparent` cuando se deja de ver, y entonces, V9,
+//! la proyección se captura y se pinta en el Control, donde la web dice con `navegador.espejo`). Parte 6:
 //! AvPág y RePág sin modificadores llegan a Manna aunque el foco esté en una pestaña (en Windows por
 //! `AcceleratorKeyPressed`; en Mac por el monitor local de `teclas.rs`).
 use crate::compartir::{self, Recorte};
@@ -44,10 +45,17 @@ struct Fisico {
     alto: u32,
 }
 
+fn recorte(f: Fisico) -> Recorte {
+    Recorte { x: f.x, y: f.y, ancho: f.ancho, alto: f.alto }
+}
+
 fn fisico(h: Hueco, escala: f64) -> Fisico {
     let n = |v: f64| (v * escala).round();
     Fisico { x: n(h.x) as i32, y: n(h.y) as i32, ancho: n(h.ancho).max(1.0) as u32, alto: n(h.alto).max(1.0) as u32 }
 }
+
+/// Una captura: el recorte del origen y, en el espejo, su sitio en la ventana principal.
+type Pedida = (Recorte, Option<Recorte>);
 
 /// El motor de Tauri. Todo lo hace en el hilo principal; guarda la pestaña que dejó a la vista y el estado de compartir.
 #[derive(Clone)]
@@ -57,8 +65,9 @@ pub struct Vistas {
     puesta: Arc<Mutex<Option<(u64, Fisico)>>>,
     /// La pestaña movida ahora a la ventana de proyección (compartida pero no delante).
     en_proyeccion: Arc<Mutex<Option<u64>>>,
-    /// Último recorte capturado, para no repetir `compartir::empezar` si no cambió.
-    ultimo_recorte: Arc<Mutex<Option<Recorte>>>,
+    /// Última captura pedida (recorte del origen y, en el espejo, su sitio en la principal), para no repetir
+    /// `compartir::empezar` si no cambió.
+    ultima: Arc<Mutex<Option<Pedida>>>,
     pendiente: Arc<AtomicBool>,
     serie: Arc<AtomicU64>,
     /// Lo que se está bajando: dirección → número de la descarga (en Mac, al terminar no llega la ruta).
@@ -87,13 +96,20 @@ pub fn iniciar(app: &AppHandle, servidor: &App, foco: bool) {
         nav: nav.clone(),
         puesta: Arc::default(),
         en_proyeccion: Arc::default(),
-        ultimo_recorte: Arc::default(),
+        ultima: Arc::default(),
         pendiente: Arc::default(),
         serie: Arc::default(),
         bajando: Arc::default(),
         foco,
     };
     app.manage(vistas.clone());
+    // En Mac la captura arranca sin esperar y puede fallar después: si era el espejo, la tarjeta del Control dice por qué.
+    let v = vistas.clone();
+    compartir::al_fallar(move |motivo| {
+        if bloquear(&v.ultima).take().is_some_and(|(_, donde)| donde.is_some()) {
+            v.nav.espejo_fallo(Some(motivo));
+        }
+    });
     nav.conectar(Arc::new(vistas));
 }
 
@@ -103,7 +119,7 @@ pub fn recolocar(app: &AppHandle) {
         if let Some(p) = bloquear(&v.puesta).as_mut() {
             p.1 = Fisico::default();
         }
-        *bloquear(&v.ultimo_recorte) = None;
+        *bloquear(&v.ultima) = None;
         v.colocar();
     }
 }
@@ -118,7 +134,7 @@ pub fn soltar_proyeccion(app: &AppHandle) {
         .run_on_main_thread(move || {
             compartir::parar();
             if let Some(v) = h.try_state::<Vistas>() {
-                *bloquear(&v.ultimo_recorte) = None;
+                *bloquear(&v.ultima) = None;
                 if let Some(id) = bloquear(&v.en_proyeccion).take() {
                     if let (Some(wv), Some(principal)) = (v.vista(id), h.get_window(VENTANA)) {
                         let _ = wv.hide();
@@ -310,16 +326,13 @@ impl Vistas {
         };
         if let Some((_, f)) = nueva.filter(|(d, _)| *d == id) {
             self.devolver_de_proyeccion(principal, nueva);
-            let recorte = Recorte { x: f.x, y: f.y, ancho: f.ancho, alto: f.alto };
-            if *bloquear(&self.ultimo_recorte) != Some(recorte) {
-                match compartir::empezar(principal, &proyeccion, recorte) {
-                    Ok(()) => *bloquear(&self.ultimo_recorte) = Some(recorte),
-                    Err(e) => eprintln!("No se pudo compartir la pestaña {id}: {e}"),
-                }
-            }
+            self.capturar(principal, recorte(f), &proyeccion, None, id);
             compartir::mostrar(mostrando);
         } else {
-            self.parar_captura();
+            // La captura de la principal a la proyección se para antes de mover la pestaña: si no, se vería el hueco vacío.
+            if bloquear(&self.ultima).is_some_and(|(_, donde)| donde.is_none()) {
+                self.parar_captura();
+            }
             if bloquear(&self.en_proyeccion).is_some_and(|otra| otra != id) {
                 self.devolver_de_proyeccion(principal, nueva);
             }
@@ -337,12 +350,46 @@ impl Vistas {
                 let _ = wv.set_bounds(Rect { position: PhysicalPosition::new(0, 0).into(), size: tam.into() });
             }
             let _ = if mostrando { wv.show() } else { wv.hide() };
+            // V9: el espejo en el Control, mientras la web diga dónde y la proyección la esté mostrando.
+            let espejo = self.nav.espejo().filter(|_| mostrando);
+            match (espejo, proyeccion.inner_size(), principal.scale_factor()) {
+                (Some(e), Ok(tam), Ok(escala)) if tam.width > 0 && tam.height > 0 => {
+                    let todo = Recorte { x: 0, y: 0, ancho: tam.width, alto: tam.height };
+                    self.capturar(&proyeccion, todo, principal, Some(recorte(fisico(e, escala))), id);
+                }
+                _ => self.parar_captura(),
+            }
         }
+    }
+
+    /// Empieza (o pone al día) la captura si cambió; con `donde`, es el espejo y su fallo se publica.
+    fn capturar(&self, origen: &Window, recorte: Recorte, destino: &Window, donde: Option<Recorte>, id: u64) {
+        if *bloquear(&self.ultima) == Some((recorte, donde)) {
+            return;
+        }
+        match compartir::empezar(origen, recorte, destino, donde) {
+            Ok(()) => {
+                *bloquear(&self.ultima) = Some((recorte, donde));
+                self.espejo_fallo(None);
+            }
+            Err(e) => {
+                eprintln!("No se pudo {} la pestaña {id}: {e}", if donde.is_some() { "ver en el Control" } else { "compartir" });
+                *bloquear(&self.ultima) = None;
+                if donde.is_some() {
+                    self.espejo_fallo(Some(e));
+                }
+            }
+        }
+    }
+
+    fn espejo_fallo(&self, motivo: Option<String>) {
+        self.nav.espejo_fallo(motivo);
     }
 
     fn parar_captura(&self) {
         compartir::parar();
-        *bloquear(&self.ultimo_recorte) = None;
+        *bloquear(&self.ultima) = None;
+        self.espejo_fallo(None);
     }
 
     /// Devuelve a `principal` la pestaña que estuviera en la proyección: escondida y dormida, o en su hueco si está delante.

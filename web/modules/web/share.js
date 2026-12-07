@@ -1,4 +1,4 @@
-import { action, connectionId, connectionIsLocal, connectionRole, onConnection, onSignal, subscribe } from '../../core/api.js';
+import { action, connectionId, connectionIsLocal, connectionRole, onConnection, onSignal, state, subscribe } from '../../core/api.js';
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { registerKind } from '../../core/kinds.js';
@@ -118,9 +118,19 @@ registerKind('share', {
 
   // La recibe solo una pantalla de proyección del equipo principal; las demás y las miniaturas ven una tarjeta.
   draw(host, { thumbnail }) {
+    // En la ventana principal de Manna rust la app pinta encima lo que sale (V9): la tarjeta queda debajo y, si la app no
+    // pudo, dice por qué (espejoFallo, que solo le llega a esa ventana).
     if (thumbnail || connectionRole() !== 'proyeccion' || !connectionIsLocal()) {
-      host.replaceChildren(h('div', { class: 'web-card' }, icon('screencast', 48), h('strong', {}, 'Pestaña compartida'), h('small', {}, 'Se ve en el proyector')));
-      return { update() {} };
+      let antes = {};
+      const tarjeta = () => {
+        const fallo = (!thumbnail && state.navegador?.espejoFallo) || null;
+        if (fallo === antes) return;
+        antes = fallo;
+        host.replaceChildren(h('div', { class: 'web-card' }, icon('screencast', 48), h('strong', {}, 'Pestaña compartida'),
+          h('small', {}, fallo ? `Se ve en el proyector. Aquí no se pudo mostrar: ${fallo}` : 'Se ve en el proyector')));
+      };
+      tarjeta();
+      return { update() {}, destroy: subscribe('navegador', tarjeta) };
     }
     let video = null;
     let id = null;

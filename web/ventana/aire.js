@@ -9,7 +9,7 @@
 // El orden solo se maneja en su módulo: pasar nunca salta a otro elemento del orden.
 import { action, api, connectionId, state, stepAir, subscribe } from '/core/api.js';
 import { alCambiar, efectivo, vigilarInterfaz } from '/core/ajustes-equipo.js';
-import { dialog, guard, h, menu, toast } from '/core/dom.js';
+import { dialog, guard, h, menu, pageZoom, toast } from '/core/dom.js';
 import { kindOf, titleOf } from '/core/kinds.js';
 import { createSender } from '/core/sender.js';
 import { describeDisplay, toggleMode } from '/modules/projection/controls.js';
@@ -17,7 +17,7 @@ import { createLiveControls } from '/modules/projection/live.js';
 import { goToStep } from '/modules/projection/slot.js';
 import { createStage, lightLayer, withOver } from '/modules/projection/stage.js';
 import { readout } from '/modules/time/kind.js';
-import { ic, marcaAire, repintar, say, unidad } from './piezas.js';
+import { ic, marcaAire, repintar, say, tapado, unidad, vigilarTapas } from './piezas.js';
 
 const PL = new Intl.PluralRules('es');
 
@@ -76,7 +76,7 @@ function pedido(url, listo) {
   return p.data;
 }
 
-export function createAire({ isLocal }) {
+export function createAire({ isLocal, control = () => true }) {
   // ---- La vista ----
   const screen = h('div', { class: 'proj' });
   const stage = createStage(screen, { thumbnail: !isLocal, moving: !isLocal });
@@ -495,7 +495,7 @@ export function createAire({ isLocal }) {
   // Salen al mover el puntero sobre la vista y se van al salir de ella. Un clic en la vista (fuera de ellos) los esconde
   // sin tocar lo que está al aire, y siguen escondidos mientras el puntero no se mueva. Con el foco dentro se ven (CSS).
   let clicEn = null; // dónde fue el clic que los escondió
-  const verMandos = (si) => { vista.dataset.mandos = si ? '1' : ''; };
+  const verMandos = (si) => { vista.dataset.mandos = si ? '1' : ''; colocarEspejo(); };
   vista.addEventListener('pointermove', (ev) => {
     if (ev.pointerType === 'touch') return;
     if (clicEn && Math.hypot(ev.clientX - clicEn.x, ev.clientY - clicEn.y) < 4) return; // el temblor del clic no cuenta
@@ -516,6 +516,35 @@ export function createAire({ isLocal }) {
     verMandos(!esconder);
   });
 
+  // ---- El espejo (V9) ----
+  // Con la pestaña compartida al aire, la app la tiene en la ventana de proyección y pinta encima de la vista lo mismo que
+  // sale: le decimos dónde con navegador.espejo { x, y, ancho, alto } (píxeles CSS de la ventana entera, como el hueco del
+  // Navegador), o null para esconderlo. La app lo pinta encima de la página, así que se esconde mientras algo de la página
+  // caiga encima (tapado), fuera de la pestaña Control, con Negro o Solo fondo y si lo al aire no es esa pestaña. Los mandos
+  // que salen sobre la vista al pasar el puntero quedan libres: mientras se ven, el espejo termina encima de ellos. Debajo
+  // queda la tarjeta de share.js, que dice por qué si la app no pudo (espejoFallo).
+  let espejo = 'null'; // lo último mandado
+  function colocarEspejo() {
+    const n = state.navegador;
+    if (!n?.disponible) return; // sin la app no se manda nada: el servidor diría 409
+    const p = state.projection;
+    let datos = null;
+    if (control() && vista.isConnected && p?.mode === 'live' && p.item?.kind === 'share' && p.item.id === n.compartida && !tapado()) {
+      const r = vista.getBoundingClientRect();
+      const mandosVisibles = !vmandos.hidden && (vista.dataset.mandos === '1' || vmandos.matches(':has(:focus-visible)'));
+      const alto = mandosVisibles ? vmandos.getBoundingClientRect().top - r.top - 6 : r.height;
+      const z = pageZoom(); // con la interfaz ampliada, el sitio crece con ella
+      if (r.width > 0 && alto > 0) datos = { x: Math.round(r.left * z), y: Math.round(r.top * z), ancho: Math.round(r.width * z), alto: Math.round(alto * z) };
+    }
+    const quiero = JSON.stringify(datos);
+    if (quiero === espejo) return;
+    espejo = quiero;
+    action('navegador.espejo', datos).catch(() => { espejo = ''; }); // si falla, se intenta en el próximo cambio
+  }
+  new ResizeObserver(() => colocarEspejo()).observe(vista);
+  addEventListener('resize', () => colocarEspejo());
+  vigilarTapas(() => colocarEspejo());
+
   // ---- Al día ----
   const pintarCapasVista = () => stage.setLayers(withOver((state.layers?.slots || []).map(lightLayer(isLocal)), state.projection));
   let antes = null;
@@ -525,6 +554,7 @@ export function createAire({ isLocal }) {
     pintarAire();
     pintarZona();
     mudar(); // después de createLiveControls, que se suscribió antes y ya montó los mandos del tipo
+    colocarEspejo();
     // Lo que sale al aire se dice al lector de pantalla.
     const ahora = p.item ? `${p.item.uid}|${p.item.source?.step}` : '';
     if (antes !== null && ahora !== antes && p.item) say(`Al aire: ${titleOf(p.item)}`);
@@ -542,12 +572,13 @@ export function createAire({ isLocal }) {
   subscribe('order', () => pintarZona());
   subscribe('texts', () => { if (state.projection?.item?.kind === 'text') pintarZona(); });
   subscribe('time', () => { if (state.projection?.item?.kind === 'clock') pintarZona(); });
-  subscribe('navegador', () => { if (state.projection?.item?.kind === 'share') pintarZona(); });
+  subscribe('navegador', () => { if (state.projection?.item?.kind === 'share') pintarZona(); colocarEspejo(); });
   pintarVolumen();
 
   return {
     air,
     zona,
     setCompact(on) { compact = on; pintarAire(); pintarZona(); },
+    colocarEspejo,
   };
 }

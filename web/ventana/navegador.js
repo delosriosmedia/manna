@@ -12,7 +12,7 @@
 import { action, api, state, subscribe } from '/core/api.js';
 import { dialog, guard, h, pageZoom } from '/core/dom.js';
 import { whenLabel } from '/core/time.js';
-import { ic, repintar, say } from './piezas.js';
+import { ic, repintar, say, tapado, vigilarTapas } from './piezas.js';
 import { colorDe, letraDe } from './sitios.js';
 
 const POR_PAGINA = 50;
@@ -220,8 +220,7 @@ export function createNavegador({ activa, abrirMedios }) {
   }
 
   // ---- El hueco de las vistas: dónde van y si se ven ----
-  // Algo encima de la página: Buscar, Ajustes, un menú, una ventana de dom.js o la de las sesiones.
-  const tapado = () => Boolean(document.querySelector('#buscar[open], #ajustes:popover-open, #sesiones[open], .menu, .modal-backdrop'));
+  // Algo encima de la página (`tapado` de piezas.js): Buscar, Ajustes, un menú, una ventana de dom.js o la de las sesiones.
   function colocar() {
     if (!puede()) return; // sin la app no se manda nada: el servidor diría 409
     const hueco = el.querySelector('[data-hueco]');
@@ -242,10 +241,7 @@ export function createNavegador({ activa, abrirMedios }) {
   }
   new ResizeObserver(() => colocar()).observe(el);
   addEventListener('resize', () => colocar());
-  new MutationObserver(() => colocar()).observe(document.body, { childList: true }); // menús y ventanas de dom.js
-  new MutationObserver(() => colocar()).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] }); // Buscar
-  document.addEventListener('toggle', () => colocar(), true);
-  document.addEventListener('close', () => colocar(), true);
+  vigilarTapas(() => colocar());
   subscribe('navegador', () => { if (el.isConnected) pintar(); });
   subscribe('projection', () => { if (el.isConnected && pestanas().length) pintar(); });
   subscribe('layers', () => { if (el.isConnected && nav()?.compartida != null) pintar(); });

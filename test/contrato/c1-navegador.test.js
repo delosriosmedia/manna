@@ -132,6 +132,7 @@ test('las órdenes del navegador: solo la ventana principal, revisan lo que lleg
       'navegador.adelante': { id: 1 },
       'navegador.recargar': { id: 1 },
       'navegador.hueco': { x: 0, y: 48, ancho: 1280, alto: 720 },
+      'navegador.espejo': { x: 900, y: 60, ancho: 640, alto: 360 },
       'navegador.mostrar': { visible: true },
       'navegador.compartir': { id: 1 },
     };
@@ -159,6 +160,7 @@ test('las órdenes del navegador: solo la ventana principal, revisan lo que lleg
       ['navegador.hueco', { x: -1, y: 0, ancho: 10, alto: 10 }, 'El hueco del navegador no es válido: x, y, ancho y alto en píxeles, sin negativos.'],
       ['navegador.hueco', { x: 0, y: 0, ancho: '10', alto: 10 }, 'El hueco del navegador no es válido: x, y, ancho y alto en píxeles, sin negativos.'],
       ['navegador.mostrar', { visible: 'sí' }, 'Falta si el navegador se ve: verdadero o falso.'],
+      ['navegador.espejo', { x: 0, y: -1, ancho: 10, alto: 10 }, 'El sitio del espejo no es válido: x, y, ancho y alto en píxeles, sin negativos, o null.'],
     ];
     for (const [tipo, datos, error] of malas) {
       const r = await m.accion(ventana, tipo, datos);
@@ -176,7 +178,7 @@ test('el estado navegador solo le llega a la ventana principal', SOLO_RUST, asyn
     const ventana = `${cookie}; manna-arranque=${m.clave}`;
     const estado = async (c) => (await m.pedir('/api/state', { cookie: c })).json();
     assert.deepEqual((await estado(ventana)).navegador, {
-      disponible: false, visible: false, activa: null, compartida: null, tecla: null, pestanas: [], descargas: [], emergentes: [], sesiones: false, recordarSesiones: false,
+      disponible: false, visible: false, activa: null, compartida: null, tecla: null, pestanas: [], descargas: [], emergentes: [], sesiones: false, recordarSesiones: false, espejoFallo: null,
     });
     assert.equal('navegador' in (await estado(cookie)), false);
     assert.equal('navegador' in (await estado()), false);

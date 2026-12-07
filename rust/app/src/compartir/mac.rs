@@ -1,7 +1,8 @@
-//! Compartir una pestaña en Mac (decisión 86): ScreenCaptureKit captura el trozo de la ventana principal donde está la
-//! pestaña usando `getCurrentProcessShareableContent` (solo ventanas del propio proceso, sin pedir permiso de grabar
-//! pantalla por TCC). Cada cuadro llega como un `IOSurface` y se asigna sin copiar a una `CALayer` encima de la
-//! proyección. Todas las funciones públicas corren en el hilo principal.
+//! Compartir una pestaña en Mac (decisión 86): ScreenCaptureKit captura un trozo de una ventana propia usando
+//! `getCurrentProcessShareableContent` (solo ventanas del propio proceso, sin pedir permiso de grabar pantalla por TCC).
+//! Cada cuadro llega como un `IOSurface` y se asigna sin copiar a una `CALayer` encima de la ventana de destino: la
+//! proyección entera, o (V9) un rectángulo de la principal, en una vista que deja pasar el ratón a la página de debajo.
+//! Todas las funciones públicas corren en el hilo principal.
 use super::Recorte;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -9,9 +10,11 @@ use manna_servidor::bloquear;
 use objc2::{
     class, define_class, msg_send,
     rc::Retained,
+    ClassType,
     runtime::{AnyObject, ProtocolObject},
     AllocAnyThread,
 };
+use objc2_app_kit::{NSResponder, NSView};
 use objc2_core_foundation::{CFArray, CGPoint, CGRect, CGSize};
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::CVPixelBufferGetIOSurface;
@@ -43,13 +46,15 @@ struct Estado {
     origen: isize,
     destino: usize,
     recorte: Option<(Recorte, f64)>,
+    /// El rectángulo de la ventana de destino y su escala; `None`, la ventana entera.
+    donde: Option<(Recorte, f64)>,
     captura: Option<Captura>,
     capa: Option<Capa>,
 }
 
 impl Estado {
     const fn nuevo() -> Self {
-        Self { turno: 0, activa: false, origen: 0, destino: 0, recorte: None, captura: None, capa: None }
+        Self { turno: 0, activa: false, origen: 0, destino: 0, recorte: None, donde: None, captura: None, capa: None }
     }
 }
 
@@ -69,6 +74,21 @@ define_class!(
             if tipo == SCStreamOutputType::Screen {
                 pintar(cuadro);
             }
+        }
+    }
+);
+
+// unsafe: subclase de `NSView` sin campos propios; `hitTest:` devuelve nulo para que el ratón llegue a la página de debajo.
+define_class!(
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "MannaVistaDeEspejo"]
+    struct VistaEspejo;
+
+    impl VistaEspejo {
+        #[unsafe(method(hitTest:))]
+        fn sin_raton(&self, _punto: CGPoint) -> *mut NSView {
+            std::ptr::null_mut()
         }
     }
 );
@@ -130,22 +150,43 @@ fn configuracion(r: Recorte, escala: f64) -> Retained<SCStreamConfiguration> {
     }
 }
 
-/// Crea una `NSView` con capa negra y ajuste sin deformar encima de todo en el `contentView` de `proyeccion`.
-fn crear_capa(proyeccion: *mut c_void) -> Result<Capa, String> {
-    // unsafe: `proyeccion` es un `NSWindow` vivo de Tauri en el hilo principal; AppKit y `CALayer` se crean aquí.
+/// El `contentView` de una ventana viva de Tauri, en el hilo principal.
+unsafe fn contenido_de(ventana: *mut c_void) -> Result<*mut AnyObject, String> {
+    let contenido: *mut AnyObject = msg_send![ventana as *mut AnyObject, contentView];
+    if contenido.is_null() { Err("la ventana no tiene contentView".into()) } else { Ok(contenido) }
+}
+
+/// El marco de `donde` (píxeles físicos desde arriba a la izquierda) en puntos de `contenido`, que puede no estar volteado.
+unsafe fn marco_de(contenido: *mut AnyObject, (r, escala): (Recorte, f64)) -> CGRect {
+    let caja: CGRect = msg_send![contenido, bounds];
+    let volteado: bool = msg_send![contenido, isFlipped];
+    let (x, y) = (f64::from(r.x) / escala, f64::from(r.y) / escala);
+    let (ancho, alto) = (f64::from(r.ancho) / escala, f64::from(r.alto) / escala);
+    let y = if volteado { y } else { caja.size.height - y - alto };
+    CGRect::new(CGPoint::new(x, y), CGSize::new(ancho, alto))
+}
+
+/// Crea la vista de la imagen encima de todo en el `contentView` de `destino`, con ajuste sin deformar. Sin `donde`, la
+/// ventana entera con fondo negro (la proyección); con `donde`, ese rectángulo, transparente hasta el primer cuadro y sin
+/// quitarle el ratón a la página (el espejo del Control).
+fn crear_capa(destino: *mut c_void, donde: Option<(Recorte, f64)>) -> Result<Capa, String> {
+    // unsafe: `destino` es un `NSWindow` vivo de Tauri en el hilo principal; AppKit y `CALayer` se crean aquí.
     unsafe {
-        let contenido: *mut AnyObject = msg_send![proyeccion as *mut AnyObject, contentView];
-        if contenido.is_null() {
-            return Err("la ventana de proyección no tiene contentView".into());
-        }
-        let marco: CGRect = msg_send![contenido, bounds];
-        let vista: *mut AnyObject = msg_send![class!(NSView), alloc];
+        let contenido = contenido_de(destino)?;
+        let (clase, marco) = match donde {
+            Some(d) => (VistaEspejo::class(), marco_de(contenido, d)),
+            None => (class!(NSView), msg_send![contenido, bounds]),
+        };
+        let vista: *mut AnyObject = msg_send![clase, alloc];
         let vista: *mut AnyObject = msg_send![vista, initWithFrame: marco];
         let Some(vista) = Retained::from_raw(vista) else {
             return Err("no se pudo crear la vista para la captura".into());
         };
         let _: () = msg_send![&*vista, setWantsLayer: true];
-        let _: () = msg_send![&*vista, setAutoresizingMask: 18usize]; // ancho y alto flexibles
+        // Sin `donde`, ancho y alto flexibles; con él, pegada arriba (si no está volteada, el margen de abajo es el flexible).
+        let volteado: bool = msg_send![contenido, isFlipped];
+        let ajuste: usize = if donde.is_none() { 18 } else if volteado { 0 } else { 8 };
+        let _: () = msg_send![&*vista, setAutoresizingMask: ajuste];
         let _: () = msg_send![contenido, addSubview: &*vista];
         let capa_raw: *mut CALayer = msg_send![&*vista, layer];
         let Some(capa) = Retained::retain(capa_raw) else {
@@ -153,9 +194,11 @@ fn crear_capa(proyeccion: *mut c_void) -> Result<Capa, String> {
             return Err("la vista de captura no creó su CALayer".into());
         };
         capa.setContentsGravity(kCAGravityResizeAspect);
-        let negro: *mut AnyObject = msg_send![class!(NSColor), blackColor];
-        let negro: *mut c_void = msg_send![negro, CGColor];
-        let _: () = msg_send![&*capa, setBackgroundColor: negro];
+        if donde.is_none() {
+            let negro: *mut AnyObject = msg_send![class!(NSColor), blackColor];
+            let negro: *mut c_void = msg_send![negro, CGColor];
+            let _: () = msg_send![&*capa, setBackgroundColor: negro];
+        }
         Ok(Capa { vista, capa })
     }
 }
@@ -165,6 +208,7 @@ fn limpiar(e: &mut Estado) {
     e.turno = e.turno.wrapping_add(1);
     e.activa = false;
     e.recorte = None;
+    e.donde = None;
     if let Some(c) = e.captura.take() {
         // unsafe: `SCStream` vivo que nosotros arrancamos.
         unsafe { c.stream.stopCaptureWithCompletionHandler(None) };
@@ -181,52 +225,70 @@ fn limpiar(e: &mut Estado) {
 /// Si el arranque asíncrono falla, avisa y quita la capa negra en el hilo principal si sigue siendo el mismo turno.
 fn abortar(turno: u64, motivo: &str) {
     eprintln!("No se pudo compartir la pestaña en Mac: {motivo}");
+    let motivo = motivo.to_string();
     DispatchQueue::main().exec_async(move || {
         let mut e = bloquear(&ESTADO);
         if e.turno == turno {
             limpiar(&mut e);
+            drop(e);
+            super::avisar(motivo);
         }
     });
 }
 
-/// Empieza a capturar `recorte` de la ventana `principal` y lo pinta encima de todo en la ventana `proyeccion`, ajustado
-/// sin deformar y centrado. Si ya captura, solo cambia el recorte (repetir el mismo no hace nada). En el hilo principal.
-pub fn empezar(principal: &tauri::Window, proyeccion: &tauri::Window, recorte: Recorte) -> Result<(), String> {
-    if recorte.ancho == 0 || recorte.alto == 0 {
+fn escala_de(ventana: &tauri::Window) -> Result<f64, String> {
+    let escala = ventana.scale_factor().map_err(|e| format!("no se pudo leer la escala de la ventana: {e}"))?;
+    if escala.is_finite() && escala > 0.0 { Ok(escala) } else { Err("escala de ventana no válida".into()) }
+}
+
+/// Empieza a capturar `recorte` de la ventana `origen` y lo pinta encima de todo en `destino` (entera, o en `donde`),
+/// ajustado sin deformar y centrado. Si ya captura entre las mismas ventanas, solo cambia el recorte y el sitio (repetir
+/// lo mismo no hace nada). En el hilo principal.
+pub fn empezar(origen: &tauri::Window, recorte: Recorte, destino: &tauri::Window, donde: Option<Recorte>) -> Result<(), String> {
+    if recorte.ancho == 0 || recorte.alto == 0 || donde.is_some_and(|d| d.ancho == 0 || d.alto == 0) {
         return Err("el recorte de captura está vacío".into());
     }
-    let escala = principal.scale_factor().map_err(|e| format!("no se pudo leer la escala de la ventana: {e}"))?;
-    if !escala.is_finite() || escala <= 0.0 {
-        return Err("escala de ventana no válida".into());
-    }
-    let ns_principal = principal.ns_window().map_err(|e| format!("sin ventana principal en Mac: {e}"))?;
-    let ns_proyeccion = proyeccion.ns_window().map_err(|e| format!("sin ventana de proyección en Mac: {e}"))?;
-    // unsafe: `ns_principal` es el `NSWindow` vivo de `principal`, en el hilo principal.
-    let numero: isize = unsafe { msg_send![ns_principal as *mut AnyObject, windowNumber] };
-    let destino = ns_proyeccion as usize;
+    let escala = escala_de(origen)?;
+    let donde = match donde {
+        Some(d) => Some((d, escala_de(destino)?)),
+        None => None,
+    };
+    let ns_origen = origen.ns_window().map_err(|e| format!("sin la ventana de origen en Mac: {e}"))?;
+    let ns_destino = destino.ns_window().map_err(|e| format!("sin la ventana de destino en Mac: {e}"))?;
+    // unsafe: `ns_origen` es el `NSWindow` vivo de `origen`, en el hilo principal.
+    let numero: isize = unsafe { msg_send![ns_origen as *mut AnyObject, windowNumber] };
+    let destino = ns_destino as usize;
 
     let turno = {
         let mut e = bloquear(&ESTADO);
-        if e.activa && e.origen == numero && e.destino == destino {
-            if e.recorte == Some((recorte, escala)) {
-                return Ok(());
+        if e.activa && e.origen == numero && e.destino == destino && e.donde.is_some() == donde.is_some() {
+            if e.recorte != Some((recorte, escala)) {
+                e.recorte = Some((recorte, escala));
+                if let Some(c) = e.captura.as_ref() {
+                    // unsafe: `SCStream` vivo y configuración válida.
+                    unsafe { c.stream.updateConfiguration_completionHandler(&configuracion(recorte, escala), None) };
+                }
             }
-            e.recorte = Some((recorte, escala));
-            if let Some(c) = e.captura.as_ref() {
-                // unsafe: `SCStream` vivo y configuración válida.
-                unsafe { c.stream.updateConfiguration_completionHandler(&configuracion(recorte, escala), None) };
+            if let (Some(d), Some(c)) = (donde.filter(|d| e.donde != Some(*d)), e.capa.as_ref()) {
+                // unsafe: la vista retenida y el `contentView` vivo de `destino`, en el hilo principal.
+                unsafe {
+                    let marco = marco_de(contenido_de(ns_destino)?, d);
+                    let _: () = msg_send![&*c.vista, setFrame: marco];
+                }
+                e.donde = Some(d);
             }
             return Ok(());
         }
         if e.activa || e.captura.is_some() || e.capa.is_some() {
             limpiar(&mut e);
         }
-        let capa = crear_capa(ns_proyeccion)?;
+        let capa = crear_capa(ns_destino, donde)?;
         e.turno = e.turno.wrapping_add(1);
         e.activa = true;
         e.origen = numero;
         e.destino = destino;
         e.recorte = Some((recorte, escala));
+        e.donde = donde;
         e.capa = Some(capa);
         e.turno
     };
