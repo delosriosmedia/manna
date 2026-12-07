@@ -39,7 +39,8 @@ const check = (nombre, ok, detalle = '') => {
 // Lo que necesitan los módulos del encargo 2, hecho en el momento: el himnario de mentira (videos con ffmpeg), una
 // imagen, un video corto y un PDF de tres páginas, y un sitio local con una página que se deja enmarcar y otra que no.
 // VENTANA_WEB=<carpeta> sirve otra interfaz (la de un commit anterior): así se ve fallar cada prueba antes de su parte.
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'manna-ventana-'));
+// En Windows, %TEMP% cuelga de AppData (oculta) y ahí un favorito se rechaza a propósito: MANNA_PRUEBA_TEMP lleva la prueba fuera.
+const TMP = fs.mkdtempSync(path.join(process.env.MANNA_PRUEBA_TEMP || os.tmpdir(), 'manna-ventana-'));
 seedHymnal(path.join(TMP, 'himnario'), { count: 10, seconds: 30 }); // 30 s: un himno sigue sonando mientras se prueban sus mandos
 const ARCH = {
   png: path.join(TMP, 'Logo de la iglesia.png'),

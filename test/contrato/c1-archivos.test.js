@@ -22,7 +22,10 @@ const SIN_CARPETA = 'Esa carpeta ya no está.';
 const DESTINO_MALO = 'Elige dónde importar: medios, biblias o letras.';
 
 const cookieVentana = (m, cookie) => `${cookie}; manna-arranque=${m.clave}`;
-const carpetaTemporal = (sufijo = '') => fs.mkdtempSync(path.join(os.tmpdir(), `manna-e8-${sufijo}`));
+// En Windows, %TEMP% cuelga de AppData, que está oculta, y un favorito ahí se rechaza a propósito. GitHub da RUNNER_TEMP, fuera de
+// ella; en otro Windows, MANNA_PRUEBA_TEMP apunta a una carpeta que no cuelgue de nada oculto.
+const BASE = process.env.RUNNER_TEMP || process.env.MANNA_PRUEBA_TEMP || os.tmpdir();
+const carpetaTemporal = (sufijo = '') => fs.mkdtempSync(path.join(BASE, `manna-e8-${sufijo}`));
 const limpiar = (dir) => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); };
 
 async function leerJson(r) {
@@ -1201,7 +1204,7 @@ test('archivos.favoritoElegir: la carpeta elegida en la ventana del sistema se g
     assert.equal((await m.accion(ventana, 'archivos.favoritoElegir')).body.result.id, id);
     const lugares = await lugaresDe(m, ventana);
     assert.equal(lugares.length, antes + 1);
-    assert.equal(JSON.stringify(lugares).includes(fs.realpathSync(os.tmpdir())), false, 'sin rutas del equipo');
+    assert.equal(JSON.stringify(lugares).includes(fs.realpathSync(BASE)), false, 'sin rutas del equipo');
     const dentro = await (await m.pedir(`/api/archivos?lugar=${id}`, { cookie: ventana })).json();
     assert.deepEqual(dentro.entradas.map((e) => e.nombre), ['a.png']);
   });
@@ -1437,7 +1440,8 @@ test('importar: lo que supera el tope de imagen, de Biblia o de letra se rechaza
 
 test('importar: el nombre con el que se copia a Contenido se limpia (reservados de Windows, controles, dirección del texto)', rust, async () => {
   const lugar = carpetaTemporal('importar-nombres-');
-  const nombres = ['AUX.xmm', 'con.tabla.xmm', 'Bi‮bl‏ia.xmm', 'Salmos:1.xmm', 'Punto. .xmm'];
+  // «:» no cabe en un nombre de Windows (abre un flujo alterno de NTFS): ese caso solo se prueba en Mac.
+  const nombres = ['AUX.xmm', 'con.tabla.xmm', 'Bi‮bl‏ia.xmm', ...(process.platform === 'win32' ? [] : ['Salmos:1.xmm']), 'Punto. .xmm'];
   for (const n of nombres) fs.writeFileSync(path.join(lugar, n), biblia(`Texto de ${n}`));
   const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
   try {
