@@ -405,7 +405,7 @@ test('un disco de mentira aparece y desaparece en menos de 3 s y avisa solo a la
     await evVentana.esperar((e) => e.event === 'state', 5000);
     await evOtra.esperar((e) => e.event === 'state', 5000);
 
-    const salida = execFileSync('hdiutil', ['attach', dmg, '-nobrowse'], { encoding: 'utf8' });
+    const salida = execFileSync('hdiutil', ['attach', dmg], { encoding: 'utf8' });
     const linea = salida.split('\n').find((l) => l.includes('/Volumes/'));
     puntoMontaje = linea ? linea.slice(linea.indexOf('/Volumes/')).trim() : null;
     assert.ok(puntoMontaje, `hdiutil attach no devolvió punto de montaje:\n${salida}`);
@@ -452,7 +452,7 @@ const lugaresDe = async (m, cookie) => (await (await m.pedir('/api/archivos/luga
 function montarDisco(tmp, nombre) {
   const dmg = path.join(tmp, `${nombre}.dmg`);
   execFileSync('hdiutil', ['create', '-size', '20m', '-fs', 'ExFAT', '-volname', nombre, dmg], { stdio: 'ignore' });
-  const salida = execFileSync('hdiutil', ['attach', dmg, '-nobrowse'], { encoding: 'utf8' });
+  const salida = execFileSync('hdiutil', ['attach', dmg], { encoding: 'utf8' });
   const linea = salida.split('\n').find((l) => l.includes('/Volumes/'));
   assert.ok(linea, `hdiutil attach no devolvió punto de montaje:\n${salida}`);
   return linea.slice(linea.indexOf('/Volumes/')).trim();
@@ -655,5 +655,193 @@ test('GET /api/system/disk dice lo libre y el tamaño del disco de los datos', r
     assert.ok(Number.isInteger(disco.size) && disco.size >= disco.free, JSON.stringify(disco));
   } finally {
     await m.parar();
+  }
+});
+
+// --- Revisión de seguridad de V8a (2026-12-07) ---
+
+const ID = 'es.manna-iglesia.manna';
+const enlazar = (t, destino, enlace) => {
+  try { fs.symlinkSync(destino, enlace, 'dir'); return true; } catch (err) {
+    if (process.platform === 'win32' && err?.code === 'EPERM') { t.skip('Windows no permitió crear enlaces simbólicos sin permisos'); return false; }
+    throw err;
+  }
+};
+
+test('un favorito que luego se cambia por un enlace ya no se abre', rust, async (t) => {
+  const lugar = carpetaTemporal('fav-enlace-');
+  const fuera = carpetaTemporal('fav-fuera-');
+  fs.mkdirSync(path.join(lugar, 'fotos'));
+  fs.writeFileSync(path.join(fuera, 'secreto.txt'), 'fuera');
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const { id } = (await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'fotos' })).body.result;
+    fs.rmSync(path.join(lugar, 'fotos'), { recursive: true });
+    if (!enlazar(t, fuera, path.join(lugar, 'fotos'))) return;
+
+    assert.equal((await lugaresDe(m, ventana)).find((l) => l.id === id).disponible, false);
+    const r = await m.pedir(`/api/archivos?lugar=${id}`, { cookie: ventana });
+    assert.equal(r.status, 404);
+    assert.equal((await leerJson(r)).error, SIN_LUGAR);
+    // Tampoco se deja marcar de nuevo como favorito por ese camino.
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: id, ruta: '' })).status, 404);
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+    limpiar(fuera);
+  }
+});
+
+test('lo oculto no entra por enlaces internos, ni por un nombre ni por una marca del sistema', rust, async (t) => {
+  const lugar = carpetaTemporal('oculto-enlaces-');
+  fs.mkdirSync(path.join(lugar, '.privado', 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(lugar, '.privado', 'secreto.txt'), 'x');
+  fs.mkdirSync(path.join(lugar, 'Privado', 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(lugar, 'Privado', 'sub', 'dentro.txt'), 'x');
+  fs.writeFileSync(path.join(lugar, 'visible.txt'), 'x');
+  const conMarca = process.platform === 'darwin';
+  if (conMarca) execFileSync('chflags', ['hidden', path.join(lugar, 'Privado')]);
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
+  try {
+    if (!enlazar(t, path.join(lugar, '.privado'), path.join(lugar, 'ver-oculto'))) return;
+    fs.symlinkSync(path.join(lugar, '.privado', 'secreto.txt'), path.join(lugar, 'atajo.txt'));
+    fs.symlinkSync(path.join(lugar, 'Privado', 'sub'), path.join(lugar, 'ver'), 'dir');
+    const ventana = cookieVentana(m, await m.entrar());
+
+    const nombres = (await (await m.pedir('/api/archivos?lugar=lugar-0', { cookie: ventana })).json()).entradas.map((e) => e.nombre);
+    assert.deepEqual(nombres.filter((n) => ['atajo.txt', 'ver-oculto'].includes(n)), [], 'un enlace a algo que está en una carpeta oculta no aparece');
+    assert.equal(nombres.includes('visible.txt'), true);
+    const entra = await m.pedir('/api/archivos?lugar=lugar-0&ruta=ver-oculto', { cookie: ventana });
+    assert.equal(entra.status, 404);
+    if (conMarca) { // «Privado» lleva la marca de oculto de macOS (UF_HIDDEN), no un punto
+      assert.equal(nombres.includes('ver'), false, 'un enlace a algo dentro de una carpeta con la marca de oculto no aparece');
+      assert.equal((await m.pedir('/api/archivos?lugar=lugar-0&ruta=ver', { cookie: ventana })).status, 404);
+      assert.equal((await m.pedir('/api/archivos?lugar=lugar-0&ruta=Privado/sub', { cookie: ventana })).status, 404);
+    }
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('el perfil real del navegador no aparece y la carpeta personal entera no se marca', rust, async () => {
+  const casa = carpetaTemporal('casa-');
+  const perfiles = ['Library/WebKit', 'Library/HTTPStorages', 'Library/Caches', 'Library/Application Support', 'AppData/Local'];
+  for (const dir of perfiles) {
+    fs.mkdirSync(path.join(casa, dir, ID), { recursive: true });
+    fs.mkdirSync(path.join(casa, dir, 'otra'));
+  }
+  // Sin LOCALAPPDATA, Windows cae en «<carpeta personal>\AppData\Local».
+  const m = await arrancar({ env: { MANNA_LUGARES: casa, HOME: casa, USERPROFILE: casa, LOCALAPPDATA: '' } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    for (const dir of perfiles) {
+      const r = await (await m.pedir(`/api/archivos?lugar=lugar-0&ruta=${encodeURIComponent(dir)}`, { cookie: ventana })).json();
+      assert.deepEqual(r.entradas.map((e) => e.nombre), ['otra'], dir);
+      const dentro = await m.pedir(`/api/archivos?lugar=lugar-0&ruta=${encodeURIComponent(`${dir}/${ID}`)}`, { cookie: ventana });
+      assert.equal(dentro.status, 404, `${dir}/${ID}`);
+    }
+    const casaEntera = await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: '' });
+    assert.equal(casaEntera.status, 400, JSON.stringify(casaEntera.body));
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'Library' })).status, 200, 'una carpeta dentro de ella sí');
+  } finally {
+    await m.parar();
+    limpiar(casa);
+  }
+});
+
+test('topes: 50 favoritos y 20 000 entradas leídas por carpeta', rust, async () => {
+  const lugar = carpetaTemporal('topes-');
+  for (let i = 0; i < 51; i += 1) fs.mkdirSync(path.join(lugar, `c${String(i).padStart(2, '0')}`));
+  const grande = path.join(lugar, 'grande');
+  fs.mkdirSync(grande);
+  for (let i = 0; i < 20_001; i += 1) fs.writeFileSync(path.join(grande, `f${i}`), '');
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const g = await (await m.pedir('/api/archivos?lugar=lugar-0&ruta=grande', { cookie: ventana })).json();
+    assert.equal(g.truncado, true);
+    assert.ok(g.total <= 20_000, `total ${g.total}`);
+    assert.equal(g.entradas.length, 100);
+    const normal = await (await m.pedir('/api/archivos?lugar=lugar-0', { cookie: ventana })).json();
+    assert.equal(normal.truncado, false);
+
+    for (let i = 0; i < 50; i += 1) {
+      const r = await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: `c${String(i).padStart(2, '0')}` });
+      assert.equal(r.status, 200, `favorito ${i}: ${JSON.stringify(r.body)}`);
+    }
+    const de_mas = await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'c50' });
+    assert.equal(de_mas.status, 409);
+    assert.match(de_mas.body.error, /50 favoritos/);
+    // Uno que ya está sigue contestando bien, aunque se llegó al tope.
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: 'lugar-0', ruta: 'c00' })).status, 200);
+  } finally {
+    await m.parar();
+    limpiar(lugar);
+  }
+});
+
+test('con un Host ajeno (DNS rebinding) no hay lugares, ni listado, ni el aviso de discos', rust, async (t) => {
+  const lugar = carpetaTemporal('host-');
+  const m = await arrancar({ env: { MANNA_LUGARES: lugar } });
+  let tmp;
+  let punto = null;
+  let flujo;
+  try {
+    const ventana = cookieVentana(m, await m.entrar());
+    const pedirConHost = (ruta) => new Promise((ok, mal) => {
+      http.get({ host: '127.0.0.1', port: m.port, path: ruta, headers: { host: 'ajeno.example', cookie: ventana } }, (res) => { res.resume(); ok(res.statusCode); }).on('error', mal);
+    });
+    assert.equal(await pedirConHost('/api/archivos/lugares'), 403);
+    assert.equal(await pedirConHost('/api/archivos?lugar=lugar-0'), 403);
+    // Con el Host de Manna, la misma cookie sí pasa.
+    assert.equal((await m.pedir('/api/archivos/lugares', { cookie: ventana })).status, 200);
+
+    if (process.platform !== 'darwin') { t.diagnostic('el aviso de discos solo se prueba en Mac'); return; }
+    let texto = '';
+    await new Promise((ok, mal) => {
+      flujo = http.get({ host: '127.0.0.1', port: m.port, path: '/api/events?rol=control', headers: { host: 'ajeno.example', cookie: ventana } }, (res) => {
+        res.on('data', (c) => { texto += c; });
+        ok();
+      }).on('error', mal);
+    });
+    tmp = carpetaTemporal('host-disco-');
+    punto = montarDisco(tmp, 'MANNAHOST');
+    await sleep(4500); // más que el intervalo de 2 s del vigilante
+    assert.equal(texto.includes('event: signal'), false, `una conexión con otro Host recibió el aviso:\n${texto}`);
+    assert.equal(texto.includes('"archivos"'), false);
+  } finally {
+    flujo?.destroy();
+    if (punto) soltarDisco(punto);
+    await m.parar();
+    limpiar(lugar);
+    limpiar(tmp);
+  }
+});
+
+test('un disco con un nombre raro se ofrece con su nombre, con un id seguro, y se abre', rust, async (t) => {
+  if (process.platform !== 'darwin') { t.skip('solo en Mac'); return; }
+  const tmp = carpetaTemporal('raro-');
+  const nombre = 'R+&%20 ñ';
+  let punto = null;
+  let m;
+  try {
+    punto = montarDisco(tmp, nombre);
+    fs.writeFileSync(path.join(punto, 'hola.txt'), 'hola');
+    m = await arrancar({ env: { MANNA_LUGARES: tmp } });
+    const ventana = cookieVentana(m, await m.entrar());
+    const disco = (await lugaresDe(m, ventana)).find((l) => l.tipo === 'disco' && l.nombre === nombre);
+    assert.ok(disco, 'el disco debía salir con el nombre que ve la persona');
+    assert.match(disco.id, /^disco-[0-9a-f]{8}$/);
+    const r = await (await m.pedir(`/api/archivos?lugar=${encodeURIComponent(disco.id)}`, { cookie: ventana })).json();
+    assert.deepEqual(r.entradas.map((e) => e.nombre), ['hola.txt']);
+    assert.equal((await m.accion(ventana, 'archivos.favorito', { lugar: disco.id, ruta: '' })).status, 200);
+    const fav = (await lugaresDe(m, ventana)).find((l) => l.tipo === 'favorito');
+    assert.equal(fav.nombre, nombre, 'el favorito de la raíz de un disco lleva el nombre del disco');
+  } finally {
+    if (punto) soltarDisco(punto);
+    if (m) await m.parar();
+    limpiar(tmp);
   }
 });
