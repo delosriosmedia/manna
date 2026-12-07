@@ -688,7 +688,7 @@ fn ejecutar_intentos(app: &App, conv: &Convertidor, job: &Arc<Tarea>, trabajo: &
 }
 
 /// En Windows el antivirus suele retener un instante el archivo recién terminado por ffmpeg.
-fn renombrar_con_reintentos(parcial: &Path, destino: &Path) -> bool {
+pub(crate) fn renombrar_con_reintentos(parcial: &Path, destino: &Path) -> bool {
     for restantes in (0..=4).rev() {
         if fs::rename(parcial, destino).is_ok() {
             return true;

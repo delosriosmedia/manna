@@ -25,6 +25,14 @@ Rama: `v9-espejo` · Commits: `f600fd8` y el de documentación que le sigue
 - Probado: Rust (pruebas y clippy en Mac y con cargo-xwin), contrato `c1-navegador` contra Manna rust, `probar-ventana.mjs` («Todo correcto») y la app en este Mac con `MANNA_PROYECCION_EN_VENTANA=1` (el televisor no estaba conectado), datos y candado en una carpeta temporal y puerto 8191.
 - Para el siguiente: probarlo con el televisor y en el PC de Leidy. Visto de paso, sin tocarlo (es del primer caso): con `--en-ventana`, la captura de la pestaña delante a la proyección toma unos puntos de más por arriba (la barra de título). Una vez, una pestaña WebGL dejó de pintar en las dos ventanas y no volvió ni recargando; no se repitió en el ensayo completo.
 
+## 2026-12-07 · Claude Code · Claude Sonnet 5.5 (Explorador, servidor, encargo V8b)
+
+Rama: `v8b-servidor` · Commits: `9ad23d2` (pruebas en rojo) y `03f2a4d` (el código), más el de la documentación
+
+- Hecho: E8 partes 3 (miniaturas), 4 (importar) y 7 (permisos de macOS) y `archivos.favoritoElegir`. Código en `rust/servidor/src/modulos/archivos/{miniatura,importar}.rs` (el módulo `archivos.rs` pasa a tener hijos), `sistema.rs` (el selector de carpetas ahora recibe el mensaje) y `rust/app/Info.plist`. API y decisiones en `docs/plan-escritorio-rust.md`, E8.
+- Pruebas: 12 nuevas del contrato en `test/contrato/c1-archivos.test.js` (se vieron fallar antes del código; dos mutaciones del código las hicieron fallar), 11 de Rust (importar, miniatura y una foto de cámara con metadatos grandes) y 1 de `rust/app/tests/seguridad.rs`.
+- Para el siguiente: la pantalla (V8c) usa `GET /api/archivos/miniatura`, `archivos.importar` y `archivos.favoritoElegir`; los nombres de lo que no se pudo importar llegan solo a la ventana principal por `signal { archivos: "importacion" }`, no en la tarea. Sin comprobar: Windows, el `.app` empaquetado y el aviso de permisos en un Mac con un disco real.
+
 ## 2026-12-07 · Claude Code · Claude Sonnet 5.5 (Ajustes de la ventana, encargo V7)
 
 Rama: `v7-ajustes` · Commits: ninguno (cambios sin confirmar)

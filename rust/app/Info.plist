@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri lo une al Info.plist del paquete (y, al desarrollar, lo incrusta en el ejecutable). Son las frases con las que
+     macOS pide cada permiso: dicen para qué, en español (sección 6 de docs/plan-escritorio-rust.md). -->
+<plist version="1.0">
+<dict>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Manna necesita ver tu Escritorio para que elijas y traigas a Medios fotos, videos, Biblias o letras.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Manna necesita ver tus Documentos para que elijas y traigas a Medios fotos, videos, Biblias o letras.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Manna necesita ver tus Descargas para que elijas y traigas a Medios fotos, videos, Biblias o letras.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Manna necesita ver tus memorias y discos externos para que elijas y traigas a Medios fotos, videos, Biblias o letras.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Manna necesita ver las carpetas de tu red para que elijas y traigas a Medios fotos, videos, Biblias o letras.</string>
+</dict>
+</plist>

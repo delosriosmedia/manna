@@ -72,6 +72,8 @@ use youtube::{
     ERROR_MUCHOS_INVALIDO, LIMITE_ENLACES_BYTES, MUCHOS_YOUTUBE,
 };
 
+const MUY_GRANDE: &str = "El archivo o la petición es demasiado grande.";
+
 pub struct Medios {
     guardado: Arc<Almacen>,
     convertidor: Convertidor,
@@ -1445,52 +1447,108 @@ async fn guardar_clip(app: &App, id: String, archivo: String, kind: &str, bytes:
     Ok(vista_clip(&clip))
 }
 
+/// Abre para leer un archivo ya resuelto, comprobando que sea de verdad el que se resolvió: un archivo normal y no un
+/// enlace puesto en su lugar entre resolverlo y abrirlo (compara el abierto con lo que hay ahora en esa ruta).
+pub fn abrir_validado(ruta: &Ruta) -> std::io::Result<fs::File> {
+    // Antes de abrir: abrir una tubería se queda esperando, y abrir un enlace toca (y en Windows descarga) lo que apunta.
+    let ahora = fs::symlink_metadata(ruta)?;
+    if !ahora.is_file() {
+        return Err(std::io::Error::other("no es un archivo normal"));
+    }
+    let archivo = fs::File::open(ruta)?;
+    let abierto = archivo.metadata()?;
+    if !abierto.is_file() || !es_el_mismo(&ahora, &abierto) {
+        return Err(std::io::Error::other("el archivo cambió mientras se abría"));
+    }
+    Ok(archivo)
+}
+
+#[cfg(unix)]
+fn es_el_mismo(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+// shortcut: en Windows no hay identificador de archivo sin código inseguro; el tamaño y la fecha, más no ser un enlace, bastan.
+#[cfg(not(unix))]
+fn es_el_mismo(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    a.len() == b.len() && a.modified().ok() == b.modified().ok()
+}
+
+/// Lee de `origen` hasta `limite` bytes; si hay más (el archivo creció después de medirlo), 413.
+pub fn leer_hasta(origen: impl std::io::Read, limite: u64) -> Result<Vec<u8>, HttpError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    origen.take(limite + 1).read_to_end(&mut bytes).map_err(HttpError::interno)?;
+    if bytes.len() as u64 > limite {
+        return Err(HttpError::new(413, MUY_GRANDE));
+    }
+    Ok(bytes)
+}
+
+/// Copia `origen` a `destino` por un `.parcial`, hasta `limite` bytes (413 si hay más); el `.parcial` no queda nunca, ni
+/// con error. Devuelve cuántos bytes copió.
+pub async fn copiar_acotado(origen: fs::File, destino: &Ruta, limite: u64) -> Result<u64, HttpError> {
+    use tokio::io::AsyncReadExt;
+    let parcial = destino.with_extension("parcial");
+    tokio::fs::create_dir_all(destino.parent().ok_or_else(|| HttpError::interno("sin carpeta padre"))?).await.map_err(HttpError::interno)?;
+    let copiado = async {
+        let mut salida = tokio::fs::File::create(&parcial).await.map_err(HttpError::interno)?;
+        let copiados = tokio::io::copy(&mut tokio::fs::File::from_std(origen).take(limite + 1), &mut salida).await.map_err(HttpError::interno)?;
+        if copiados > limite {
+            return Err(HttpError::new(413, MUY_GRANDE));
+        }
+        salida.flush().await.map_err(HttpError::interno)?;
+        // Se cierra antes de renombrar: en Windows no se renombra lo que sigue abierto.
+        drop(salida);
+        tokio::fs::rename(&parcial, destino).await.map_err(HttpError::interno)?;
+        Ok(copiados)
+    }
+    .await;
+    if copiado.is_err() {
+        let _ = tokio::fs::remove_file(&parcial).await;
+    }
+    copiado
+}
+
 /// Lleva a Medios un archivo de este equipo (una descarga del navegador) por el mismo camino que una subida: se reconoce
 /// por su contenido, nunca por su nombre, y se copia; el original no se toca.
 pub async fn importar(app: &App, ruta: &Ruta, nombre: &str) -> Result<Value, HttpError> {
-    let tamano = tokio::fs::metadata(ruta).await.map_err(|_| HttpError::new(404, "Ese archivo ya no está."))?.len();
-    let mut cabecera = vec![0u8; 1 << 16];
-    let leidos = {
-        use tokio::io::AsyncReadExt;
-        let mut f = tokio::fs::File::open(ruta).await.map_err(HttpError::interno)?;
-        let mut n = 0;
-        while n < cabecera.len() {
-            match f.read(&mut cabecera[n..]).await.map_err(HttpError::interno)? {
-                0 => break,
-                m => n += m,
-            }
+    enum Leido {
+        Imagen { cuerpo: Vec<u8>, formato: &'static str, ancho: u32, alto: u32 },
+        Clip { archivo: fs::File, ext: &'static str, kind: &'static str },
+    }
+    // Se abre una sola vez y todo sale de ese archivo abierto: lo que se mira es lo que se copia, y si crece, el tope lo corta.
+    let ruta_abre = ruta.to_path_buf();
+    let leido = tokio::task::spawn_blocking(move || -> Result<Leido, HttpError> {
+        use std::io::{Read, Seek};
+        let mut archivo = abrir_validado(&ruta_abre).map_err(|_| HttpError::new(404, "Ese archivo ya no está."))?;
+        let mut cabecera = Vec::new();
+        // 1 MB como en una subida: las fotos de cámara llevan metadatos grandes antes de sus medidas.
+        (&archivo).take(1 << 20).read_to_end(&mut cabecera).map_err(HttpError::interno)?;
+        (&archivo).rewind().map_err(HttpError::interno)?;
+        if let Some((formato, ancho, alto)) = info_imagen(&cabecera) {
+            let cuerpo = leer_hasta(&mut archivo, LIMITE_IMAGEN as u64)?;
+            return Ok(Leido::Imagen { cuerpo, formato, ancho, alto });
         }
-        n
-    };
-    cabecera.truncate(leidos);
+        let Some((ext, kind)) = clips::reconocer(&cabecera) else {
+            return Err(HttpError::new(415, "Ese archivo no es una imagen, un video ni un audio que Manna conozca."));
+        };
+        Ok(Leido::Clip { archivo, ext, kind })
+    })
+    .await
+    .map_err(HttpError::interno)??;
     let nombre = Some(quitar_extension(nombre).to_string());
-    if let Some((formato, ancho, alto)) = info_imagen(&cabecera) {
-        if tamano > LIMITE_IMAGEN as u64 {
-            return Err(HttpError::new(413, "El archivo o la petición es demasiado grande."));
+    match leido {
+        Leido::Imagen { cuerpo, formato, ancho, alto } => guardar_imagen(app, &cuerpo, formato, ancho, alto, nombre).await,
+        Leido::Clip { archivo, ext, kind } => {
+            let id = azar_hex(6);
+            let rel = format!("{}/{id}{ext}", carpeta_clip(kind));
+            let destino = ruta_relativa_segura(&app.datos.join("media"), &rel).ok_or_else(|| HttpError::new(400, "Ruta de archivo no válida."))?;
+            let bytes = copiar_acotado(archivo, &destino, if kind == "audio" { LIMITE_AUDIO } else { LIMITE_VIDEO }).await?;
+            guardar_clip(app, id, rel, kind, bytes, nombre, None).await
         }
-        let cuerpo = tokio::fs::read(ruta).await.map_err(HttpError::interno)?;
-        return guardar_imagen(app, &cuerpo, formato, ancho, alto, nombre).await;
     }
-    let Some((ext, kind)) = clips::reconocer(&cabecera) else {
-        return Err(HttpError::new(415, "Ese archivo no es una imagen, un video ni un audio que Manna conozca."));
-    };
-    if tamano > if kind == "audio" { LIMITE_AUDIO } else { LIMITE_VIDEO } {
-        return Err(HttpError::new(413, "El archivo o la petición es demasiado grande."));
-    }
-    let id = azar_hex(6);
-    let archivo = format!("{}/{id}{ext}", carpeta_clip(kind));
-    let destino = ruta_relativa_segura(&app.datos.join("media"), &archivo).ok_or_else(|| HttpError::new(400, "Ruta de archivo no válida."))?;
-    let parcial = destino.with_extension("parcial");
-    tokio::fs::create_dir_all(destino.parent().ok_or_else(|| HttpError::interno("sin carpeta padre"))?).await.map_err(HttpError::interno)?;
-    let copiado = match tokio::fs::copy(ruta, &parcial).await {
-        Ok(_) => tokio::fs::rename(&parcial, &destino).await,
-        Err(e) => Err(e),
-    };
-    if let Err(e) = copiado {
-        let _ = tokio::fs::remove_file(&parcial).await;
-        return Err(HttpError::interno(e));
-    }
-    guardar_clip(app, id, archivo, kind, tamano, nombre, None).await
 }
 
 async fn subir_miniatura_clip(
@@ -2238,5 +2296,93 @@ mod pruebas {
         assert_eq!((e.0.as_u16(), e.1.as_str()), (415, "Ese archivo no es una imagen, un video ni un audio que Manna conozca."));
         assert_eq!(importar(&app, &dir.join("no-esta"), "x").await.unwrap_err().0.as_u16(), 404);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Una foto de cámara lleva varios bloques de metadatos de 64 KB antes de las medidas: la cabecera que se mira no puede
+    /// ser corta, o las fotos de verdad se rechazarían por «no es una imagen».
+    #[tokio::test]
+    async fn importar_una_foto_con_metadatos_grandes() {
+        let dir = std::env::temp_dir().join(format!("manna-importar-{}", azar_hex(6)));
+        let app = App::nuevo(dir.clone(), dir.join("Contenido"), dir.join("web"), "clave".into()).unwrap();
+        let _ = registrar(&app);
+        let mut jpg = vec![0xff, 0xd8];
+        for _ in 0..3 {
+            jpg.extend([0xff, 0xe1, 0xff, 0xff]);
+            jpg.resize(jpg.len() + 65533, 0);
+        }
+        jpg.extend([0xff, 0xc0, 0, 17, 8, 0, 9, 0, 11, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+        let foto = dir.join("camara.jpg");
+        fs::write(&foto, &jpg).unwrap();
+        let ficha = importar(&app, &foto, "camara.jpg").await.unwrap();
+        assert_eq!((ficha["width"].as_u64(), ficha["height"].as_u64()), (Some(11), Some(9)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn temporal() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("manna-copia-{}", azar_hex(6)));
+        fs::create_dir_all(&dir).unwrap();
+        fs::canonicalize(dir).unwrap()
+    }
+
+    #[test]
+    fn leer_hasta_rechaza_lo_que_creció_pasado_el_tope() {
+        assert_eq!(leer_hasta(&[7u8; 10][..], 10).unwrap().len(), 10);
+        let e = leer_hasta(&[7u8; 11][..], 10).unwrap_err();
+        assert_eq!((e.0.as_u16(), e.1.as_str()), (413, "El archivo o la petición es demasiado grande."));
+    }
+
+    #[tokio::test]
+    async fn copiar_acotado_no_pasa_del_tope_y_no_deja_restos() {
+        let dir = temporal();
+        fs::write(dir.join("origen"), [1u8; 100]).unwrap();
+        let destino = dir.join("sub/copia.bin");
+        assert_eq!(copiar_acotado(fs::File::open(dir.join("origen")).unwrap(), &destino, 100).await.unwrap(), 100);
+        assert_eq!(fs::read(&destino).unwrap(), [1u8; 100]);
+        // Un archivo más grande que el tope (por ejemplo, porque creció): 413, y ni la copia ni su `.parcial` quedan.
+        let otro = dir.join("sub/otra.bin");
+        let e = copiar_acotado(fs::File::open(dir.join("origen")).unwrap(), &otro, 99).await.unwrap_err();
+        assert_eq!(e.0.as_u16(), 413);
+        let mut nombres: Vec<_> = fs::read_dir(dir.join("sub")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        nombres.sort();
+        assert_eq!(nombres, ["copia.bin"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Una tubería no se abre (abrirla espera a que alguien escriba): se rechaza al momento, también por un enlace.
+    #[cfg(unix)]
+    #[test]
+    fn abrir_validado_no_se_cuelga_en_una_tuberia() {
+        let dir = temporal();
+        let tuberia = dir.join("tuberia.png");
+        assert!(std::process::Command::new("mkfifo").arg(&tuberia).status().unwrap().success());
+        std::os::unix::fs::symlink(&tuberia, dir.join("atajo.png")).unwrap();
+        for ruta in [tuberia, dir.join("atajo.png")] {
+            let (envia, recibe) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = envia.send(abrir_validado(&ruta).is_err());
+            });
+            assert_eq!(recibe.recv_timeout(std::time::Duration::from_secs(3)), Ok(true), "se quedó esperando en la tubería");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn abrir_validado_no_sigue_un_enlace_puesto_en_su_lugar() {
+        use std::os::unix::fs::symlink;
+        let dir = temporal();
+        fs::write(dir.join("foto.png"), "x").unwrap();
+        fs::write(dir.join("ajena.png"), "y").unwrap();
+        let mut f = abrir_validado(&dir.join("foto.png")).unwrap();
+        let mut texto = String::new();
+        std::io::Read::read_to_string(&mut f, &mut texto).unwrap();
+        assert_eq!(texto, "x");
+        // La ruta ahora es un enlace a otro archivo: se rechaza, no se sigue.
+        fs::remove_file(dir.join("foto.png")).unwrap();
+        symlink(dir.join("ajena.png"), dir.join("foto.png")).unwrap();
+        assert!(abrir_validado(&dir.join("foto.png")).is_err());
+        // Ni una carpeta ni lo que no existe.
+        assert!(abrir_validado(&dir).is_err() && abrir_validado(&dir.join("no-esta")).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

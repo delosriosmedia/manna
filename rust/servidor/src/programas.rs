@@ -620,6 +620,29 @@ impl Programas {
         }
     }
 
+    /// Para un trabajo corto que no habla con quien lo lanza: sin salida (nada que se llene y lo bloquee), con prioridad baja y,
+    /// si se da, con un archivo ya abierto como entrada estándar. Cerrar con `cerrar_arbol` o `cerrar_arbol_pid`.
+    pub fn lanzar_silencioso<I, S>(&self, id: &str, args: I, entrada: Option<std::fs::File>) -> Result<Child, HttpError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut orden = self.comando(id, None, args)?;
+        orden.stdin(entrada.map_or_else(Stdio::null, Stdio::from)).stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            orden.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+            orden.spawn().map_err(HttpError::interno)
+        }
+        #[cfg(not(windows))]
+        {
+            let hijo = orden.spawn().map_err(HttpError::interno)?;
+            #[cfg(unix)]
+            bajar_prioridad(hijo.id());
+            Ok(hijo)
+        }
+    }
+
     fn publicar(&self) {
         let encontrados = bloquear(&self.0.encontrados).clone();
         let instalando = bloquear(&self.0.instalando).clone();
