@@ -45,7 +45,8 @@ struct Estado {
     activa: bool,
     origen: isize,
     destino: usize,
-    recorte: Option<(Recorte, f64)>,
+    /// El recorte del origen, su escala y el ancho máximo de los cuadros.
+    recorte: Option<(Recorte, f64, u32)>,
     /// El rectángulo de la ventana de destino y su escala; `None`, la ventana entera.
     donde: Option<(Recorte, f64)>,
     captura: Option<Captura>,
@@ -128,12 +129,12 @@ fn pintar(cuadro: &CMSampleBuffer) {
     CATransaction::commit();
 }
 
-fn configuracion(r: Recorte, escala: f64) -> Retained<SCStreamConfiguration> {
+fn configuracion((r, escala, tope): (Recorte, f64, u32)) -> Retained<SCStreamConfiguration> {
     // La ventana principal usa `TitleBarStyle::Transparent`: la vista web ocupa toda la ventana y no se suma barra de título.
     let (x, y) = (f64::from(r.x) / escala, f64::from(r.y) / escala);
     let (ancho, alto) = (f64::from(r.ancho) / escala, f64::from(r.alto) / escala);
-    // En pantallas Retina se topa el ancho a 1920 px (como en E1) sin deformar la proporción.
-    let factor = (1920.0 / f64::from(r.ancho)).min(1.0);
+    // Se topa el ancho (1920 px como en E1, o el del espejo) sin deformar la proporción.
+    let factor = (f64::from(tope) / f64::from(r.ancho)).min(1.0);
     let ancho_px = (f64::from(r.ancho) * factor).round().max(1.0) as usize;
     let alto_px = (f64::from(r.alto) * factor).round().max(1.0) as usize;
     // unsafe: métodos de `SCStreamConfiguration` sobre una instancia recién creada.
@@ -258,15 +259,17 @@ pub fn empezar(origen: &tauri::Window, recorte: Recorte, destino: &tauri::Window
     // unsafe: `ns_origen` es el `NSWindow` vivo de `origen`, en el hilo principal.
     let numero: isize = unsafe { msg_send![ns_origen as *mut AnyObject, windowNumber] };
     let destino = ns_destino as usize;
+    // El espejo es pequeño: sus cuadros, del ancho en que se pintan (menos trabajo para el sistema).
+    let pedido = (recorte, escala, donde.map_or(1920, |(d, _)| d.ancho.clamp(1, 1920)));
 
     let turno = {
         let mut e = bloquear(&ESTADO);
         if e.activa && e.origen == numero && e.destino == destino && e.donde.is_some() == donde.is_some() {
-            if e.recorte != Some((recorte, escala)) {
-                e.recorte = Some((recorte, escala));
+            if e.recorte != Some(pedido) {
+                e.recorte = Some(pedido);
                 if let Some(c) = e.captura.as_ref() {
                     // unsafe: `SCStream` vivo y configuración válida.
-                    unsafe { c.stream.updateConfiguration_completionHandler(&configuracion(recorte, escala), None) };
+                    unsafe { c.stream.updateConfiguration_completionHandler(&configuracion(pedido), None) };
                 }
             }
             if let (Some(d), Some(c)) = (donde.filter(|d| e.donde != Some(*d)), e.capa.as_ref()) {
@@ -287,7 +290,7 @@ pub fn empezar(origen: &tauri::Window, recorte: Recorte, destino: &tauri::Window
         e.activa = true;
         e.origen = numero;
         e.destino = destino;
-        e.recorte = Some((recorte, escala));
+        e.recorte = Some(pedido);
         e.donde = donde;
         e.capa = Some(capa);
         e.turno
@@ -307,7 +310,7 @@ pub fn empezar(origen: &tauri::Window, recorte: Recorte, destino: &tauri::Window
             }
             e.recorte
         };
-        let Some((recorte_inicial, escala_inicial)) = pedido else { return };
+        let Some(inicial) = pedido else { return };
         // unsafe: `contenido` es un `SCShareableContent` vivo durante el callback.
         let ventanas = unsafe { contenido.windows() };
         // unsafe: cada elemento de `ventanas` es un `SCWindow` válido.
@@ -317,7 +320,7 @@ pub fn empezar(origen: &tauri::Window, recorte: Recorte, destino: &tauri::Window
         // unsafe: creación y enlace de `SCContentFilter`, `SCStream` y `Salida` con objetos válidos.
         let (stream, salida) = unsafe {
             let filtro = SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &propia);
-            let stream = SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filtro, &configuracion(recorte_inicial, escala_inicial), None);
+            let stream = SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filtro, &configuracion(inicial), None);
             let salida: Retained<Salida> = msg_send![Salida::alloc(), init];
             if let Err(err) = stream.addStreamOutput_type_sampleHandlerQueue_error(
                 ProtocolObject::from_ref(&*salida),
@@ -332,10 +335,10 @@ pub fn empezar(origen: &tauri::Window, recorte: Recorte, destino: &tauri::Window
         if !e.activa || e.turno != turno {
             return;
         }
-        if let Some((r_actual, es_actual)) = e.recorte {
-            if (r_actual, es_actual) != (recorte_inicial, escala_inicial) {
+        if let Some(actual) = e.recorte {
+            if actual != inicial {
                 // unsafe: `SCStream` recién creado y configuración válida.
-                unsafe { stream.updateConfiguration_completionHandler(&configuracion(r_actual, es_actual), None) };
+                unsafe { stream.updateConfiguration_completionHandler(&configuracion(actual), None) };
             }
         }
         // unsafe: arranca el `SCStream`; el bloque maneja un posible `NSError` válido durante su llamada.

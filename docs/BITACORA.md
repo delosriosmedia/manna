@@ -17,6 +17,14 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-07 · Claude Code · Claude Opus 5.5 (el espejo de la pestaña compartida, encargo V9)
+
+Rama: `v9-espejo` · Commits: `f600fd8` y el de documentación que le sigue
+
+- Hecho: `compartir` va de una ventana de origen a una de destino (entera o en un rectángulo); con la pestaña compartida en la proyección y la web diciendo dónde (`navegador.espejo`, nueva, solo Manna rust), la app pinta la proyección en la vista al aire del Control. Mac: ScreenCaptureKit a una `CALayer` en una `NSView` que deja pasar el ratón (`MannaVistaDeEspejo`), cuadros al ancho de la vista. Windows: Windows.Graphics.Capture y DirectComposition en la principal (el visual con desplazamiento). `espejoFallo` en el estado y la tarjeta de `share.js` lo dice. `tapado` y sus vigilantes pasaron a `web/ventana/piezas.js` (los usan el Navegador y el espejo).
+- Probado: Rust (pruebas y clippy en Mac y con cargo-xwin), contrato `c1-navegador` contra Manna rust, `probar-ventana.mjs` («Todo correcto») y la app en este Mac con `MANNA_PROYECCION_EN_VENTANA=1` (el televisor no estaba conectado), datos y candado en una carpeta temporal y puerto 8191.
+- Para el siguiente: probarlo con el televisor y en el PC de Leidy. Visto de paso, sin tocarlo (es del primer caso): con `--en-ventana`, la captura de la pestaña delante a la proyección toma unos puntos de más por arriba (la barra de título). Una vez, una pestaña WebGL dejó de pintar en las dos ventanas y no volvió ni recargando; no se repitió en el ensayo completo.
+
 ## 2026-12-07 · Claude Code · Claude Sonnet 5.5 (Ajustes de la ventana, encargo V7)
 
 Rama: `v7-ajustes` · Commits: ninguno (cambios sin confirmar)

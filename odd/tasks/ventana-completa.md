@@ -21,7 +21,7 @@ S1. «no quiero que manna rust esté montada sobre la interfaz manna web… Quie
 - [ ] V6. Barra de arriba: tareas, QR, proyector, señalar y «Buscar en todo» completo.
 - [x] V7. Ajustes y «Revisar equipo» dentro de la ventana (`system.contentPick` y `contentOpen` en Rust), sin «Abrir la interfaz anterior» ni «Cambiar de función» que saquen de ella.
 - [ ] V8. Explorador: favoritos propios y cualquier disco externo.
-- [ ] V9. La pestaña compartida se ve en el Control igual que en la pantalla externa.
+- [x] V9. La pestaña compartida se ve en el Control igual que en la pantalla externa.
 
 ## Log
 L1 (2026-12-06): V1 hecho en la rama `v1-medios` (código de Sonnet 5.5 de Antigravity · medium, revisado y ajustado aquí). Se quitó la ficha «Todas»: como en Manna web, cada elemento vive en Principal o en una categoría y el orden a mano vale en todas. El aviso de programas que faltan va en una línea por sección con un solo «Instalar». Pendiente de V1: elegir el punto central con el teclado (hoy, ratón o dedo).
@@ -30,6 +30,7 @@ L3 (2026-12-07): V5 propuesto (`concepto-v5` en la sesión): zona según el cont
 L4 (2026-12-07): V5 hecho. El dueño pidió cero redundancia (nada de cuenta grande ni tira de cuadros, que ya están sobre la vista), antes y después en pasajes y presentaciones, y quitar «Volver». Prototipo de Opus · high (`ui-prototipos/prototipos/ui-rust/mandos-v5.html`, f00ba90), aprobado y construido por el mismo. No entraron «estrofa que suena» (la letra no trae tiempos), «Repetir» ni «Bajar y parar» (ningún tipo tiene ese mando).
 L5 (2026-12-07): V7 hecho (Sonnet · high): `system.contentPick` y `contentOpen` en Manna rust; la revisión del equipo dentro de Ajustes (`web/core/revision.js`, compartida con `/requisitos`). El tamaño de la interfaz no se ofrece en la ventana (se adapta sola; un zoom movería las vistas del Navegador).
 L6 (2026-12-07): V8a (servidor del Explorador, E8 partes 1 y 2, más discos externos y favoritos) escrito por Sonnet · high y revisado por Gemini 4 Neon · high: 3 hallazgos altos y 5 medios corregidos con pruebas (ab103e8); segunda ronda en curso.
+L7 (2026-12-07): V9 hecho en la rama `v9-espejo` (Opus): con la pestaña compartida en la ventana de proyección, la app captura esa ventana y la pinta en el rectángulo de la vista al aire que da la web (`navegador.espejo`), sin copiar cuadros. Se esconde mientras algo de la página cae encima (`tapado` de `piezas.js`). Probado en Mac con la proyección en ventana de prueba; sin probar con el televisor y en Windows.
 
 ## 1. Resumen ejecutivo
 
