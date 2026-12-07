@@ -370,7 +370,7 @@ web/
   modules/              la pantalla de cada módulo (registry.js es la lista) y cómo se dibuja
                         cada tipo de contenido (kinds.js es la lista)
   roles/                una página por función: control, alabanza, presentador, orden, proyeccion, la revisión del equipo y, en la nube, preparacion y administrar
-  vendor/               tipografías Sora y Geist Mono, iconos Phosphor, generador de QR y pdf.js (para leer los PDF
+  vendor/               tipografías Geist, Geist Mono y Sora (esta, para el texto fijo), iconos Phosphor, generador de QR y pdf.js (para leer los PDF
                         en el navegador), con sus licencias
 DESIGN.md               sistema de diseño de la interfaz
 Contenido/              lo de tu iglesia: biblias, himnos en video y letras (no se sube a GitHub,
@@ -424,7 +424,7 @@ Lo de otros que Manna lleva dentro, o que descarga en el equipo principal, conse
 ## Créditos
 
 - Logo: diseño del autor del proyecto, reconstruido en vector (`instalacion/icono/manna.svg`).
-- Tipografías [Sora](https://github.com/sora-xor/sora-font) y [Geist Mono](https://github.com/vercel/geist-font) (SIL Open Font License).
+- Tipografías [Geist y Geist Mono](https://github.com/vercel/geist-font) y [Sora](https://github.com/sora-xor/sora-font) (SIL Open Font License).
 - Iconos [Phosphor](https://phosphoricons.com) (licencia MIT).
 - Lectura de PDF: [pdf.js](https://mozilla.github.io/pdf.js/) de Mozilla (licencia Apache 2.0), incluido en `web/vendor/pdfjs/`.
 - Códigos QR: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) de Kazuhiko Arase (licencia MIT).
