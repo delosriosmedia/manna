@@ -46,7 +46,7 @@ if (!MODULES.some((m) => m.id === S.module)) S.module = 'orden';
 const abrir = (m) => openModule(m);
 const aire = createAire({ isLocal: me.isLocal });
 const orden = createOrden({ abrir });
-const biblia = createBiblia({ abrir });
+const biblia = createBiblia({ abrir, can });
 const himnario = createHimnario({ abrir });
 const medios = createMedios({ abrir, can });
 const textos = createTextos({ abrir, can });
