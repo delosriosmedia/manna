@@ -35,8 +35,9 @@ function pasoActual(p = state.projection) {
   if (!item) return { n: 0, k: 0 };
   const o = delOrden(p);
   if (o) return { n: o.steps || 1, k: item.source.step ?? 0, entero: item.source.step == null && o.steps > 1 };
-  if (item.pages > 1) return { n: item.pages, k: (item.number ?? (item.index ?? 0) + 1) - 1 };
-  return { n: 1, k: 0 };
+  // Fuera del orden, cada tipo dice su paso (de 1) con su propio campo: `number` es el de la diapositiva, pero en una letra es el del himno.
+  const [n, i] = item.kind === 'text' ? [item.parts, item.part] : item.kind === 'lyrics' ? [item.pages, item.index] : [item.pages, item.number];
+  return n > 1 ? { n, k: (i ?? 1) - 1 } : { n: 1, k: 0 };
 }
 // Se puede pasar: dentro del elemento del orden, o con lo que vino de fuera de él (su vecino: el versículo siguiente).
 export function puedePasar(d, p = state.projection) {
@@ -418,11 +419,12 @@ export function createAire({ isLocal, control = () => true }) {
     enviarVol.push({ volume: x });
   }
   barra.addEventListener('pointerdown', (e) => {
-    barra.setPointerCapture(e.pointerId);
     const poner = (ev) => { const r = barra.getBoundingClientRect(); ponerVolumen((r.bottom - ev.clientY) / r.height); };
     poner(e);
     barra.onpointermove = poner;
     barra.focus({ preventScroll: true });
+    // Un puntero que no es de verdad (clic simulado, teclado de accesibilidad) no se puede capturar y lanza: el clic ya valió.
+    try { barra.setPointerCapture(e.pointerId); } catch { /* sin captura, el arrastre sigue mientras el puntero esté sobre la barra */ }
   });
   const soltar = () => { barra.onpointermove = null; };
   barra.addEventListener('pointerup', soltar);

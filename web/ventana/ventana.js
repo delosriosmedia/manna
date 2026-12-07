@@ -262,13 +262,24 @@ function pintarAvisos() {
     state.navegador?.recordarSesiones && S.tab !== 'navegador' && { texto: 'Quedaron sesiones abiertas en el navegador', icono: 'key', boton: { t: 'Revisar', fn: () => setTab('navegador') } },
   ].find((a) => a && !descartados.has(a.clave)) || null);
 }
+// El aviso de «sin conexión» no sale al instante ni con la ventana oculta: macOS frena los temporizadores de una ventana tapada y la
+// conexión se da por perdida aunque no lo esté; al volver a primer plano se rehace en un momento. Cuenta 2 s a la vista.
+let enlace = true; // lo que dice la conexión; `conectada` es lo que se muestra
+let cae;
+const caer = () => {
+  if (document.visibilityState === 'hidden') return; // al volver a la vista se vuelve a contar
+  conectada = false;
+  esperaLargo = setTimeout(() => { largo = true; pintarAvisos(); }, 10_000);
+  pintarAvisos();
+};
 onConnection((on) => {
-  conectada = on;
-  largo = false;
+  enlace = on;
+  clearTimeout(cae);
   clearTimeout(esperaLargo);
-  if (!on) esperaLargo = setTimeout(() => { largo = true; pintarAvisos(); }, 10_000);
+  if (on) { conectada = true; largo = false; } else cae = setTimeout(caer, 2000);
   if (state.projection) pintarAvisos();
 });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !enlace && conectada) { clearTimeout(cae); cae = setTimeout(caer, 2000); } });
 for (const ns of ['system', 'navegador', 'tools', 'hymns', 'bible']) subscribe(ns, pintarAvisos);
 subscribe('system', () => rail.querySelector('[data-act="settings"]')?.setAttribute('title', tituloAjustes()));
 // AvPág y RePág con el foco dentro de una pestaña del Navegador: la página no las recibe y la app las cuenta en
