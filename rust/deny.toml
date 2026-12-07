@@ -8,6 +8,10 @@ version = 2
 ignore = [
     # Solo lo usa rust/servidor/src/modulos/orden.rs, para las fechas del orden. Pendiente: cambiarlo por jiff o time.
     { id = "RUSTSEC-2026-0543", reason = "chrono sin mantenimiento y sin fallos conocidos; se cambia en otro paso" },
+    # Los dos de serde_json (2026-12-07) son de `RawValue`, que solo existe con su característica `raw_value`: Manna rust no la
+    # activa ni la usa. Se quitan al subir a una versión corregida, cuando la haya.
+    { id = "RUSTSEC-2026-0649", reason = "solo con raw_value, que no se usa" },
+    { id = "RUSTSEC-2026-0650", reason = "solo con raw_value, que no se usa" },
 ]
 
 [licenses]
