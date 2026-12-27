@@ -17,6 +17,14 @@ Rama: `rama` · Commits: `abc1234`
 - Para el siguiente: …
 ```
 
+## 2026-12-26 · Claude Code · Claude Opus 5.6 (portada para elegir la app)
+
+Rama: `portada-apps` (pasada a `main`) · Commits: `e76cf98`, `9866b21` y este
+
+- Hecho: la raíz de `manna-iglesia.es` es ahora una portada para elegir entre Manna Church Projection y Manna Play (`sitio/inicio/`). La página de Manna, con sus manuales, medios y capturas, pasó completa a `/projection`, y `/manuales`, `/medios` y `/capturas` redirigen allá. Ya está publicado en el dominio, por SSH.
+- Sin cambios en el programa ni en la versión (sigue la 1.73.3): los equipos de las iglesias no reciben aviso de actualización.
+- Para el siguiente: ese dominio también aloja `/momento` y `/control`, que son de otro proyecto. El sitio se arma con `scripts/sitio.mjs` y se publica como dice `.claude/rules/nube.md`; nunca reemplazando toda la carpeta ni con el zip del panel, porque se borrarían. Manna Play vive en `play.manna-iglesia.es`, en otro repositorio.
+
 ## 2026-12-05 · Claude Code · Claude Opus 5.5 (1.73.3, varias copias en Nueva Vida)
 
 Rama: `fix-una-copia` (pasada a `main`) · Commit: `4027a29` y este
