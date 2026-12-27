@@ -118,7 +118,7 @@ const libro = (n) => {
     if (!ref) { avisar('Escribe una cita, por ejemplo Salmos 23, sal 23:1 o 1 co 13 4.'); return; }
     const datos = await libro(ref.book);
     if (turno !== ultima) return;
-    const versos = datos.chapters.find((c) => c.n === ref.chapter)?.verses.filter((v) => ref.verseStart === null || (v.n >= ref.verseStart && v.n <= ref.verseEnd));
+    const versos = datos.chapters.find((c) => c.n === ref.chapter)?.verses.filter((v) => ref.verseStart === null || (v.n >= ref.verseStart && (ref.endChapter || v.n <= ref.verseEnd))); // «Juan 3:36-4:2»: hasta el final del primer capítulo
     if (!versos?.length) { avisar(`Esa cita no existe en ${datos.name}.`); return; }
     lista.replaceChildren(...versos.map((v) => {
       const fila = llenar('[data-fila-verso]');
@@ -185,7 +185,7 @@ const BASE = location.hostname.endsWith('manna-iglesia.es') ? 'https://himnos.ma
     const ref = parseReference(campo.value);
     if (!ref) { avisar('Escribe una cita, por ejemplo Salmos 23:1, rom 8:28 o Juan 3:16-18.'); return; }
     const desde = ref.verseStart ?? 1;
-    const pedido = ref.verseEnd ?? desde + TOPE - 1;
+    const pedido = ref.endChapter ? Infinity : ref.verseEnd ?? desde + TOPE - 1;
     const hasta = Math.min(pedido, desde + TOPE - 1);
     try {
       const [a, b] = await Promise.all(versiones.map((v) => pedir(v.value, ref, desde, hasta)));
