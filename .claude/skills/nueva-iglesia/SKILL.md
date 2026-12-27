@@ -19,7 +19,7 @@ Al final, para la gente de esa iglesia todo entra por `https://<iglesia>.manna-i
 5. **Desplegar** la versión aprobada en `pruebas` (`nube.md`, pasos 1, 3, 4 y 5).
 6. **El dueño**: en `admin.manna-iglesia.es` → Iglesias, añadirla (así entra en las copias de Google Drive); y en `https://<iglesia>.manna-iglesia.es/administrar`, con la clave de alta, su administrador (nombre y PIN).
 
-7. **Lo que recibe la iglesia** (decisión 67): su dirección, su clave de alta y el manual de instalación, `https://manna-iglesia.es/manuales/instalacion.html`, que explica lo que sigue con capturas.
+7. **Lo que recibe la iglesia** (decisión 67): su dirección, su clave de alta y el manual de instalación, `https://manna-iglesia.es/projection/manuales/instalacion.html`, que explica lo que sigue con capturas.
 
 ## 2. El computador de la iglesia (un solo paso, en ese computador)
 

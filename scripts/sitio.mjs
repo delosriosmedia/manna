@@ -1,4 +1,5 @@
-// La página de bienvenida y los manuales de manna-iglesia.es (decisión 67): arma data/sitio/ y su .zip para el hosting.
+// manna-iglesia.es (decisión 67): arma data/sitio/ y su .zip para el hosting. En la raíz va la portada para elegir la app (sitio/inicio/)
+// y en projection/, completa y con sus rutas de siempre, la página de Manna Church Projection y los manuales (el resto de sitio/).
 //   node scripts/sitio.mjs             vuelve a tomar las capturas (con la auditoría, los himnos de verdad y medios libres) y arma el sitio
 //                                      MANNA_HIMNARIO: otra carpeta del himnario, si no está en Contenido/Himnario
 //   node scripts/sitio.mjs sin-capturas  arma el sitio con las capturas de la última vez (para cambios de texto)
@@ -11,7 +12,8 @@ import { parseBible } from '../server/modules/bible/parsers.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'data', 'sitio');
-const SHOTS = path.join(OUT, 'capturas');
+const PROJECTION = path.join(OUT, 'projection');
+const SHOTS = path.join(PROJECTION, 'capturas');
 const PHONE = '390x844';
 const LAPTOP = '1280x720';
 // Archivo de la captura, tamaño y pantalla de la auditoría (scripts/auditar-responsive.mjs, SCREENS).
@@ -61,19 +63,23 @@ if (!process.argv.includes('sin-capturas')) capture();
 else if (!fs.existsSync(SHOTS)) throw new Error('No hay capturas de antes: corre `node scripts/sitio.mjs` sin «sin-capturas».');
 
 // Las páginas, las letras y el logo de Manna (el sitio no carga nada de fuera).
-for (const name of fs.readdirSync(OUT)) if (name !== 'capturas') fs.rmSync(path.join(OUT, name), { recursive: true, force: true });
-fs.cpSync(path.join(ROOT, 'sitio'), OUT, { recursive: true });
-fs.mkdirSync(path.join(OUT, 'letras'), { recursive: true });
+const vaciar = (dir, menos) => { for (const name of fs.readdirSync(dir)) if (name !== menos) fs.rmSync(path.join(dir, name), { recursive: true, force: true }); };
+vaciar(OUT, 'projection');
+vaciar(PROJECTION, 'capturas');
+const INICIO = path.join(ROOT, 'sitio', 'inicio');
+fs.cpSync(INICIO, OUT, { recursive: true });
+fs.cpSync(path.join(ROOT, 'sitio'), PROJECTION, { recursive: true, filter: (f) => f !== INICIO });
+fs.mkdirSync(path.join(PROJECTION, 'letras'), { recursive: true });
 for (const font of ['sora/Sora-latin.woff2', 'sora/Sora-latin-ext.woff2', 'geist/GeistMono-Variable.woff2']) {
-  fs.copyFileSync(path.join(ROOT, 'web', 'vendor', font), path.join(OUT, 'letras', path.basename(font)));
+  fs.copyFileSync(path.join(ROOT, 'web', 'vendor', font), path.join(PROJECTION, 'letras', path.basename(font)));
 }
-for (const file of ['marca.svg', 'logo.svg', 'icono-180.png']) fs.copyFileSync(path.join(ROOT, 'web', file), path.join(OUT, file));
+for (const file of ['marca.svg', 'logo.svg', 'icono-180.png']) fs.copyFileSync(path.join(ROOT, 'web', file), path.join(PROJECTION, file));
 
 // La Biblia de la portada: la RV1909 (dominio público), un archivo por libro, y el mismo analizador de citas de la app.
 const rv1909 = parseBible(fs.readFileSync(path.join(ROOT, 'Contenido', 'Biblias', 'Reina Valera 1909.xmm'), 'utf8'));
-fs.mkdirSync(path.join(OUT, 'biblia', 'rv1909'), { recursive: true });
-for (const book of rv1909.books) fs.writeFileSync(path.join(OUT, 'biblia', 'rv1909', `${book.n}.json`), JSON.stringify(book));
-for (const file of ['canon.js', 'reference.js']) fs.copyFileSync(path.join(ROOT, 'server', 'modules', 'bible', file), path.join(OUT, 'biblia', file));
+fs.mkdirSync(path.join(PROJECTION, 'biblia', 'rv1909'), { recursive: true });
+for (const book of rv1909.books) fs.writeFileSync(path.join(PROJECTION, 'biblia', 'rv1909', `${book.n}.json`), JSON.stringify(book));
+for (const file of ['canon.js', 'reference.js']) fs.copyFileSync(path.join(ROOT, 'server', 'modules', 'bible', file), path.join(PROJECTION, 'biblia', file));
 
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 13);
 const zip = path.join(ROOT, 'data', 'despliegue', `sitio-${stamp}.zip`);

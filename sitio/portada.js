@@ -138,7 +138,7 @@ const libro = (n) => {
 
 // Los himnos y las citas de versiones con derechos no están en la página. En internet los sirve un Worker de Cloudflare
 // desde R2 (scripts/himnos-publicos); en el equipo, scripts/sitio-local.mjs desde Contenido.
-const BASE = location.hostname.endsWith('manna-iglesia.es') ? 'https://himnos.manna-iglesia.es/' : 'himnos/';
+const BASE = location.hostname.endsWith('manna-iglesia.es') ? 'https://himnos.manna-iglesia.es/' : '/himnos/';
 
 // Comparar: la RV1909 viene en la página; RVR60, NTV y PDT se piden por cita, con el mismo tope que tiene el Worker.
 {

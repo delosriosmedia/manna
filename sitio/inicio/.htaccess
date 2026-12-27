@@ -3,3 +3,5 @@
 <IfModule mod_headers.c>
   Header set Cache-Control "no-cache"
 </IfModule>
+# Hasta diciembre de 2026 la página de Manna Church Projection y sus manuales estaban en la raíz: los enlaces guardados siguen sirviendo.
+RedirectMatch 301 ^/(manuales|medios|capturas)/(.*)$ /projection/$1/$2

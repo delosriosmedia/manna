@@ -4,7 +4,7 @@
 
 Aplicación web para proyectar en la iglesia. Un equipo principal (el que tiene el proyector) hace de servidor, y cualquier celular, tableta o PC de la misma red local se conecta por el navegador y elige qué función cumplir.
 
-**Manuales de instalación y de uso**, para cada iglesia: [manna-iglesia.es](https://manna-iglesia.es).
+**Manuales de instalación y de uso**, para cada iglesia: [manna-iglesia.es/projection](https://manna-iglesia.es/projection/#manuales).
 
 ## Qué hace
 

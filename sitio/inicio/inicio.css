@@ -1,0 +1,16 @@
+/* La portada para elegir la app. Las letras, los colores, la barra y los botones son los de projection/portada.css. */
+.elegir { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(32px, 4.6vw, 56px) clamp(28px, 4vw, 48px); padding-block: clamp(32px, 6vw, 64px) clamp(48px, 7vw, 88px); }
+.elegir h1 { grid-column: 1 / -1; }
+.elegir article { display: grid; grid-template-rows: auto auto 1fr auto; align-content: start; }
+.vista { display: block; overflow: hidden; border: 1px solid var(--linea); border-radius: 12px; }
+.vista img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; transition: transform 700ms var(--curva); }
+.elegir h2 { margin: 22px 0 8px; font-size: clamp(28px, 3.1vw, 36px); }
+.elegir p { max-width: 32em; font-size: 17px; line-height: 1.55; }
+.elegir .botones { margin-top: 20px; }
+@media (hover: hover) and (pointer: fine) { .elegir article:has(.vista:hover, .accion:hover) .vista img { transform: scale(1.025); } }
+@media (max-width: 760px) {
+  .elegir { grid-template-columns: minmax(0, 1fr); gap: 44px; }
+  .elegir h1 { margin-bottom: -14px; }
+  .elegir .accion { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .vista img { transition: none; } .elegir article .vista img { transform: none !important; } }
